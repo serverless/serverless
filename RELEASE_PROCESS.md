@@ -23,6 +23,7 @@ This document describes our complete release process—from version bumping and 
    - [4. Production Release](#4-production-release)
    - [5. npm Package Publish](#5-npm-package-publish)
 4. [Canary Releases](#canary-releases)
+5. [Release Signing](#release-signing)
 
 ---
 
@@ -259,3 +260,18 @@ The complete canary release process works as follows:
   - Publishes the npm package.
 
 This makes the release available to all users, not just those who explicitly opt into the canary channel.
+
+## Release Signing
+
+Each release archive is published with a checksum file and a signature over it, made by `packages/sf-core/scripts/sign-release-file.sh`:
+
+- `<archive>.sha256`: the archive's SHA-256 and file name, in `sha256sum` format.
+- `<archive>.sha256.<key id>.sig`: a base64 ECDSA P-256 signature over the checksum file. The key id is the first 8 hex digits of the SHA-256 of the signing key's DER public key.
+
+Both files are written once and never replaced. The script stops with one of these codes:
+
+| Code                      | What it means                                                                                                           | What to do                                                                                                                                                                                                                               |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SIGNING_KEY_MISMATCH`    | The KMS key the job signs with is not the public key kept in the repository. Nothing was signed or uploaded.            | Check the key the workflow passes to the script against the public key file it names. Never replace the public key in the repository to make them match: launchers already released trust it.                                            |
+| `SIGNATURE_INVALID`       | The signature KMS returned does not verify with the public key. Nothing was uploaded.                                   | Run the job again. If it repeats, the signing key or the public key file has changed; stop releasing and escalate to the maintainers who own release signing.                                                                            |
+| `PUBLISHED_FILE_MISMATCH` | A checksum file for this archive is already published with different content, or a published signature does not verify. | Do not delete or overwrite the published file. Compare the archive on the install host with the one the job built; a difference means the archive itself changed and the release must be investigated before anything else is published. |
