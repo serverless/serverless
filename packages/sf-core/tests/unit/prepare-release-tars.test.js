@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'child_process'
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -64,40 +65,47 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const run = ({ canary = false, fail = '', tagExists = false } = {}) => {
+const run = ({ canary = false, fail = '', tagExists = false, phase } = {}) => {
   const calls = path.join(dir, 'calls.log')
   writeFileSync(calls, '')
   const jq = execFileSync('bash', ['-c', 'command -v jq']).toString().trim()
-  const result = spawnSync('bash', ['prepareReleaseTars.sh'], {
-    cwd: path.join(dir, 'packages/sf-core'),
-    env: {
-      PATH: `${path.join(dir, 'bin')}:${path.dirname(jq)}:/usr/bin:/bin`,
-      CALLS: calls,
-      IS_CANARY: String(canary),
-      FAIL: fail,
-      TAG_EXISTS: tagExists ? '1' : '',
-      STUB_VERSION: canary ? 'abc1234' : '9.9.9',
+  const result = spawnSync(
+    'bash',
+    ['prepareReleaseTars.sh', ...(phase ? [phase] : [])],
+    {
+      cwd: path.join(dir, 'packages/sf-core'),
+      env: {
+        PATH: `${path.join(dir, 'bin')}:${path.dirname(jq)}:/usr/bin:/bin`,
+        CALLS: calls,
+        IS_CANARY: String(canary),
+        FAIL: fail,
+        TAG_EXISTS: tagExists ? '1' : '',
+        STUB_VERSION: canary ? 'abc1234' : '9.9.9',
+      },
     },
-  })
+  )
   return {
     status: result.status,
     calls: readFileSync(calls, 'utf8').trim().split('\n'),
   }
 }
 
-const STABLE_CALLS = [
-  'aws s3 cp s3://install.serverless.com/releases.json ./',
-  'node updateReleasesJson.cjs',
+const STABLE_ARCHIVE_CALLS = [
   'node prepareDistributionTarballs.js',
   'pack',
   'verify-release-package',
   'aws s3 cp ./serverlessinc-framework-alpha-9.9.9.tgz s3://install.serverless.com/archives/serverless-9.9.9.tgz',
+]
+const STABLE_PUBLISH_CALLS = [
+  'aws s3 cp s3://install.serverless.com/releases.json ./',
+  'node updateReleasesJson.cjs',
   'aws s3 cp ./releases.json s3://install.serverless.com/releases.json',
   'npm run -w=@serverlessinc/release-scripts publish:release 9.9.9',
   'npm run -w=@serverlessinc/release-scripts publish:release-metadata 9.9.9',
   'git tag sf-core-installer@9.9.9',
   'git push origin sf-core-installer@9.9.9',
 ]
+const STABLE_CALLS = [...STABLE_ARCHIVE_CALLS, ...STABLE_PUBLISH_CALLS]
 
 describe('prepareReleaseTars.sh', () => {
   itPosix('publishes a stable release in order', () => {
@@ -108,13 +116,13 @@ describe('prepareReleaseTars.sh', () => {
     expect(run({ canary: true })).toEqual({
       status: 0,
       calls: [
-        'aws s3 cp s3://install.serverless-dev.com/releases.json ./',
-        'node updateReleasesJson.cjs',
         'node prepareDistributionTarballs.js',
         'pack',
         'verify-release-package',
         'aws s3 cp ./serverlessinc-framework-alpha-abc1234.tgz s3://install.serverless-dev.com/archives/canary-abc1234.tgz',
         'aws s3 cp ./serverlessinc-framework-alpha-abc1234.tgz s3://install.serverless-dev.com/archives/canary.tgz',
+        'aws s3 cp s3://install.serverless-dev.com/releases.json ./',
+        'node updateReleasesJson.cjs',
         'aws s3 cp ./releases.json s3://install.serverless-dev.com/releases.json',
       ],
     })
@@ -142,6 +150,44 @@ describe('prepareReleaseTars.sh', () => {
       expect(calls.slice(failed + 1)).toEqual([])
     })
   }
+
+  itPosix(
+    'the archive phase uploads the archive and copies it for signing, nothing else',
+    () => {
+      expect(run({ phase: 'archive' })).toEqual({
+        status: 0,
+        calls: STABLE_ARCHIVE_CALLS,
+      })
+      expect(
+        existsSync(
+          path.join(
+            dir,
+            'packages/framework-dist/release/serverless-9.9.9.tgz',
+          ),
+        ),
+      ).toBe(true)
+    },
+  )
+
+  itPosix('the publish phase updates only what points at the archive', () => {
+    expect(run({ phase: 'publish' })).toEqual({
+      status: 0,
+      calls: STABLE_PUBLISH_CALLS,
+    })
+  })
+
+  itPosix('copies a canary archive for signing under its canary name', () => {
+    expect(run({ canary: true, phase: 'archive' }).status).toBe(0)
+    expect(
+      existsSync(
+        path.join(dir, 'packages/framework-dist/release/canary-abc1234.tgz'),
+      ),
+    ).toBe(true)
+  })
+
+  itPosix('refuses an unknown phase', () => {
+    expect(run({ phase: 'everything' }).status).toBe(2)
+  })
 
   itPosix('repeats a run whose tag already exists without failing', () => {
     expect(run({ tagExists: true })).toEqual({

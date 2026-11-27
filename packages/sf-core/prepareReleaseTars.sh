@@ -5,6 +5,15 @@
 # on the host; and every step can run again, so a failed run can be repeated.
 set -euo pipefail
 
+# Phases, so the release workflow can sign the archive between them:
+#   archive  build, verify and upload the archive; copy it, under its name on
+#            the install host, to ../framework-dist/release/ for signing
+#   publish  update releases.json, record the release, update versions.json
+#            and tag it
+# With no argument both run, in that order.
+phase=${1:-all}
+case "$phase" in archive|publish|all) ;; *) echo "Unknown phase: $phase" >&2; exit 2 ;; esac
+
 version=$(cat ./package.json | jq -r .version)
 is_canary=${IS_CANARY:-false}
 s3_bucket="install.serverless.com"
@@ -18,11 +27,14 @@ fi
 echo "Preparing release for version ${version}"
 echo "Using S3 bucket: ${s3_bucket}"
 
-# cd $upload_temp_dir
-cd ./scripts
+if [ "$is_canary" = true ]; then
+    archive_name="canary-${version}.tgz"
+else
+    archive_name="serverless-${version}.tgz"
+fi
 
-aws s3 cp s3://${s3_bucket}/releases.json ./
-node updateReleasesJson.cjs
+if [ "$phase" != publish ]; then
+cd ./scripts
 node prepareDistributionTarballs.js
 cd ../../framework-dist
 bash ../sf-core/scripts/pack-framework-dist.sh
@@ -37,14 +49,20 @@ trap 'rm -rf "${verify_dir}"' EXIT
 tar -xzf ./serverlessinc-framework-alpha-${version}.tgz -C "${verify_dir}"
 bash ../sf-core/scripts/verify-release-package.sh "${verify_dir}/package"
 
+aws s3 cp ./serverlessinc-framework-alpha-${version}.tgz s3://${s3_bucket}/archives/${archive_name}
 if [ "$is_canary" = true ]; then
-    aws s3 cp ./serverlessinc-framework-alpha-${version}.tgz s3://${s3_bucket}/archives/canary-${version}.tgz
     aws s3 cp ./serverlessinc-framework-alpha-${version}.tgz s3://${s3_bucket}/archives/canary.tgz
-else
-    aws s3 cp ./serverlessinc-framework-alpha-${version}.tgz s3://${s3_bucket}/archives/serverless-${version}.tgz
+fi
+mkdir -p ./release
+cp ./serverlessinc-framework-alpha-${version}.tgz "./release/${archive_name}"
+cd ../sf-core
 fi
 
-cd ../sf-core/scripts
+[ "$phase" = archive ] && exit 0
+
+cd ./scripts
+aws s3 cp s3://${s3_bucket}/releases.json ./
+node updateReleasesJson.cjs
 aws s3 cp ./releases.json s3://${s3_bucket}/releases.json
 
 if [ "$is_canary" = false ]; then
