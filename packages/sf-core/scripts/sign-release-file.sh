@@ -15,7 +15,9 @@
 set -euo pipefail
 
 # Every failure names its code; RELEASE_PROCESS.md, section "Release signing",
-# has the steps for each.
+# has the steps for each. Release job logs are public: messages name keys by
+# their key id, never by the KMS key's ARN or alias, and AWS errors are printed
+# with account ids replaced.
 fail() {
   echo "Release signing stopped, $1: $2 See RELEASE_PROCESS.md, section \"Release signing\"." >&2
   exit 1
@@ -36,10 +38,10 @@ trap 'rm -rf "$work"' EXIT
 aws kms get-public-key --key-id "$key" --query PublicKey --output text |
   base64 -d > "$work/kms.der"
 openssl pkey -pubin -in "$pem" -outform DER > "$work/repo.der"
-if ! cmp -s "$work/kms.der" "$work/repo.der"; then
-  fail SIGNING_KEY_MISMATCH "the KMS key $key is not the public key in $pem."
-fi
 key_id=$(sha256sum < "$work/repo.der" | cut -c1-8)
+if ! cmp -s "$work/kms.der" "$work/repo.der"; then
+  fail SIGNING_KEY_MISMATCH "the signing key (key id $(sha256sum < "$work/kms.der" | cut -c1-8)) is not the public key in $pem (key id $key_id)."
+fi
 sig="$name.sha256.$key_id.sig"
 
 aws kms sign --key-id "$key" --message "fileb://$work/$name.sha256" \
@@ -62,7 +64,7 @@ upload() {
     return
   fi
   if [[ "$err" != *PreconditionFailed* ]]; then
-    echo "$err" >&2
+    sed -E 's/[0-9]{12}/<account id>/g' <<< "$err" >&2
     return 1
   fi
   aws s3api get-object --bucket "${prefix%%/*}" \

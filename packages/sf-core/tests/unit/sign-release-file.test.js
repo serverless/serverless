@@ -35,6 +35,7 @@ case "$1 $2" in
     openssl dgst -sha256 -sign "\${SIGN_KEY:-$KMS_KEY}" "$msg" | base64 -w0; echo ;;
   "s3api put-object")
     while [ $# -gt 0 ]; do case "$1" in --bucket) b=$2;; --key) k=$2;; --body) f=$2;; esac; shift; done
+    if [ -n "$DENY_PUT" ]; then echo "An error occurred (AccessDenied) when calling the PutObject operation: User: arn:aws:sts::123456789012:assumed-role/release/run is not authorized" >&2; exit 254; fi
     t="$STORE/$b/$k"; mkdir -p "$(dirname "$t")"
     if [ -e "$t" ]; then echo "An error occurred (PreconditionFailed) when calling the PutObject operation" >&2; exit 254; fi
     cp "$f" "$t"; echo '{}' ;;
@@ -96,7 +97,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const run = ({ kms = 'release', repo = 'release', signWith } = {}) => {
+const run = ({ kms = 'release', repo = 'release', signWith, denyPut } = {}) => {
   const result = spawnSync(
     'bash',
     [
@@ -113,6 +114,7 @@ const run = ({ kms = 'release', repo = 'release', signWith } = {}) => {
         KMS_KEY: path.join(dir, `${kms}.pem`),
         ...(signWith && { SIGN_KEY: path.join(dir, `${signWith}.pem`) }),
         STORE: path.join(dir, 'store'),
+        ...(denyPut && { DENY_PUT: '1' }),
       },
     },
   )
@@ -155,7 +157,12 @@ describe('sign-release-file.sh', () => {
     () => {
       const { status, stderr } = run({ kms: 'other', repo: 'release' })
       expect(status).not.toBe(0)
-      expect(stderr).toMatch(/SIGNING_KEY_MISMATCH: .*Release signing/)
+      expect(stderr).toMatch(
+        new RegExp(
+          `SIGNING_KEY_MISMATCH: the signing key \\(key id ${keyId('other')}\\) is not the public key in .* \\(key id ${keyId('release')}\\)\\..*Release signing`,
+        ),
+      )
+      expect(stderr).not.toMatch(/alias\/release/)
       expect(existsSync(stored('serverless-9.9.9.tgz.sha256'))).toBe(false)
     },
   )
@@ -182,5 +189,13 @@ describe('sign-release-file.sh', () => {
     const { status, stderr } = run()
     expect(status).not.toBe(0)
     expect(stderr).toMatch(/PUBLISHED_FILE_MISMATCH: /)
+  })
+
+  itPosix('prints AWS errors without the account id', () => {
+    const { status, stderr } = run({ denyPut: true })
+    expect(status).not.toBe(0)
+    expect(stderr).toMatch(/AccessDenied/)
+    expect(stderr).toMatch(/<account id>/)
+    expect(stderr).not.toMatch(/123456789012/)
   })
 })
