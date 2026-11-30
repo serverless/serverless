@@ -563,22 +563,11 @@ describe('IAM empty-collection class invariant: generated roles never emit empty
     expect(resources[dedicatedRoleLogicalId]).toBeDefined()
   })
 
-  // Known exception: a service where EVERY function is canonical-named AND
-  // sets disableLogs:true still emits an empty `Resource: []` on the shared
-  // role's log statements (the baseline template ships empty Resource arrays,
-  // and with no logging function to populate them and no dedicated-role skip
-  // involved, nothing fills them). This is long-standing behavior independent
-  // of per-function IAM scoping. We assert the current (empty) behavior so the
-  // invariant suite stays honest and this gap is visible; the assertion will
-  // start failing (prompting an update) once it is fixed at source.
-  //
-  // This case doubles as the detector's own live-fire coverage: every other
-  // case in this suite only proves `assertNoEmptyCollections` passes on a
-  // valid template, never that it actually throws on an invalid one. Here we
-  // feed it this real, pipeline-generated empty-Resource template and assert
-  // it throws, so a silently-broken (always-passing) detector would fail this
-  // test too.
-  test('known exception: all-disableLogs canonical service emits empty Resource on the shared role', () => {
+  // #9107: a service where EVERY function is canonical-named AND sets
+  // disableLogs:true used to emit an empty `Resource: []` on the shared role's
+  // log statements, which IAM rejects at deploy time. It now gets the
+  // canonical wildcard plus a Deny on logs:PutLogEvents for those functions.
+  test('case 13: all-disableLogs canonical service (fallback + Deny, #9107)', () => {
     const { ctx, resources } = buildService({
       functions: {
         quiet: { handler: 'h.h', disableLogs: true },
@@ -588,16 +577,30 @@ describe('IAM empty-collection class invariant: generated roles never emit empty
     ctx.mergeIamTemplates()
     ctx.createRolesPerFunction()
 
+    expect(assertNoEmptyCollections(resources)).toBeGreaterThan(0)
     const statements =
       resources.IamRoleLambdaExecution.Properties.Policies[0].PolicyDocument
         .Statement
-    // Both baseline log statements currently retain the empty Resource array
-    // inherited from the template — the pre-existing gap this test documents.
-    expect(statements[0].Resource).toEqual([])
-    expect(statements[1].Resource).toEqual([])
+    expect(statements[0].Resource).toHaveLength(1)
+    expect(statements[1].Resource).toHaveLength(1)
+    const deny = statements.find((s) => s.Effect === 'Deny')
+    expect(deny).toMatchObject({ Action: 'logs:PutLogEvents' })
+    expect(deny.Resource).toHaveLength(1)
+  })
 
-    // Proves the shared detector actually fires on this real violation (not
-    // just correct-by-inspection against the 12 passing cases above).
+  // Live-fire coverage for the detector itself: every other case only proves
+  // `assertNoEmptyCollections` passes on a valid template. Feed it an empty
+  // Resource array and assert it throws, so a silently-broken (always-passing)
+  // detector fails here.
+  test('detector throws on an empty Resource array', () => {
+    const { ctx, resources } = buildService({
+      functions: { fn: { handler: 'h.h' } },
+    })
+
+    ctx.mergeIamTemplates()
+    resources.IamRoleLambdaExecution.Properties.Policies[0].PolicyDocument.Statement[0].Resource =
+      []
+
     expect(() => assertNoEmptyCollections(resources)).toThrow(
       'Resource is an empty array',
     )
