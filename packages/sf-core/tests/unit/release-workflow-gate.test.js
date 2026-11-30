@@ -31,7 +31,7 @@ const SHARED_PERMISSIONS = { 'id-token': 'write', contents: 'read' }
 // status function implies success(), so these still require every job they
 // need to have passed.
 const ALLOWED_RELEASE_IFS = {
-  'release-stable': 'needs.release-canary.outputs.new_version',
+  'release-stable': 'needs.publish-canary.outputs.new_version',
 }
 
 const ancestorsOf = (jobs, id, seen = new Set()) => {
