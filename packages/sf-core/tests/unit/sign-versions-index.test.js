@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'child_process'
 import crypto from 'crypto'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,40 +13,44 @@ import os from 'os'
 import path from 'path'
 import url from 'url'
 
-// sign-versions-index.sh keeps a signed copy of the versions index as a DSSE
-// envelope. These tests run it with a stand-in `aws` that keeps the bucket in
-// a directory and signs with local test keys, and check each envelope with an
-// independent DSSE verification written here. The script runs only on Linux
-// in the release workflow.
+// sign-versions-index.sh publishes each version list as a write-once
+// versions-<n>.json, signed like an archive, and then points versions-latest
+// at it. These tests run the real script, and the real sign-release-file.sh it
+// calls, with a stand-in `aws` that keeps the bucket in a directory and signs
+// with local test keys. Each list is checked here the way a launcher checks
+// it. The script runs only on Linux in the release workflow.
 const itPosix = process.platform === 'win32' ? it.skip : it
 
 const scriptPath = path.resolve(
   path.dirname(url.fileURLToPath(import.meta.url)),
   '../../scripts/sign-versions-index.sh',
 )
-const TYPE = 'application/vnd.serverless.versions+json'
+const BUCKET = 'install.example.com'
 
-// get-object prints a sha256 ETag; put-object honours --if-match and
-// --if-none-match; $CHANGE_BEFORE_PUT rewrites the index just before a put,
-// as a second release job would.
+// kms sign signs the RAW message with $KMS_KEY; get-object prints an ETag;
+// put-object honours --if-match and --if-none-match; $CHANGE_POINTER_BEFORE_PUT
+// rewrites the pointer just before it is replaced, as a second job would.
 const STAND_IN = `#!/bin/bash
 set -e
-arg() { local want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
 etag() { echo "\\"$(sha256sum < "$1" | cut -c1-16)\\""; }
 case "$1 $2" in
   "kms get-public-key") base64 -w0 "$KMS_PUB"; echo ;;
   "kms sign")
-    d=$(printf '%s\\n' "$@" | grep '^fileb://' | sed 's#^fileb://##')
-    openssl pkeyutl -sign -inkey "$KMS_KEY" -in "$d" | base64 -w0; echo ;;
+    msg=$(printf '%s\\n' "$@" | grep '^fileb://' | sed 's#^fileb://##')
+    openssl dgst -sha256 -sign "$KMS_KEY" "$msg" | base64 -w0; echo ;;
   "s3api get-object")
-    k=$(arg --key "$@"); f="$STORE/$k"
+    shift 2
+    while [ $# -gt 0 ]; do case "$1" in --bucket|--key|--query|--output) eval "\${1#--}=\\$2"; shift;; *) out=$1;; esac; shift; done
+    f="$STORE/$bucket/$key"
     [ -f "$f" ] || { echo "An error occurred (NoSuchKey) when calling the GetObject operation" >&2; exit 254; }
-    out=$(printf '%s\\n' "$@" | grep -v '^--' | grep -v -e s3api -e get-object -e "$k" -e ETag -e text -e "$(arg --bucket "$@")" | head -1)
     cp "$f" "$out"; etag "$f" ;;
   "s3api put-object")
-    k=$(arg --key "$@"); f="$STORE/$k"; body=$(arg --body "$@")
-    [ -n "$CHANGE_BEFORE_PUT" ] && [ -f "$f" ] && echo ' ' >> "$f"
-    m=$(arg --if-match "$@"); n=$(arg --if-none-match "$@")
+    shift 2; m=; n=
+    while [ $# -gt 0 ]; do case "$1" in
+      --bucket) bucket=$2;; --key) key=$2;; --body) body=$2;;
+      --if-match) m=$2;; --if-none-match) n=$2;; esac; shift; done
+    f="$STORE/$bucket/$key"; mkdir -p "$(dirname "$f")"
+    [ "$key" = versions-latest ] && [ -n "$CHANGE_POINTER_BEFORE_PUT" ] && [ -f "$f" ] && echo ' ' >> "$f"
     if [ -n "$m" ] && { [ ! -f "$f" ] || [ "$m" != "$(etag "$f")" ]; }; then echo "An error occurred (PreconditionFailed)" >&2; exit 254; fi
     if [ -n "$n" ] && [ -f "$f" ]; then echo "An error occurred (PreconditionFailed)" >&2; exit 254; fi
     cp "$body" "$f"; echo '{}' ;;
@@ -90,33 +95,40 @@ const keyId = (name) =>
     .update(readFileSync(path.join(dir, `${name}.pub.der`)))
     .digest('hex')
     .slice(0, 8)
-const pae = (payload) =>
-  Buffer.concat([
-    Buffer.from(`DSSEv1 ${TYPE.length} ${TYPE} ${payload.length} `),
-    payload,
-  ])
-const indexPath = () => path.join(dir, 'store/versions.signed.json')
-// An independent DSSE check: the envelope must verify with `name`'s key.
+const stored = (key) => path.join(dir, 'store', BUCKET, key)
+const pointer = () => readFileSync(stored('versions-latest'), 'utf8')
+
+// Checks the list the pointer names as a launcher does: the checksum file is
+// signed by `name`'s key, names the file and matches it, and the sequence
+// inside equals the pointer.
 const readIndex = (name = 'main') => {
-  const envelope = JSON.parse(readFileSync(indexPath(), 'utf8'))
-  expect(envelope.payloadType).toBe(TYPE)
-  const payload = Buffer.from(envelope.payload, 'base64')
-  const signature = envelope.signatures.find((s) => s.keyid === keyId(name))
-  expect(signature).toBeDefined()
+  const n = pointer().trim()
+  const file = `versions-${n}.json`
+  const body = readFileSync(stored(file))
+  const checksum = readFileSync(stored(`${file}.sha256`))
+  expect(checksum.toString()).toBe(
+    `${crypto.createHash('sha256').update(body).digest('hex')}  ${file}\n`,
+  )
   expect(
     crypto.verify(
       'sha256',
-      pae(payload),
+      checksum,
       readFileSync(path.join(dir, `${name}.pub.pem`)),
-      Buffer.from(signature.sig, 'base64'),
+      Buffer.from(
+        readFileSync(stored(`${file}.sha256.${keyId(name)}.sig`), 'utf8'),
+        'base64',
+      ),
     ),
   ).toBe(true)
-  return JSON.parse(payload.toString())
+  const index = JSON.parse(body)
+  expect(String(index.sequence)).toBe(n)
+  return index
 }
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'sign-versions-index-'))
-  for (const d of ['bin', 'store', 'trusted']) mkdirSync(path.join(dir, d))
+  for (const d of ['bin', `store/${BUCKET}`, 'trusted'])
+    mkdirSync(path.join(dir, d), { recursive: true })
   writeFileSync(path.join(dir, 'bin/aws'), STAND_IN)
   chmodSync(path.join(dir, 'bin/aws'), 0o755)
   keyFiles('main')
@@ -128,7 +140,7 @@ beforeEach(() => {
       readFileSync(path.join(dir, `${name}.pub.pem`)),
     )
   writeFileSync(
-    path.join(dir, 'store/versions.json'),
+    stored('versions.json'),
     JSON.stringify({
       blockedVersions: ['4.1.13'],
       supportedVersions: ['4.1.0', '4.2.0'],
@@ -137,12 +149,12 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const run = (version, { signWith = 'main', changeBeforePut } = {}) => {
+const run = (version, { signWith = 'main', changePointer } = {}) => {
   const result = spawnSync(
     'bash',
     [
       scriptPath,
-      'install.example.com',
+      BUCKET,
       version,
       'alias/release',
       path.join(dir, `${signWith}.pub.pem`),
@@ -154,7 +166,7 @@ const run = (version, { signWith = 'main', changeBeforePut } = {}) => {
         KMS_PUB: path.join(dir, `${signWith}.pub.der`),
         KMS_KEY: path.join(dir, `${signWith}.pem`),
         STORE: path.join(dir, 'store'),
-        ...(changeBeforePut && { CHANGE_BEFORE_PUT: '1' }),
+        ...(changePointer && { CHANGE_POINTER_BEFORE_PUT: '1' }),
       },
     },
   )
@@ -166,8 +178,9 @@ const run = (version, { signWith = 'main', changeBeforePut } = {}) => {
 }
 
 describe('sign-versions-index.sh', () => {
-  itPosix('creates the first signed index from versions.json', () => {
+  itPosix('creates versions-1.json from versions.json and points to it', () => {
     expect(run('--initialize').status).toBe(0)
+    expect(pointer()).toBe('1\n')
     expect(readIndex()).toEqual({
       sequence: 1,
       supportedVersions: ['4.1.0', '4.2.0'],
@@ -175,66 +188,121 @@ describe('sign-versions-index.sh', () => {
     })
   })
 
-  itPosix('adds a version and raises the sequence', () => {
+  itPosix('publishes the next numbered list and keeps the earlier one', () => {
     run('--initialize')
+    const first = readFileSync(stored('versions-1.json'), 'utf8')
     const { status, stdout } = run('4.3.0')
     expect(status).toBe(0)
+    expect(pointer()).toBe('2\n')
     expect(readIndex()).toMatchObject({
       sequence: 2,
       supportedVersions: ['4.1.0', '4.2.0', '4.3.0'],
     })
+    expect(readFileSync(stored('versions-1.json'), 'utf8')).toBe(first)
     expect(stdout).toMatch(new RegExp(`sequence 2 with key ${keyId('main')}`))
   })
 
-  itPosix('leaves the index as it is when the version is already in it', () => {
+  itPosix('changes nothing when the version is already listed', () => {
     run('--initialize')
     run('4.3.0')
-    const before = readFileSync(indexPath(), 'utf8')
     const { status, stdout } = run('4.3.0')
     expect(status).toBe(0)
-    expect(stdout).toMatch(/already in the signed index/)
-    expect(readFileSync(indexPath(), 'utf8')).toBe(before)
+    expect(stdout).toMatch(/already in the signed index \(sequence 2\)/)
+    expect(pointer()).toBe('2\n')
+    expect(existsSync(stored('versions-3.json'))).toBe(false)
   })
 
-  itPosix('builds on the signed index, not on versions.json', () => {
+  itPosix('finishes a run that stopped before moving the pointer', () => {
+    run('--initialize')
+    run('4.3.0')
+    writeFileSync(stored('versions-latest'), '1\n')
+    const { status } = run('4.3.0')
+    expect(status).toBe(0)
+    expect(pointer()).toBe('2\n')
+    expect(readIndex().supportedVersions).toContain('4.3.0')
+  })
+
+  itPosix('builds on the signed list, not on versions.json', () => {
     run('--initialize')
     writeFileSync(
-      path.join(dir, 'store/versions.json'),
+      stored('versions.json'),
       JSON.stringify({ blockedVersions: [], supportedVersions: ['9.9.9'] }),
     )
     run('4.3.0')
     expect(readIndex().supportedVersions).toEqual(['4.1.0', '4.2.0', '4.3.0'])
   })
 
-  itPosix('refuses to build on an index that does not verify', () => {
+  itPosix('refuses to build on a list changed after it was signed', () => {
     run('--initialize')
-    const envelope = JSON.parse(readFileSync(indexPath(), 'utf8'))
-    envelope.payload = Buffer.from(
+    writeFileSync(
+      stored('versions-1.json'),
       JSON.stringify({
         sequence: 1,
         supportedVersions: ['6.6.6'],
         blockedVersions: [],
       }),
-    ).toString('base64')
-    writeFileSync(indexPath(), JSON.stringify(envelope))
-    const before = readFileSync(indexPath(), 'utf8')
+    )
     const { status, stderr } = run('4.3.0')
     expect(status).not.toBe(0)
     expect(stderr).toMatch(/INDEX_SIGNATURE_INVALID: /)
-    expect(readFileSync(indexPath(), 'utf8')).toBe(before)
+    expect(pointer()).toBe('1\n')
+    expect(existsSync(stored('versions-2.json'))).toBe(false)
   })
 
-  itPosix('accepts an index signed with the standby key', () => {
+  itPosix('refuses a pointer that names a list with another sequence', () => {
+    run('--initialize')
+    run('4.3.0')
+    // A genuine list copied under a newer name.
+    for (const suffix of ['', '.sha256', `.sha256.${keyId('main')}.sig`])
+      writeFileSync(
+        stored(`versions-5.json${suffix}`),
+        readFileSync(stored(`versions-2.json${suffix}`)),
+      )
+    writeFileSync(stored('versions-latest'), '5\n')
+    const { stderr } = run('4.4.0')
+    expect(stderr).toMatch(/INDEX_SIGNATURE_INVALID: /)
+  })
+
+  itPosix('stops when the pointer was moved back to an older list', () => {
+    run('--initialize')
+    run('4.3.0')
+    writeFileSync(stored('versions-latest'), '1\n')
+    const { status, stderr } = run('4.4.0')
+    expect(status).not.toBe(0)
+    expect(stderr).toMatch(
+      /INDEX_CHANGED_DURING_RELEASE: .*moved back to an older list/,
+    )
+    expect(readIndex().supportedVersions).toEqual(['4.1.0', '4.2.0'])
+  })
+
+  itPosix('accepts a list signed with the standby key', () => {
     run('--initialize', { signWith: 'standby' })
     expect(run('4.3.0').status).toBe(0)
     expect(readIndex()).toMatchObject({ sequence: 2 })
   })
 
-  itPosix('refuses an index signed with a key that is not trusted', () => {
-    run('--initialize', { signWith: 'other' })
+  itPosix('refuses a list signed with a key that is not trusted', () => {
+    run('--initialize')
+    const checksum = readFileSync(stored('versions-1.json.sha256'))
+    rmSync(stored(`versions-1.json.sha256.${keyId('main')}.sig`))
+    writeFileSync(
+      stored(`versions-1.json.sha256.${keyId('other')}.sig`),
+      crypto
+        .sign('sha256', checksum, readFileSync(path.join(dir, 'other.pem')))
+        .toString('base64'),
+    )
     const { status, stderr } = run('4.3.0')
     expect(status).not.toBe(0)
     expect(stderr).toMatch(/INDEX_SIGNATURE_INVALID: /)
+  })
+
+  itPosix('signs only with a key launchers trust', () => {
+    const { status, stderr } = run('--initialize', { signWith: 'other' })
+    expect(status).not.toBe(0)
+    expect(stderr).toMatch(
+      /SIGNING_KEY_MISMATCH: .*not one of the trusted keys/,
+    )
+    expect(existsSync(stored('versions-1.json'))).toBe(false)
   })
 
   itPosix('needs --initialize for the first index, and only then', () => {
@@ -243,9 +311,9 @@ describe('sign-versions-index.sh', () => {
     expect(run('--initialize').stderr).toMatch(/INDEX_EXISTS: /)
   })
 
-  itPosix('stops when the index changes while the job runs', () => {
+  itPosix('stops when the pointer changes while the job runs', () => {
     run('--initialize')
-    const { status, stderr } = run('4.3.0', { changeBeforePut: true })
+    const { status, stderr } = run('4.3.0', { changePointer: true })
     expect(status).not.toBe(0)
     expect(stderr).toMatch(/INDEX_CHANGED_DURING_RELEASE: /)
   })

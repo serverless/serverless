@@ -29,6 +29,10 @@ key=$3
 pem=$4
 
 name=$(basename "$file")
+# The prefix is a bucket, optionally followed by a path inside it.
+bucket=${prefix%%/*}
+dir=${prefix#"$bucket"}
+dir=${dir#/}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -58,8 +62,8 @@ openssl dgst -sha256 -verify "$pem" -signature "$work/sig.der" \
 # signature must verify (ECDSA signatures differ on every run).
 upload() {
   local local_file=$1 key_name=$2 accept=$3 err
-  if err=$(aws s3api put-object --bucket "${prefix%%/*}" \
-    --key "${prefix#*/}/$key_name" --body "$local_file" \
+  if err=$(aws s3api put-object --bucket "$bucket" \
+    --key "${dir:+$dir/}$key_name" --body "$local_file" \
     --if-none-match '*' 2>&1 > /dev/null); then
     return
   fi
@@ -67,8 +71,8 @@ upload() {
     sed -E 's/[0-9]{12}/<account id>/g' <<< "$err" >&2
     return 1
   fi
-  aws s3api get-object --bucket "${prefix%%/*}" \
-    --key "${prefix#*/}/$key_name" "$work/existing" > /dev/null
+  aws s3api get-object --bucket "$bucket" \
+    --key "${dir:+$dir/}$key_name" "$work/existing" > /dev/null
   "$accept" "$local_file" "$work/existing" ||
     fail PUBLISHED_FILE_MISMATCH "s3://$prefix/$key_name is already published and does not match this release."
 }
