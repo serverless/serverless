@@ -570,7 +570,11 @@ describe('IAM empty-collection class invariant: generated roles never emit empty
   test('case 13: all-disableLogs canonical service (fallback + Deny, #9107)', () => {
     const { ctx, resources } = buildService({
       functions: {
-        quiet: { handler: 'h.h', disableLogs: true },
+        quiet: {
+          handler: 'h.h',
+          name: 'my-service-dev-quiet',
+          disableLogs: true,
+        },
       },
     })
 
@@ -586,6 +590,9 @@ describe('IAM empty-collection class invariant: generated roles never emit empty
     const deny = statements.find((s) => s.Effect === 'Deny')
     expect(deny).toMatchObject({ Action: 'logs:PutLogEvents' })
     expect(deny.Resource).toHaveLength(1)
+    expect(JSON.stringify(deny.Resource)).toContain(
+      '/aws/lambda/my-service-dev-quiet',
+    )
   })
 
   // Live-fire coverage for the detector itself: every other case only proves
