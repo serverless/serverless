@@ -16,8 +16,8 @@ test = [
 
 [project.optional-dependencies]
 s3 = [
-  "boto3==1.44.9",
+  "boto3==1.44.13",
 ]
 
 [tool.uv.sources]
-bottle = {git = "https://git@github.com/bottlepy/bottle.git", tag = "0.13.4"}
+bottle = {git = "https://git@github.com/bottlepy/bottle.git", tag = "0.13.5"}
