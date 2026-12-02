@@ -105,7 +105,8 @@ fi
 # does not name a version fails the check.
 signed_from=1.0.0
 latest_status=$(curl -sS --retry 3 -o "$work/latest.txt" -w '%{http_code}' "$host/installer-builds/latest.txt" 2> /dev/null) || latest_status=000
-latest=$(tr -d '[:space:]' < "$work/latest.txt" 2> /dev/null)
+# Trim only surrounding whitespace, as the launcher does.
+latest=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$work/latest.txt" 2> /dev/null | tr -d '\n')
 if [ "$latest_status" = 403 ] || [ "$latest_status" = 404 ]; then
   echo "skipped: $host/installer-builds/latest.txt returned HTTP $latest_status: no launcher is published yet, so an update between launchers that verify updates is not checked yet"
 elif [ "$latest_status" != 200 ] || ! [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
