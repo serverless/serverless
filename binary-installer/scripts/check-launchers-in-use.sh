@@ -100,10 +100,17 @@ fi
 
 # The first launcher that verifies its updates, updating to the latest one:
 # serverless update must replace it with the versioned build latest.txt names.
-# This runs once a launcher newer than the first one is published.
+# This runs once a launcher newer than the first one is published. Before the
+# first launcher release the host answers 403 or 404; any other answer that
+# does not name a version fails the check.
 signed_from=1.0.0
-latest=$(curl -fsS --retry 3 "$host/installer-builds/latest.txt" 2> /dev/null | tr -d '[:space:]')
-if [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$latest" != "$signed_from" ]; then
+latest_status=$(curl -sS --retry 3 -o "$work/latest.txt" -w '%{http_code}' "$host/installer-builds/latest.txt" 2> /dev/null) || latest_status=000
+latest=$(tr -d '[:space:]' < "$work/latest.txt" 2> /dev/null)
+if [ "$latest_status" = 403 ] || [ "$latest_status" = 404 ]; then
+  echo "skipped: $host/installer-builds/latest.txt returned HTTP $latest_status: no launcher is published yet, so an update between launchers that verify updates is not checked yet"
+elif [ "$latest_status" != 200 ] || ! [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  fail "$host/installer-builds/latest.txt returned HTTP $latest_status and does not name a launcher version: ${latest:0:80}"
+elif [ "$latest" != "$signed_from" ]; then
   mkdir -p "$work/signed" "$work/signed-update" "$work/home-signed-update"
   if curl -fsSL --retry 3 -o "$work/signed/$exe" "$host/installer-builds/serverless-$signed_from-$os-$arch" &&
     curl -fsSL --retry 3 -o "$work/signed-target" "$host/installer-builds/serverless-$latest-$os-$arch"; then
@@ -121,7 +128,7 @@ if [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$latest" != "$signed_from" 
     fail "could not download launchers $signed_from and $latest from $host/installer-builds/"
   fi
 else
-  echo "skipped: no launcher newer than $signed_from is published, so an update between launchers that verify updates is not checked yet"
+  echo "skipped: latest.txt names $signed_from, so no launcher newer than $signed_from is published and an update between launchers that verify updates is not checked yet"
 fi
 
 # The oldest launcher in this repository.
