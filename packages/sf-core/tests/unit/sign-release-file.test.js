@@ -17,7 +17,8 @@ import url from 'url'
 // signs with a local test key and keeps uploads in a directory, so the
 // signature checks are real. The script runs only on Linux in the release
 // workflow.
-const itPosix = process.platform === 'win32' ? it.skip : it
+// The stand-ins use GNU tools (base64 -w0); the release runs on Linux.
+const itPosix = process.platform === 'linux' ? it : it.skip
 
 const scriptPath = path.resolve(
   path.dirname(url.fileURLToPath(import.meta.url)),

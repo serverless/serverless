@@ -29,9 +29,21 @@ if (!(lock.lockfileVersion >= 2) || !lock.packages) {
   console.error('npm-shrinkwrap.json must be lockfileVersion 2 or later.')
   process.exit(1)
 }
+// Every declared dependency must have its own entry in the shrinkwrap.
+const missing = Object.keys(declared).filter(
+  (name) => !lock.packages[`node_modules/${name}`],
+)
+if (missing.length > 0) {
+  console.error(
+    `npm-shrinkwrap.json does not pin these declared dependencies: ${missing.join(', ')}`,
+  )
+  process.exit(1)
+}
+// A full SHA-512 digest: 64 bytes, 88 base64 characters.
+const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/
 const unpinned = Object.entries(lock.packages)
   .filter(([key, entry]) => key !== '' && !entry.link && !entry.inBundle)
-  .filter(([, entry]) => !String(entry.integrity || '').startsWith('sha512-'))
+  .filter(([, entry]) => !SHA512.test(String(entry.integrity || '')))
   .map(([key]) => key)
 if (unpinned.length > 0) {
   console.error(

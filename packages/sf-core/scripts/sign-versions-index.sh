@@ -201,8 +201,16 @@ if ! err=$(aws s3api put-object --bucket "$bucket" --key "$name" \
   --if-none-match '*' 2>&1 > /dev/null); then
   [[ "$err" == *PreconditionFailed* ]] || { aws_error "$err"; exit 1; }
   get "$name" "$work/existing.json" > /dev/null
-  cmp -s "$work/existing.json" "$work/out/$name" ||
-    fail INDEX_CHANGED_DURING_RELEASE "s3://$bucket/$name is already published with other versions: another release job wrote it, or $pointer was moved back to an older list; nothing was changed."
+  if ! cmp -s "$work/existing.json" "$work/out/$name"; then
+    # Usually an earlier run wrote this list and stopped before moving the
+    # pointer: name what it holds that this run's list does not, so that run
+    # can be finished first.
+    only_there=$(jq -r --slurpfile mine "$work/out/$name" '$mine[0] as $m
+      | [(.supportedVersions - $m.supportedVersions)[]]
+        + (((.blockedVersions // []) - ($m.blockedVersions // [])) | map("blocked " + .))
+      | join(", ")' "$work/existing.json" 2> /dev/null || true)
+    fail INDEX_CHANGED_DURING_RELEASE "s3://$bucket/$name is already published with other versions${only_there:+ (it also lists: $only_there)}. Usually an earlier run wrote it and stopped before moving $pointer: finish that run first (rerun the signing job of that release, or the block or unblock job), then rerun this one. Otherwise $pointer was moved back to an older list. Nothing was changed."
+  fi
 fi
 
 "$sign_file" "$work/out/$name" "$bucket" "$key" "$pem" > /dev/null

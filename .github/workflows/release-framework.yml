@@ -273,7 +273,8 @@ jobs:
           name: stable-archive
           path: packages/framework-dist/release/
           if-no-files-found: error
-          retention-days: 30
+          # Longer than the 30 days GitHub holds a signing approval.
+          retention-days: 35
   sign-stable:
     name: 'Release: Sign Stable'
     # Signs what the archive job built, holding only the signing role. It

@@ -247,8 +247,13 @@ describe('release signing', () => {
         step.uses?.startsWith('aws-actions/configure-aws-credentials'),
       )
       expect(credentials.with['role-to-assume']).toMatch(SECRET)
-      for (const step of jobs[id].steps.filter((s) => s.env?.SIGNING_KEY)) {
-        expect(step.env.SIGNING_KEY).toMatch(SECRET)
+      // Every step that runs a signing script gets the key from a secret.
+      const signing = jobs[id].steps.filter((s) =>
+        /scripts\/sign-(release-file|versions-index)\.sh/.test(s.run ?? ''),
+      )
+      expect(signing.length).toBeGreaterThan(0)
+      for (const step of signing) {
+        expect(step.env?.SIGNING_KEY).toMatch(SECRET)
       }
     }
     for (const [id, job] of Object.entries(jobs)) {
@@ -299,6 +304,7 @@ describe('release signing', () => {
 
   // A job in stable-signing waits for a maintainer's approval, which GitHub
   // holds for up to 30 days, so what it signs must still be there by then.
+  // The artifact is the one uploaded by a job the signing job waits for.
   test('artifacts that stable signing jobs sign are kept as long as an approval can take', async () => {
     const files = (await readdir(workflowPath(''))).filter((name) =>
       /\.ya?ml$/.test(name),
@@ -306,19 +312,25 @@ describe('release signing', () => {
     let checked = 0
     for (const file of files) {
       const { jobs = {} } = (await load(file)) ?? {}
-      const uploads = Object.values(jobs).flatMap((job) =>
-        (job?.steps ?? []).filter((step) =>
-          step.uses?.startsWith('actions/upload-artifact'),
-        ),
-      )
-      for (const job of Object.values(jobs)) {
+      for (const [id, job] of Object.entries(jobs)) {
         if ((job?.environment?.name ?? job?.environment) !== 'stable-signing')
           continue
+        const uploads = [...ancestorsOf(jobs, id)].flatMap((ancestor) =>
+          (jobs[ancestor]?.steps ?? []).filter((step) =>
+            step.uses?.startsWith('actions/upload-artifact'),
+          ),
+        )
         for (const step of job.steps ?? []) {
           if (!step.uses?.startsWith('actions/download-artifact')) continue
-          const upload = uploads.find((u) => u.with?.name === step.with?.name)
-          expect(upload).toBeDefined()
-          expect(Number(upload.with['retention-days'])).toBeGreaterThanOrEqual(
+          const producers = uploads.filter(
+            (u) => u.with?.name === step.with?.name,
+          )
+          expect({ file, id, producers: producers.length }).toEqual({
+            file,
+            id,
+            producers: 1,
+          })
+          expect(Number(producers[0].with['retention-days'])).toBeGreaterThan(
             30,
           )
           checked++

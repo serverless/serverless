@@ -12,6 +12,10 @@ const scriptPath = path.resolve(
   '../../scripts/verify-dependencies-pinned.js',
 )
 
+// A real SHA-512 integrity value (of the empty string).
+const INTEGRITY =
+  'sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg=='
+
 let dir
 beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'verify-dependencies-pinned-'))
@@ -42,7 +46,7 @@ describe('verify-dependencies-pinned.js', () => {
         lockfileVersion: 3,
         packages: {
           '': {},
-          'node_modules/a': { integrity: 'sha512-AAAA' },
+          'node_modules/a': { integrity: INTEGRITY },
           'node_modules/local': { link: true },
         },
       },
@@ -70,6 +74,27 @@ describe('verify-dependencies-pinned.js', () => {
     )
     expect(status).toBe(1)
     expect(stderr).toMatch(/node_modules\/a, node_modules\/b/)
+  })
+
+  it('refuses a declared dependency the shrinkwrap does not list', () => {
+    const { status, stderr } = run(
+      { dependencies: { a: '^1' } },
+      { lockfileVersion: 3, packages: { '': {} } },
+    )
+    expect(status).toBe(1)
+    expect(stderr).toMatch(/does not pin these declared dependencies: a/)
+  })
+
+  it('refuses a truncated sha512 integrity hash', () => {
+    const { status, stderr } = run(
+      { dependencies: { a: '1.0.0' } },
+      {
+        lockfileVersion: 3,
+        packages: { '': {}, 'node_modules/a': { integrity: 'sha512-AAAA' } },
+      },
+    )
+    expect(status).toBe(1)
+    expect(stderr).toMatch(/node_modules\/a/)
   })
 
   it('refuses a lockfile older than version 2', () => {

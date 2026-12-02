@@ -52,7 +52,7 @@ bash ../sf-core/scripts/verify-release-package.sh "${verify_dir}/package"
 # The versioned archive is written once and never replaced. When it is already
 # on the host, as on a repeated run, it is accepted only if it is the same
 # bytes; it is read back through the install host's public address, because
-# the release role cannot read archives. canary.tgz is a moving copy.
+# the release role cannot read archives.
 upload_archive() {
     local file=$1 key=$2 err
     if err=$(aws s3api put-object --bucket "${s3_bucket}" --key "${key}" \
@@ -71,15 +71,22 @@ upload_archive() {
     echo "https://${s3_bucket}/${key} is already published with the same content."
 }
 upload_archive ./serverlessinc-framework-alpha-${version}.tgz "archives/${archive_name}"
-if [ "$is_canary" = true ]; then
-    aws s3 cp ./serverlessinc-framework-alpha-${version}.tgz s3://${s3_bucket}/archives/canary.tgz
-fi
 mkdir -p ./release
 cp ./serverlessinc-framework-alpha-${version}.tgz "./release/${archive_name}"
 cd ../sf-core
 fi
 
 [ "$phase" = archive ] && exit 0
+
+# canary.tgz is a moving copy of the latest canary. It moves only here, after
+# the signing job verified the published archive, so a canary whose signing
+# fails never becomes the latest one. The release role cannot read archives,
+# so the copy comes through the install host's public address.
+if [ "$is_canary" = true ]; then
+    curl -fsSL --retry 3 -o ./canary.tgz "https://${s3_bucket}/archives/${archive_name}"
+    aws s3 cp ./canary.tgz s3://${s3_bucket}/archives/canary.tgz
+    rm -f ./canary.tgz
+fi
 
 cd ./scripts
 aws s3 cp s3://${s3_bucket}/releases.json ./

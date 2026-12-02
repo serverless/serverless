@@ -19,7 +19,8 @@ import url from 'url'
 // calls, with a stand-in `aws` that keeps the bucket in a directory and signs
 // with local test keys. Each list is checked here the way a launcher checks
 // it. The script runs only on Linux in the release workflow.
-const itPosix = process.platform === 'win32' ? it.skip : it
+// The stand-ins use GNU tools (base64 -w0); the release runs on Linux.
+const itPosix = process.platform === 'linux' ? it : it.skip
 
 const scriptPath = path.resolve(
   path.dirname(url.fileURLToPath(import.meta.url)),
@@ -50,10 +51,10 @@ case "$1 $2" in
       --bucket) bucket=$2;; --key) key=$2;; --body) body=$2;;
       --if-match) m=$2;; --if-none-match) n=$2;; --cache-control) cc=$2;; esac; shift; done
     f="$STORE/$bucket/$key"; mkdir -p "$(dirname "$f")"
-    mkdir -p "$(dirname "$STORE/.cache-control/$bucket/$key")"; printf '%s' "$cc" > "$STORE/.cache-control/$bucket/$key"
     [ "$key" = versions-latest.txt ] && [ -n "$CHANGE_POINTER_BEFORE_PUT" ] && [ -f "$f" ] && echo ' ' >> "$f"
     if [ -n "$m" ] && { [ ! -f "$f" ] || [ "$m" != "$(etag "$f")" ]; }; then echo "An error occurred (PreconditionFailed)" >&2; exit 254; fi
     if [ -n "$n" ] && [ -f "$f" ]; then echo "An error occurred (PreconditionFailed)" >&2; exit 254; fi
+    mkdir -p "$(dirname "$STORE/.cache-control/$bucket/$key")"; printf '%s' "$cc" > "$STORE/.cache-control/$bucket/$key"
     cp "$body" "$f"; echo '{}' ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
@@ -368,15 +369,45 @@ describe('sign-versions-index.sh', () => {
   itPosix('refuses a pointer that names a list with another sequence', () => {
     run('--initialize')
     run('4.3.0')
-    // A genuine list copied under a newer name.
-    for (const suffix of ['', '.sha256', `.sha256.${keyId('main')}.sig`])
-      writeFileSync(
-        stored(`versions-5.json${suffix}`),
-        readFileSync(stored(`versions-2.json${suffix}`)),
-      )
+    // List 2 published again as versions-5.json, with a valid checksum and
+    // signature for that name: only the sequence inside (2) is wrong.
+    const body = readFileSync(stored('versions-2.json'))
+    const checksum = Buffer.from(
+      `${crypto.createHash('sha256').update(body).digest('hex')}  versions-5.json\n`,
+    )
+    writeFileSync(stored('versions-5.json'), body)
+    writeFileSync(stored('versions-5.json.sha256'), checksum)
+    writeFileSync(
+      stored(`versions-5.json.sha256.${keyId('main')}.sig`),
+      crypto
+        .sign('sha256', checksum, readFileSync(path.join(dir, 'main.pem')))
+        .toString('base64'),
+    )
     writeFileSync(stored('versions-latest.txt'), '5\n')
-    const { stderr } = run('4.4.0')
+    const { status, stderr } = run('4.4.0')
+    expect(status).not.toBe(0)
     expect(stderr).toMatch(/INDEX_SIGNATURE_INVALID: /)
+    expect(existsSync(stored('versions-6.json'))).toBe(false)
+  })
+
+  // A run that wrote the next list and stopped before the pointer blocks
+  // every other release until it is finished; the message names its list.
+  itPosix('names the list an unfinished run left behind', () => {
+    run('--initialize')
+    writeFileSync(
+      stored('versions-2.json'),
+      JSON.stringify({
+        sequence: 2,
+        supportedVersions: ['4.1.0', '4.2.0', '4.5.0'],
+        blockedVersions: ['4.1.13'],
+      }),
+    )
+    const { status, stderr } = run('4.4.0')
+    expect(status).not.toBe(0)
+    expect(stderr).toMatch(
+      /INDEX_CHANGED_DURING_RELEASE: .*\(it also lists: 4\.5\.0\)\. Usually an earlier run wrote it/,
+    )
+    expect(pointer()).toBe('1\n')
   })
 
   itPosix('stops when the pointer was moved back to an older list', () => {

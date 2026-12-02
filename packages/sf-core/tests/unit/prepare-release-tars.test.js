@@ -131,7 +131,8 @@ describe('prepareReleaseTars.sh', () => {
         'pack',
         'verify-release-package',
         'aws s3api put-object --bucket install.serverless-dev.com --key archives/canary-abc1234.tgz --body ./serverlessinc-framework-alpha-abc1234.tgz --if-none-match *',
-        'aws s3 cp ./serverlessinc-framework-alpha-abc1234.tgz s3://install.serverless-dev.com/archives/canary.tgz',
+        'curl -fsSL --retry 3 -o ./canary.tgz https://install.serverless-dev.com/archives/canary-abc1234.tgz',
+        'aws s3 cp ./canary.tgz s3://install.serverless-dev.com/archives/canary.tgz',
         'aws s3 cp s3://install.serverless-dev.com/releases.json ./',
         'node updateReleasesJson.cjs',
         'aws s3 cp ./releases.json s3://install.serverless-dev.com/releases.json',
@@ -185,6 +186,19 @@ describe('prepareReleaseTars.sh', () => {
       status: 0,
       calls: STABLE_PUBLISH_CALLS,
     })
+  })
+
+  // The latest-canary copy moves only after signing, in the publish phase.
+  itPosix('moves canary.tgz only in the publish phase', () => {
+    const archive = run({ canary: true, phase: 'archive' })
+    expect(archive.status).toBe(0)
+    expect(archive.calls.join('\n')).not.toMatch(/canary\.tgz/)
+    const publish = run({ canary: true, phase: 'publish' })
+    expect(publish.status).toBe(0)
+    expect(publish.calls.slice(0, 2)).toEqual([
+      'curl -fsSL --retry 3 -o ./canary.tgz https://install.serverless-dev.com/archives/canary-abc1234.tgz',
+      'aws s3 cp ./canary.tgz s3://install.serverless-dev.com/archives/canary.tgz',
+    ])
   })
 
   itPosix('copies a canary archive for signing under its canary name', () => {

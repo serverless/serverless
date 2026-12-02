@@ -7,7 +7,8 @@ import url from 'url'
 // verify-published-release.sh downloads an archive with its checksum and
 // signature and verifies them. These tests serve the files from a directory
 // through file:// URLs. The script runs only on Linux in the release workflow.
-const itPosix = process.platform === 'win32' ? it.skip : it
+// The stand-ins use GNU tools (base64 -w0); the release runs on Linux.
+const itPosix = process.platform === 'linux' ? it : it.skip
 
 const scriptPath = path.resolve(
   path.dirname(url.fileURLToPath(import.meta.url)),
@@ -37,7 +38,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 const run = () => {
   const result = spawnSync('bash', [
     scriptPath,
-    `file://${dir}`,
+    url.pathToFileURL(dir).href,
     'serverless-9.9.9.tgz',
     path.join(dir, 'pub.pem'),
   ])
