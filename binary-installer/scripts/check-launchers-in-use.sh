@@ -8,8 +8,11 @@
 #            that same build (with install scripts, and without them, where the
 #            first command downloads it)
 # Each one installs the latest release and a pinned older release with an
-# empty home directory, and the current one also runs `serverless update`,
-# which is how existing users move to a new launcher.
+# empty home directory. The current and the oldest launchers also run
+# `serverless update`, which is how existing users move to a new launcher: the
+# oldest one must be replaced by the build the host serves, and the current
+# one is either replaced or reported as already the latest, never left
+# unchanged with a warning.
 #
 #   check-launchers-in-use.sh <older commit>
 #
@@ -74,14 +77,20 @@ mkdir -p "$work/current"
 if curl -fsSL --retry 3 -o "$work/current/$exe" "$host/installer-builds/serverless-$os-$arch"; then
   chmod +x "$work/current/$exe"
   check_installs current "$work/current/$exe"
-  # serverless update replaces the launcher with the build the host serves
-  # now; the replaced launcher must still work.
+  # serverless update replaces the launcher with the latest versioned build,
+  # or replaces nothing when it is already the latest; the launcher it leaves
+  # must still work.
   mkdir -p "$work/update" "$work/home-update"
-  if out=$(run_launcher "$work/current/$exe" "$work/update" update 2>&1); then
-    echo "ok: current launcher ran serverless update"
-    check_installs updated "$work/current/$exe"
-  else
+  cp "$work/current/$exe" "$work/current-before"
+  if ! out=$(run_launcher "$work/current/$exe" "$work/update" update 2>&1); then
     fail "serverless update failed:"$'\n'"$out"
+  elif grep -q 'launcher was not updated' <<< "$out"; then
+    fail "serverless update kept the current launcher with a warning:"$'\n'"$out"
+  elif cmp -s "$work/current/$exe" "$work/current-before"; then
+    echo "ok: current launcher ran serverless update and is unchanged: it is already the build the host serves"
+  else
+    echo "ok: serverless update replaced the current launcher"
+    check_installs updated "$work/current/$exe"
   fi
 else
   fail "could not download $host/installer-builds/serverless-$os-$arch"
@@ -92,6 +101,17 @@ mkdir -p "$work/older-src" "$work/older"
 if git archive "$older_commit" binary-installer | tar -x -C "$work/older-src" &&
   ( cd "$work/older-src/binary-installer" && go build -o "$work/older/$exe" . ); then
   check_installs older "$work/older/$exe"
+  # Existing users move off this launcher with serverless update, which
+  # replaces it with the build the host serves today.
+  mkdir -p "$work/older-update" "$work/home-older-update"
+  if ! out=$(run_launcher "$work/older/$exe" "$work/older-update" update 2>&1); then
+    fail "serverless update failed on the older launcher:"$'\n'"$out"
+  elif [ -f "$work/current/$exe" ] && ! cmp -s "$work/older/$exe" "$work/current/$exe"; then
+    fail "serverless update did not replace the older launcher with the build the host serves:"$'\n'"$out"
+  else
+    echo "ok: serverless update replaced the older launcher with the build the host serves"
+    check_installs older-updated "$work/older/$exe"
+  fi
 else
   fail "could not build the launcher at $older_commit"
 fi

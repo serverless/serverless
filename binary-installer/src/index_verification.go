@@ -2,13 +2,13 @@ package version
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"sf-core/src/metadata"
@@ -91,11 +91,20 @@ func getVerifiedVersionsFile(baseURL string, force bool) (*metadata.VersionsFile
 		return nil, err
 	}
 	path := verifiedCachePath()
+	floor, _ := strconv.Atoi(indexFloor)
 	cached := readVerifiedCache(path, keys)
+	belowFloor := cached != nil && cached.Sequence < floor
+	if belowFloor {
+		// Cached by an older launcher, before the list this launcher was
+		// built with: this launcher refuses it, as it would from the host,
+		// and treats the machine as having no verified list.
+		cached = nil
+	}
 	legacy := readLegacyVersions()
 	// A list fetched, or a fallback taken, within the last day is reused
-	// without a request, as launchers always did.
-	if !force && checkedWithinADay() {
+	// without a request, as launchers always did, unless this launcher has
+	// just refused the cached list.
+	if !force && !belowFloor && checkedWithinADay() {
 		if cached != nil {
 			return asVersionsFile(cached), nil
 		}
@@ -103,15 +112,15 @@ func getVerifiedVersionsFile(baseURL string, force bool) (*metadata.VersionsFile
 			return legacy, nil
 		}
 	}
-	minSequence, _ := strconv.Atoi(indexFloor)
+	minSequence := floor
 	if cached != nil && cached.Sequence > minSequence {
 		minSequence = cached.Sequence
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	index, raw, keyID, err := verify.FetchIndex(ctx, &http.Client{Timeout: time.Minute}, baseURL, keys, minSequence)
+	index, _, keyID, err := verify.FetchIndex(ctx, &http.Client{Timeout: time.Minute}, baseURL, keys, minSequence)
 	if err == nil {
-		writeVerifiedCache(path, raw, keyID)
+		index = writeVerifiedCache(path, index, keyID, keys)
 		markChecked()
 		// This runs at most once a day, so it also clears a killed install's
 		// leftovers on a machine that never installs another release.
@@ -203,8 +212,13 @@ func unsignedVersions(baseURL, code string) (*metadata.VersionsFile, error) {
 	return parseVersions(body)
 }
 
-// keyIDPath is where the id of the key that verified the cached list is kept.
-func keyIDPath(cachePath string) string { return cachePath + ".key" }
+// verifiedCache is what versions-verified.json holds: the list, and the id of
+// the key that verified it. Both are in one file, replaced with one rename, so
+// a reader never pairs a key id from one write with a list from another.
+type verifiedCache struct {
+	KeyID string `json:"keyId"`
+	verify.Index
+}
 
 // readVerifiedCache returns the cached list only while this launcher still
 // trusts the key that verified it. After a key is replaced, a list it signed,
@@ -217,13 +231,13 @@ func readVerifiedCache(path string, keys []verify.Key) *verify.Index {
 	if err != nil {
 		return nil
 	}
-	keyID, err := os.ReadFile(keyIDPath(path))
-	if err != nil {
+	var cache verifiedCache
+	if json.Unmarshal(raw, &cache) != nil {
 		return nil
 	}
 	trusted := false
 	for _, key := range keys {
-		if key.ID == strings.TrimSpace(string(keyID)) {
+		if key.ID == cache.KeyID {
 			trusted = true
 		}
 	}
@@ -237,22 +251,70 @@ func readVerifiedCache(path string, keys []verify.Key) *verify.Index {
 	return index
 }
 
-func writeVerifiedCache(path string, raw []byte, keyID string) {
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	for _, f := range []struct {
-		name string
-		body []byte
-	}{{keyIDPath(path), []byte(keyID + "\n")}, {path, raw}} {
-		// A temporary file of its own, so launchers writing at the same time
-		// never rename each other's partial file into place.
-		tmp, err := os.CreateTemp(filepath.Dir(f.name), filepath.Base(f.name)+".tmp-*")
-		if err != nil {
-			continue
-		}
-		_, werr := tmp.Write(f.body)
-		cerr := tmp.Close()
-		if werr != nil || cerr != nil || os.Rename(tmp.Name(), f.name) != nil {
-			_ = os.Remove(tmp.Name())
-		}
+// Cache-lock tuning; variables so tests can shorten them.
+var (
+	cacheLockPollInterval = 50 * time.Millisecond
+	cacheLockWaitTimeout  = 5 * time.Second
+)
+
+// lockVerifiedCache waits until this launcher is the only one writing the
+// cached list and returns the function that ends that. Like lockRelease, it
+// never fails a command for want of a lock: when the lock file cannot be
+// opened or locked in time, it returns without the lock. The lock file is
+// never deleted.
+func lockVerifiedCache(path string) (unlock func()) {
+	noLock := func() {}
+	f, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return noLock
 	}
+	deadline := time.Now().Add(cacheLockWaitTimeout)
+	for {
+		ok, err := tryLockFile(f)
+		if err != nil {
+			_ = f.Close()
+			return noLock
+		}
+		if ok {
+			return func() {
+				_ = unlockFile(f)
+				_ = f.Close()
+			}
+		}
+		if time.Now().After(deadline) {
+			_ = f.Close()
+			return noLock
+		}
+		time.Sleep(cacheLockPollInterval)
+	}
+}
+
+// writeVerifiedCache caches index, verified with keyID, and returns the list
+// to use: index, or the newer list another launcher cached meanwhile, which
+// is kept. The cached list number never goes down while the key that set it
+// is trusted.
+func writeVerifiedCache(path string, index *verify.Index, keyID string, keys []verify.Key) *verify.Index {
+	dir := filepath.Dir(path)
+	_ = os.MkdirAll(dir, 0o755)
+	unlock := lockVerifiedCache(path)
+	defer unlock()
+	if current := readVerifiedCache(path, keys); current != nil && current.Sequence > index.Sequence {
+		return current
+	}
+	body, err := json.MarshalIndent(verifiedCache{KeyID: keyID, Index: *index}, "", "  ")
+	if err != nil {
+		return index
+	}
+	// A temporary file of its own, so launchers writing at the same time
+	// never rename each other's partial file into place.
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return index
+	}
+	_, werr := tmp.Write(append(body, '\n'))
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return index
 }

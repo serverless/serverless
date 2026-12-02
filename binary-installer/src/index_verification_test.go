@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"sf-core/src/metadata"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -346,14 +347,104 @@ func TestACachedListWithoutItsKeyIsIgnored(t *testing.T) {
 	if _, err := getVerifiedVersionsFile(h.ts.URL, true); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(keyIDPath(verifiedCachePath())); strings.TrimSpace(string(b)) != h.key.ID {
-		t.Fatalf("recorded key %q, want %s", b, h.key.ID)
+	raw, err := os.ReadFile(verifiedCachePath())
+	if err != nil {
+		t.Fatal(err)
 	}
-	os.Remove(keyIDPath(verifiedCachePath()))
+	var cache map[string]any
+	if err := json.Unmarshal(raw, &cache); err != nil || cache["keyId"] != h.key.ID || cache["sequence"] != float64(42) {
+		t.Fatalf("cache %s (%v), want keyId %s and sequence 42 in one record", raw, err, h.key.ID)
+	}
+	delete(cache, "keyId")
+	raw, _ = json.Marshal(cache)
+	os.WriteFile(verifiedCachePath(), raw, 0o644)
 	h.ts.Close()
 	// Offline, with no trustworthy verified list: the legacy cache, or an error.
 	if _, err := getVerifiedVersionsFile(h.ts.URL, true); err == nil {
 		t.Fatal("used a cached list whose key is unknown")
+	}
+}
+
+// A newer launcher, built when list 50 was current, finds list 42 cached by
+// an older launcher and checked today. It asks the host instead of reusing
+// list 42, and never falls back to it.
+func TestACachedListBelowTheFloorIsNotReused(t *testing.T) {
+	h := newIndexHost(t)
+	h.publish(t, 42, "4.48.0")
+	if _, err := getVerifiedVersionsFile(h.ts.URL, false); err != nil {
+		t.Fatal(err)
+	}
+	// An older launcher also left the unsigned list: neither is reused.
+	_, legacy := metadataCachePaths()
+	os.WriteFile(legacy, []byte(`{"supportedVersions":["4.30.0"],"blockedVersions":[]}`), 0o644)
+	indexFloor = "50"
+	h.publish(t, 50, "4.48.0", "4.50.0")
+	before := h.hits.Load()
+	vf, err := getVerifiedVersionsFile(h.ts.URL, false)
+	if err != nil || h.hits.Load() == before || strings.Join(vf.SupportedVersions, ",") != "4.48.0,4.50.0" {
+		t.Fatalf("got %v, %v (asked the host: %v)", vf, err, h.hits.Load() != before)
+	}
+
+	// The same machine offline, with list 42 cached and no legacy list: no
+	// verified list, as on a machine that has none.
+	os.Remove(verifiedCachePath())
+	os.Remove(legacy)
+	indexFloor = "0"
+	h.publish(t, 42, "4.48.0")
+	if _, err := getVerifiedVersionsFile(h.ts.URL, true); err != nil {
+		t.Fatal(err)
+	}
+	indexFloor = "50"
+	h.ts.Close()
+	if vf, err := getVerifiedVersionsFile(h.ts.URL, true); err == nil {
+		t.Fatalf("fell back to a list below the floor: %v", vf.SupportedVersions)
+	}
+	// With a legacy list, that list, as on a machine that has no verified one.
+	os.WriteFile(legacy, []byte(`{"supportedVersions":["4.30.0"],"blockedVersions":[]}`), 0o644)
+	vf, err = getVerifiedVersionsFile(h.ts.URL, true)
+	if err != nil || strings.Join(vf.SupportedVersions, ",") != "4.30.0" {
+		t.Fatalf("got %v, %v", vf, err)
+	}
+}
+
+// A launcher that verified an older list while another launcher cached a
+// newer one keeps the newer one, and uses it.
+func TestWritingAnOlderListKeepsTheNewerCachedOne(t *testing.T) {
+	h := newIndexHost(t)
+	keys := []verify.Key{h.key}
+	path := verifiedCachePath()
+	newer := &verify.Index{Sequence: 43, SupportedVersions: []string{"4.48.0", "4.49.0"}}
+	older := &verify.Index{Sequence: 42, SupportedVersions: []string{"4.48.0"}}
+	if got := writeVerifiedCache(path, newer, h.key.ID, keys); got.Sequence != 43 {
+		t.Fatalf("got list %d", got.Sequence)
+	}
+	if got := writeVerifiedCache(path, older, h.key.ID, keys); got.Sequence != 43 {
+		t.Fatalf("returned list %d, want the newer cached 43", got.Sequence)
+	}
+	if got := readVerifiedCache(path, keys); got == nil || got.Sequence != 43 {
+		t.Fatalf("cached %v, want list 43", got)
+	}
+}
+
+// Launchers writing lists at the same time leave the newest one cached.
+func TestConcurrentCacheWritesKeepTheNewestList(t *testing.T) {
+	h := newIndexHost(t)
+	keys := []verify.Key{h.key}
+	path := verifiedCachePath()
+	prev := cacheLockPollInterval
+	cacheLockPollInterval = time.Millisecond
+	t.Cleanup(func() { cacheLockPollInterval = prev })
+	var wg sync.WaitGroup
+	for n := 1; n <= 20; n++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			writeVerifiedCache(path, &verify.Index{Sequence: n, SupportedVersions: []string{"4.48.0"}}, h.key.ID, keys)
+		}(n)
+	}
+	wg.Wait()
+	if got := readVerifiedCache(path, keys); got == nil || got.Sequence != 20 {
+		t.Fatalf("cached %v, want list 20", got)
 	}
 }
 
