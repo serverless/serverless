@@ -48,6 +48,17 @@ describe('getEventSourceMappingReplacementContext', () => {
     ).toBe(MSK_REPLACEMENT_CONTEXT)
   })
 
+  it('reads a topic named consumerGroupId as a topic', () => {
+    expect(
+      getEventSourceMappingReplacementContext(
+        event(
+          'WorkerEventSourceMappingKafkaConsumerGroupId',
+          'An event source mapping with event source ("broker.example.com:9092"), function ("worker"), topics ("consumerGroupId") already exists. Please update or delete the existing mapping with UUID 1',
+        ),
+      ),
+    ).toBe(KAFKA_REPLACEMENT_CONTEXT)
+  })
+
   it('gives an SQS mapping the source-neutral line', () => {
     expect(
       getEventSourceMappingReplacementContext(

@@ -7,7 +7,9 @@ const CONSUMPTION_MODE_UPDATE_REASON =
   /Updates to the ConsumptionMode parameter are not supported/i
 const KAFKA_REASON = /topics \(|KafkaEventSourceConfig|ConsumptionMode/
 const MSK_REASON = /arn:aws[\w-]*:kafka:|amazonManagedKafkaEventSourceConfig/
-const CONSUMER_GROUP_ID_REASON = /consumerGroupId/
+// The field Lambda names, (selfManaged|amazonManaged)KafkaEventSourceConfig,
+// not the bare word, which a topic name can contain
+const CONSUMER_GROUP_ID_REASON = /KafkaEventSourceConfig\.consumerGroupId/
 // Logical IDs the Framework gives the mappings of `msk` and `kafka` events
 const MSK_LOGICAL_ID = /EventSourceMappingMSK/
 const KAFKA_LOGICAL_ID = /EventSourceMappingKafka/
