@@ -12,7 +12,9 @@
 # `serverless update`, which is how existing users move to a new launcher: the
 # oldest one must be replaced by the build the host serves, and the current
 # one is either replaced or reported as already the latest, never left
-# unchanged with a warning.
+# unchanged with a warning. Once a launcher newer than 1.0.0 is published,
+# launcher 1.0.0, the first that verifies its updates, must be replaced by the
+# versioned build latest.txt names.
 #
 #   check-launchers-in-use.sh <older commit>
 #
@@ -94,6 +96,32 @@ if curl -fsSL --retry 3 -o "$work/current/$exe" "$host/installer-builds/serverle
   fi
 else
   fail "could not download $host/installer-builds/serverless-$os-$arch"
+fi
+
+# The first launcher that verifies its updates, updating to the latest one:
+# serverless update must replace it with the versioned build latest.txt names.
+# This runs once a launcher newer than the first one is published.
+signed_from=1.0.0
+latest=$(curl -fsS --retry 3 "$host/installer-builds/latest.txt" 2> /dev/null | tr -d '[:space:]')
+if [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$latest" != "$signed_from" ]; then
+  mkdir -p "$work/signed" "$work/signed-update" "$work/home-signed-update"
+  if curl -fsSL --retry 3 -o "$work/signed/$exe" "$host/installer-builds/serverless-$signed_from-$os-$arch" &&
+    curl -fsSL --retry 3 -o "$work/signed-target" "$host/installer-builds/serverless-$latest-$os-$arch"; then
+    chmod +x "$work/signed/$exe"
+    cp "$work/signed/$exe" "$work/signed-before"
+    if ! out=$(run_launcher "$work/signed/$exe" "$work/signed-update" update 2>&1); then
+      fail "serverless update failed on launcher $signed_from:"$'\n'"$out"
+    elif cmp -s "$work/signed/$exe" "$work/signed-before" || ! cmp -s "$work/signed/$exe" "$work/signed-target"; then
+      fail "serverless update did not replace launcher $signed_from with $latest:"$'\n'"$out"
+    else
+      echo "ok: serverless update replaced launcher $signed_from with $latest"
+      check_installs signed-updated "$work/signed/$exe"
+    fi
+  else
+    fail "could not download launchers $signed_from and $latest from $host/installer-builds/"
+  fi
+else
+  echo "skipped: no launcher newer than $signed_from is published, so an update between launchers that verify updates is not checked yet"
 fi
 
 # The oldest launcher in this repository.
