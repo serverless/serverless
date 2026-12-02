@@ -30,6 +30,7 @@ check 'Dev Mode layers' node "${script_dir}/verify-dev-layer-packaging.js" "${pa
 check 'Dev Mode web bridge' node "${script_dir}/verify-dev-web-bridge-packaging.js" "${package_dir}"
 check 'Dev Mode runtime clients' node "${script_dir}/verify-dev-local-packaging.js" "${package_dir}"
 check 'config validator' node "${script_dir}/verify-config-validator-packaging.js" "${package_dir}"
+check 'npm dependencies pinned' node "${script_dir}/verify-dependencies-pinned.js" "${package_dir}"
 
 if [ "${#failed[@]}" -gt 0 ]; then
   echo 'Release package verification failed:' >&2

@@ -75,8 +75,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       IS_CANARY: true
-    outputs:
-      new_version: ${{ steps.tag_if_new_version.outputs.new_version }}
     steps:
       - name: 'Checkout Code'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,8 +117,94 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::377024778620:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
-      - name: 'Release: Upload Tarballs'
-        run: bash prepareReleaseTars.sh
+      - name: 'Release: Upload Archive'
+        run: bash prepareReleaseTars.sh archive
+      - name: 'Release: Keep Archive for Signing'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-archive
+          path: packages/framework-dist/release/
+          if-no-files-found: error
+          retention-days: 1
+  sign-canary:
+    name: 'Release: Sign Canary'
+    # Signs what the archive job built, holding only the signing role. It
+    # installs and builds nothing, so no dependency runs with that role.
+    needs: release-canary
+    runs-on: ubuntu-latest
+    # The signing role trusts this environment, which only main may deploy to.
+    environment: canary-signing
+    # Reads the code and requests the OIDC token for the signing role; it
+    # writes nothing to the repository.
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: 'Checkout Code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 'Release: Get Archive'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: canary-archive
+          path: packages/framework-dist/release
+      # Signs exactly the one archive this release builds, named after this
+      # run's commit, nothing else that might be in the artifact: a signature
+      # can never be attached to another commit's canary archive.
+      - name: 'Check: Archive To Sign'
+        run: |
+          archives=(../framework-dist/release/*)
+          name=$(basename "${archives[0]}")
+          commit=${name#canary-}
+          commit=${commit%.tgz}
+          [[ ${#archives[@]} -eq 1 && "$name" =~ ^canary-[0-9a-f]{7,40}\.tgz$ && "$GITHUB_SHA" == "$commit"* ]] ||
+            { echo "The canary artifact must hold exactly one canary-<commit>.tgz for this run's commit." >&2; exit 1; }
+      - name: 'Setup: AWS Credentials'
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ secrets.CANARY_SIGNING_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: 'Release: Sign Archive'
+        env:
+          SIGNING_KEY: ${{ secrets.CANARY_SIGNING_KEY_ARN }}
+        run: |
+          for archive in ../framework-dist/release/*.tgz; do
+            bash scripts/sign-release-file.sh "$archive" install.serverless-dev.com/archives "$SIGNING_KEY" ../../binary-installer/src/verify/keys/canary/main.pem
+          done
+      - name: 'Release: Verify Published Archive'
+        run: |
+          for archive in ../framework-dist/release/*.tgz; do
+            bash scripts/verify-published-release.sh https://install.serverless-dev.com/archives "$(basename "$archive")" ../../binary-installer/src/verify/keys/canary/main.pem
+          done
+  publish-canary:
+    name: 'Release: Publish Canary & Tag'
+    needs: sign-canary
+    runs-on: ubuntu-latest
+    env:
+      IS_CANARY: true
+    outputs:
+      new_version: ${{ steps.tag_if_new_version.outputs.new_version }}
+    steps:
+      - name: 'Checkout Code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
+      - name: 'Setup: Node.js'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+          check-latest: true
+          # No cache in release builds, so a poisoned cache can't reach what
+          # ships; package-manager-cache also stops the automatic npm cache.
+          package-manager-cache: false
+      - name: 'Setup: npm'
+        uses: ./.github/actions/setup-npm
+      - name: 'Setup: AWS Credentials'
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: arn:aws:iam::377024778620:role/GithubActionsPublicServerlessRepoAccessRole
+          aws-region: us-east-1
+      - name: 'Release: Publish'
+        run: bash prepareReleaseTars.sh publish
       - name: 'Release: Invalidate Cache'
         run: |
           aws cloudfront create-invalidation --distribution-id E1USPSJN28WQ8U --paths "/*"
@@ -138,8 +222,8 @@ jobs:
           fi
   release-stable:
     name: 'Release: Dist Tarball'
-    needs: release-canary
-    if: needs.release-canary.outputs.new_version
+    needs: publish-canary
+    if: needs.publish-canary.outputs.new_version
     runs-on: ubuntu-latest
     steps:
       - name: 'Checkout Code'
@@ -181,17 +265,100 @@ jobs:
         run: npm run build:mcp:entry
       - name: 'Build: Framework'
         run: npm run build
-      - name: 'Release: Upload Tarballs'
-        run: bash prepareReleaseTars.sh
+      - name: 'Release: Upload Archive'
+        run: bash prepareReleaseTars.sh archive
+      - name: 'Release: Keep Archive for Signing'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stable-archive
+          path: packages/framework-dist/release/
+          if-no-files-found: error
+          retention-days: 30
+  sign-stable:
+    name: 'Release: Sign Stable'
+    # Signs what the archive job built, holding only the signing role. It
+    # installs and builds nothing, so no dependency runs with that role.
+    needs: release-stable
+    runs-on: ubuntu-latest
+    environment: stable-signing
+    # Reads the code and requests the OIDC token for the signing role; it
+    # writes nothing to the repository.
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: 'Checkout Code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 'Release: Get Archive'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stable-archive
+          path: packages/framework-dist/release
+      # Signs exactly the one archive this release builds, nothing else that
+      # might be in the artifact.
+      - name: 'Check: Archive To Sign'
+        run: |
+          archives=(../framework-dist/release/*)
+          expected="serverless-$(jq -r .version package.json).tgz"
+          [[ ${#archives[@]} -eq 1 && "$(basename "${archives[0]}")" == "$expected" ]] ||
+            { echo "The stable artifact must hold exactly $expected." >&2; exit 1; }
+      - name: 'Setup: AWS Credentials'
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ secrets.STABLE_SIGNING_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: 'Release: Sign Archive'
+        env:
+          SIGNING_KEY: ${{ secrets.STABLE_SIGNING_KEY_ARN }}
+        run: |
+          for archive in ../framework-dist/release/*.tgz; do
+            bash scripts/sign-release-file.sh "$archive" install.serverless.com/archives "$SIGNING_KEY" ../../binary-installer/src/verify/keys/stable/main.pem
+          done
+      - name: 'Release: Verify Published Archive'
+        run: |
+          for archive in ../framework-dist/release/*.tgz; do
+            bash scripts/verify-published-release.sh https://install.serverless.com/archives "$(basename "$archive")" ../../binary-installer/src/verify/keys/stable/main.pem
+          done
+      - name: 'Release: Sign Versions Index'
+        env:
+          SIGNING_KEY: ${{ secrets.STABLE_SIGNING_KEY_ARN }}
+        run: bash scripts/sign-versions-index.sh install.serverless.com "$(jq -r .version package.json)" "$SIGNING_KEY" ../../binary-installer/src/verify/keys/stable/main.pem ../../binary-installer/src/verify/keys/stable
+  publish-stable:
+    name: 'Release: Publish Stable'
+    needs: sign-stable
+    runs-on: ubuntu-latest
+    steps:
+      - name: 'Checkout Code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 'Setup: Node.js'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+          check-latest: true
+          # No cache in release builds, so a poisoned cache can't reach what
+          # ships; package-manager-cache also stops the automatic npm cache.
+          package-manager-cache: false
+      - name: 'Setup: npm'
+        uses: ./.github/actions/setup-npm
+      - name: 'Install: Dependencies'
+        run: |
+          cd ../../
+          npm ci
+      - name: 'Setup: AWS Credentials'
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: arn:aws:iam::802587217904:role/GithubActionsPublicServerlessRepoAccessRole
+          aws-region: us-east-1
+      - name: 'Release: Publish'
+        run: bash prepareReleaseTars.sh publish
         env:
           RELEASES_MONGO_URI: ${{ secrets.RELEASES_MONGO_URI }}
       - name: 'Release: Invalidate Cache'
         run: |
-          aws cloudfront create-invalidation --distribution-id E3OEL4OJF1G5FG --paths "/releases.json"
-          aws cloudfront create-invalidation --distribution-id E3OEL4OJF1G5FG --paths "/versions.json"
+          aws cloudfront create-invalidation --distribution-id E3OEL4OJF1G5FG --paths "/releases.json" "/versions.json" "/versions-latest.txt"
   release-npm:
     name: 'Release: NPM Installer'
-    needs: release-stable
+    needs: publish-stable
     runs-on: ubuntu-latest
     defaults:
       run:

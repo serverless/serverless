@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'child_process'
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,6 +34,10 @@ if [ "$name" = git ] && [ "$1" = rev-parse ] && [ "$2" = --short ]; then echo ab
 if [ "$name" = git ] && [ "$1" = rev-parse ]; then [ -n "$TAG_EXISTS" ]; exit $?; fi
 if [ -n "$FAIL" ] && [[ "$line" == *"$FAIL"* ]]; then echo "$line -> failed" >> "$CALLS"; exit 1; fi
 echo "$line" >> "$CALLS"
+# $PUBLISHED: the archive is already on the host, with the bytes of that file,
+# or (SAME) with the bytes this run built.
+if [ "$name" = aws ] && [ "$2" = put-object ] && [ -n "$PUBLISHED" ]; then echo "An error occurred (PreconditionFailed) when calling the PutObject operation" >&2; exit 254; fi
+if [ "$name" = curl ]; then src=$PUBLISHED; [ "$src" = SAME ] && src=$(ls ./serverlessinc-framework-alpha-*.tgz); while [ $# -gt 0 ]; do [ "$1" = -o ] && cp "$src" "$2"; shift; done; exit 0; fi
 if [ "$name" = aws ] && [[ "$line" == *"cp s3://"* ]]; then echo '{}' > ./releases.json; fi
 exit 0
 `
@@ -56,7 +61,7 @@ beforeEach(() => {
   writeFileSync(path.join(core, 'package.json'), '{"version":"9.9.9"}')
   writeFileSync(path.join(core, 'scripts/pack-framework-dist.sh'), PACK)
   writeFileSync(path.join(core, 'scripts/verify-release-package.sh'), VERIFY)
-  for (const name of ['aws', 'node', 'npm', 'git']) {
+  for (const name of ['aws', 'node', 'npm', 'git', 'curl']) {
     const file = path.join(dir, 'bin', name)
     writeFileSync(file, STAND_IN)
     chmodSync(file, 0o755)
@@ -64,40 +69,54 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-const run = ({ canary = false, fail = '', tagExists = false } = {}) => {
+const run = ({
+  canary = false,
+  fail = '',
+  tagExists = false,
+  phase,
+  published,
+} = {}) => {
   const calls = path.join(dir, 'calls.log')
   writeFileSync(calls, '')
   const jq = execFileSync('bash', ['-c', 'command -v jq']).toString().trim()
-  const result = spawnSync('bash', ['prepareReleaseTars.sh'], {
-    cwd: path.join(dir, 'packages/sf-core'),
-    env: {
-      PATH: `${path.join(dir, 'bin')}:${path.dirname(jq)}:/usr/bin:/bin`,
-      CALLS: calls,
-      IS_CANARY: String(canary),
-      FAIL: fail,
-      TAG_EXISTS: tagExists ? '1' : '',
-      STUB_VERSION: canary ? 'abc1234' : '9.9.9',
+  const result = spawnSync(
+    'bash',
+    ['prepareReleaseTars.sh', ...(phase ? [phase] : [])],
+    {
+      cwd: path.join(dir, 'packages/sf-core'),
+      env: {
+        PATH: `${path.join(dir, 'bin')}:${path.dirname(jq)}:/usr/bin:/bin`,
+        CALLS: calls,
+        IS_CANARY: String(canary),
+        FAIL: fail,
+        TAG_EXISTS: tagExists ? '1' : '',
+        STUB_VERSION: canary ? 'abc1234' : '9.9.9',
+        PUBLISHED: published ?? '',
+      },
     },
-  })
+  )
   return {
     status: result.status,
     calls: readFileSync(calls, 'utf8').trim().split('\n'),
   }
 }
 
-const STABLE_CALLS = [
-  'aws s3 cp s3://install.serverless.com/releases.json ./',
-  'node updateReleasesJson.cjs',
+const STABLE_ARCHIVE_CALLS = [
   'node prepareDistributionTarballs.js',
   'pack',
   'verify-release-package',
-  'aws s3 cp ./serverlessinc-framework-alpha-9.9.9.tgz s3://install.serverless.com/archives/serverless-9.9.9.tgz',
+  'aws s3api put-object --bucket install.serverless.com --key archives/serverless-9.9.9.tgz --body ./serverlessinc-framework-alpha-9.9.9.tgz --if-none-match *',
+]
+const STABLE_PUBLISH_CALLS = [
+  'aws s3 cp s3://install.serverless.com/releases.json ./',
+  'node updateReleasesJson.cjs',
   'aws s3 cp ./releases.json s3://install.serverless.com/releases.json',
   'npm run -w=@serverlessinc/release-scripts publish:release 9.9.9',
   'npm run -w=@serverlessinc/release-scripts publish:release-metadata 9.9.9',
   'git tag sf-core-installer@9.9.9',
   'git push origin sf-core-installer@9.9.9',
 ]
+const STABLE_CALLS = [...STABLE_ARCHIVE_CALLS, ...STABLE_PUBLISH_CALLS]
 
 describe('prepareReleaseTars.sh', () => {
   itPosix('publishes a stable release in order', () => {
@@ -108,13 +127,13 @@ describe('prepareReleaseTars.sh', () => {
     expect(run({ canary: true })).toEqual({
       status: 0,
       calls: [
-        'aws s3 cp s3://install.serverless-dev.com/releases.json ./',
-        'node updateReleasesJson.cjs',
         'node prepareDistributionTarballs.js',
         'pack',
         'verify-release-package',
-        'aws s3 cp ./serverlessinc-framework-alpha-abc1234.tgz s3://install.serverless-dev.com/archives/canary-abc1234.tgz',
+        'aws s3api put-object --bucket install.serverless-dev.com --key archives/canary-abc1234.tgz --body ./serverlessinc-framework-alpha-abc1234.tgz --if-none-match *',
         'aws s3 cp ./serverlessinc-framework-alpha-abc1234.tgz s3://install.serverless-dev.com/archives/canary.tgz',
+        'aws s3 cp s3://install.serverless-dev.com/releases.json ./',
+        'node updateReleasesJson.cjs',
         'aws s3 cp ./releases.json s3://install.serverless-dev.com/releases.json',
       ],
     })
@@ -142,6 +161,67 @@ describe('prepareReleaseTars.sh', () => {
       expect(calls.slice(failed + 1)).toEqual([])
     })
   }
+
+  itPosix(
+    'the archive phase uploads the archive and copies it for signing, nothing else',
+    () => {
+      expect(run({ phase: 'archive' })).toEqual({
+        status: 0,
+        calls: STABLE_ARCHIVE_CALLS,
+      })
+      expect(
+        existsSync(
+          path.join(
+            dir,
+            'packages/framework-dist/release/serverless-9.9.9.tgz',
+          ),
+        ),
+      ).toBe(true)
+    },
+  )
+
+  itPosix('the publish phase updates only what points at the archive', () => {
+    expect(run({ phase: 'publish' })).toEqual({
+      status: 0,
+      calls: STABLE_PUBLISH_CALLS,
+    })
+  })
+
+  itPosix('copies a canary archive for signing under its canary name', () => {
+    expect(run({ canary: true, phase: 'archive' }).status).toBe(0)
+    expect(
+      existsSync(
+        path.join(dir, 'packages/framework-dist/release/canary-abc1234.tgz'),
+      ),
+    ).toBe(true)
+  })
+
+  // A repeated archive run finds its archive already on the host.
+  itPosix('accepts an archive already published with the same bytes', () => {
+    const { status, calls } = run({ phase: 'archive', published: 'SAME' })
+    expect(status).toBe(0)
+    expect(calls.at(-1)).toBe(
+      'curl -fsSL --retry 3 -o ' +
+        calls.at(-1).split(' -o ')[1].split(' ')[0] +
+        ' https://install.serverless.com/archives/serverless-9.9.9.tgz',
+    )
+  })
+
+  itPosix(
+    'stops when the published archive has other bytes, and replaces nothing',
+    () => {
+      const other = path.join(dir, 'other.tgz')
+      writeFileSync(other, 'other bytes')
+      const { status, calls } = run({ published: other })
+      expect(status).not.toBe(0)
+      expect(calls.at(-1)).toMatch(/^curl /)
+      expect(calls.some((call) => call.includes('releases.json'))).toBe(false)
+    },
+  )
+
+  itPosix('refuses an unknown phase', () => {
+    expect(run({ phase: 'everything' }).status).toBe(2)
+  })
 
   itPosix('repeats a run whose tag already exists without failing', () => {
     expect(run({ tagExists: true })).toEqual({

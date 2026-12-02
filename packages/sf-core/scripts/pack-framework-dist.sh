@@ -17,11 +17,20 @@ rm -f dist/test-*.js dist/test-*.js.map
 # package root, so the file must sit there as a sibling of `package.json`
 # rather than under `dist/`/`lib/`/`docs/`. It's copied into place by
 # `prepareDistributionTarballs.js` before this script runs.
+#
+# GNU tar (the release runs on Linux) also makes the archive reproducible:
+# entries sorted, every file time set to the commit time, and gzip without its
+# own timestamp. A re-run of a release job that already uploaded the archive
+# rebuilds the same bytes, which the write-once upload accepts; any other
+# archive under that name is refused (prepareReleaseTars.sh).
 if tar --version 2>&1 | grep -q 'GNU'; then
-    tar czf "serverlessinc-framework-alpha-${version}.tgz" \
+    mtime=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}
+    tar cf - \
         --transform='s,^,package/,' \
         --owner=0 --group=0 --numeric-owner \
-        package.json dist lib docs db.json.gz
+        --sort=name --mtime="@${mtime}" --format=gnu \
+        package.json dist lib docs db.json.gz |
+        gzip -n > "serverlessinc-framework-alpha-${version}.tgz"
 else
     # BSD tar (macOS)
     tar czf "serverlessinc-framework-alpha-${version}.tgz" \
