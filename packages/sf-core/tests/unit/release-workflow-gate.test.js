@@ -1,4 +1,4 @@
-import { readFile } from 'fs/promises'
+import { readdir, readFile } from 'fs/promises'
 import path from 'path'
 import url from 'url'
 import yaml from 'js-yaml'
@@ -31,7 +31,7 @@ const SHARED_PERMISSIONS = { 'id-token': 'write', contents: 'read' }
 // status function implies success(), so these still require every job they
 // need to have passed.
 const ALLOWED_RELEASE_IFS = {
-  'release-stable': 'needs.release-canary.outputs.new_version',
+  'release-stable': 'needs.publish-canary.outputs.new_version',
 }
 
 const ancestorsOf = (jobs, id, seen = new Set()) => {
@@ -189,5 +189,193 @@ describe('shared test workflow', () => {
       ({ name }) => name === 'Test: Integration',
     )
     expect(step.shell).toBe('bash')
+  })
+})
+
+// Release archives are signed by a job of their own, between the job that
+// builds and uploads the archive and the job that lists it for users. That job
+// alone holds the signing role and key, and it installs and builds nothing, so
+// no dependency or build script ever runs with them.
+describe('release signing', () => {
+  const SIGNING_JOBS = {
+    'sign-canary': { after: 'release-canary', before: 'publish-canary' },
+    'sign-stable': { after: 'release-stable', before: 'publish-stable' },
+  }
+  const SIGNING_JOB_ACTIONS = [
+    'actions/checkout',
+    'actions/download-artifact',
+    'aws-actions/configure-aws-credentials',
+  ]
+  const SECRET = /^\$\{\{ secrets\.[A-Z_]+ \}\}$/
+
+  test('each channel signs between building the archive and publishing it', async () => {
+    const { jobs } = await load('release-framework.yml')
+    for (const [id, { after, before }] of Object.entries(SIGNING_JOBS)) {
+      expect({ id, needs: needsOf(jobs[id]) }).toEqual({ id, needs: [after] })
+      expect({ id: before, needs: needsOf(jobs[before]) }).toEqual({
+        id: before,
+        needs: [id],
+      })
+    }
+  })
+
+  test('signing jobs install and build nothing', async () => {
+    const { jobs } = await load('release-framework.yml')
+    for (const id of Object.keys(SIGNING_JOBS)) {
+      for (const step of jobs[id].steps) {
+        if (step.uses) {
+          const action = step.uses.split('@')[0]
+          expect({
+            id,
+            action,
+            allowed: SIGNING_JOB_ACTIONS.includes(action),
+          }).toEqual({ id, action, allowed: true })
+        }
+        expect({ id, step: step.name, run: step.run ?? '' }).not.toEqual({
+          id,
+          step: step.name,
+          run: expect.stringMatching(/\b(npm|npx|node|yarn|pnpm|make|go)\b/),
+        })
+      }
+    }
+  })
+
+  test('signing credentials come from secrets and reach only the signing jobs', async () => {
+    const { jobs } = await load('release-framework.yml')
+    for (const id of Object.keys(SIGNING_JOBS)) {
+      const credentials = jobs[id].steps.find((step) =>
+        step.uses?.startsWith('aws-actions/configure-aws-credentials'),
+      )
+      expect(credentials.with['role-to-assume']).toMatch(SECRET)
+      // Every step that runs a signing script gets the key from a secret.
+      const signing = jobs[id].steps.filter((s) =>
+        /scripts\/sign-(release-file|versions-index)\.sh/.test(s.run ?? ''),
+      )
+      expect(signing.length).toBeGreaterThan(0)
+      for (const step of signing) {
+        expect(step.env?.SIGNING_KEY).toMatch(SECRET)
+      }
+    }
+    for (const [id, job] of Object.entries(jobs)) {
+      if (SIGNING_JOBS[id]) continue
+      expect({ id, signing: /SIGNING_/.test(JSON.stringify(job)) }).toEqual({
+        id,
+        signing: false,
+      })
+    }
+  })
+
+  // The signing roles trust these environments, not a branch, so no other job
+  // on main can assume them.
+  test('each signing job runs in its protected environment', async () => {
+    const { jobs } = await load('release-framework.yml')
+    expect(jobs['sign-canary'].environment).toBe('canary-signing')
+    expect(jobs['sign-stable'].environment).toBe('stable-signing')
+  })
+
+  // A signing job signs only the one archive its own release built: canary
+  // the archive named after this run's commit, stable the one named after the
+  // version being released. The check runs before any credentials are set up.
+  test('each signing job checks the archive name before it signs', async () => {
+    const { jobs } = await load('release-framework.yml')
+    const expectations = {
+      'sign-canary': /GITHUB_SHA" == "\$commit"\*/,
+      'sign-stable':
+        /expected="serverless-\$\(jq -r \.version package\.json\)\.tgz"/,
+    }
+    for (const [id, pattern] of Object.entries(expectations)) {
+      const steps = jobs[id].steps
+      const check = steps.findIndex((s) => s.name === 'Check: Archive To Sign')
+      const credentials = steps.findIndex((s) =>
+        s.uses?.startsWith('aws-actions/configure-aws-credentials'),
+      )
+      expect({
+        id,
+        check: check >= 0,
+        beforeCredentials: check < credentials,
+      }).toEqual({
+        id,
+        check: true,
+        beforeCredentials: true,
+      })
+      expect(steps[check].run).toMatch(pattern)
+    }
+  })
+
+  // A job in stable-signing waits for a maintainer's approval, which GitHub
+  // holds for up to 30 days, so what it signs must still be there by then.
+  // The artifact is the one uploaded by a job the signing job waits for.
+  test('artifacts that stable signing jobs sign are kept as long as an approval can take', async () => {
+    const files = (await readdir(workflowPath(''))).filter((name) =>
+      /\.ya?ml$/.test(name),
+    )
+    let checked = 0
+    for (const file of files) {
+      const { jobs = {} } = (await load(file)) ?? {}
+      for (const [id, job] of Object.entries(jobs)) {
+        if ((job?.environment?.name ?? job?.environment) !== 'stable-signing')
+          continue
+        const uploads = [...ancestorsOf(jobs, id)].flatMap((ancestor) =>
+          (jobs[ancestor]?.steps ?? []).filter((step) =>
+            step.uses?.startsWith('actions/upload-artifact'),
+          ),
+        )
+        for (const step of job.steps ?? []) {
+          if (!step.uses?.startsWith('actions/download-artifact')) continue
+          const producers = uploads.filter(
+            (u) => u.with?.name === step.with?.name,
+          )
+          expect({ file, id, producers: producers.length }).toEqual({
+            file,
+            id,
+            producers: 1,
+          })
+          expect(Number(producers[0].with['retention-days'])).toBeGreaterThan(
+            30,
+          )
+          checked++
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0)
+  })
+
+  // Any job that names a signing environment can sign once it runs on main,
+  // so only the jobs below may name one. A new one is a reviewed line here.
+  test('only the signing jobs name a signing environment', async () => {
+    const allowed = {
+      'canary-signing': ['release-framework.yml#sign-canary'],
+      'stable-signing': ['release-framework.yml#sign-stable'],
+    }
+    const found = {}
+    const files = (await readdir(workflowPath(''))).filter((name) =>
+      /\.ya?ml$/.test(name),
+    )
+    for (const file of files) {
+      const { jobs = {} } = (await load(file)) ?? {}
+      for (const [id, job] of Object.entries(jobs)) {
+        const env = job?.environment?.name ?? job?.environment
+        if (typeof env === 'string' && /signing/.test(env)) {
+          ;(found[env] ??= []).push(`${file}#${id}`)
+        }
+      }
+    }
+    for (const list of Object.values(found)) list.sort()
+    expect(found).toEqual(allowed)
+  })
+})
+
+// A new launcher reads the versions index to find releases, so the index
+// lists a version only after its published archive verifies.
+describe('stable release listing', () => {
+  test('verifies the published archive before signing the versions index', async () => {
+    const { jobs } = await load('release-framework.yml')
+    const steps = jobs['sign-stable'].steps.map(({ name }) => name)
+    expect(steps.indexOf('Release: Verify Published Archive')).toBeGreaterThan(
+      -1,
+    )
+    expect(steps.indexOf('Release: Verify Published Archive')).toBeLessThan(
+      steps.indexOf('Release: Sign Versions Index'),
+    )
   })
 })
