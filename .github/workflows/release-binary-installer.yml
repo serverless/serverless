@@ -39,6 +39,11 @@ jobs:
           version=$(cat VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "binary-installer/VERSION must be x.y.z, not '$version'" >&2; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Versioned builds are written once, and existing launchers never update
+      # to a lower version, so VERSION must be higher than the launcher
+      # published now.
+      - name: 'Check: Launcher Version'
+        run: bash scripts/check-launcher-version.sh "${{ steps.version.outputs.version }}" https://install.serverless.com
       # A launcher built without its trusted keys refuses every install, and
       # its versioned builds are written once, so stop before anything is
       # built or uploaded.

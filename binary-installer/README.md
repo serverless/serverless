@@ -47,11 +47,11 @@ The release workflow (`.github/workflows/release-binary-installer.yml`) signs vi
 
 ## Releasing the launcher
 
-The launcher has its own version in `binary-installer/VERSION` (semver). It is raised by hand in a reviewed pull request, like the Framework's version, and every launcher release needs a new one: the versioned files it publishes are written once and can never be replaced.
+The launcher has its own version in `binary-installer/VERSION` (semver). It is raised by hand in a reviewed pull request, like the Framework's version, and every launcher release needs a higher one: the versioned files it publishes are written once and can never be replaced, and launchers never update to a lower version. The release stops before building when `VERSION` is not higher than the published launcher.
 
 The release runs when someone starts the "Release: Binary Installer" workflow from `main`. It runs five jobs:
 
-1. **Build**: with no cloud credentials, verifies the latest signed versions list on the install host with the launcher's keys and checks that every release it lists is signed and matches its checksum (`scripts/check-signed-releases.sh`), then builds that list's number in as the launcher's floor, runs the unit tests and builds every platform. The release stops if no signed list is published yet or any listed release could not be verified by this launcher.
+1. **Build**: with no cloud credentials, checks that `VERSION` is higher than the launcher `installer-builds/latest.txt` names now (`scripts/check-launcher-version.sh`; any version passes while no launcher is published), verifies the latest signed versions list on the install host with the launcher's keys and checks that every release it lists is signed and matches its checksum (`scripts/check-signed-releases.sh`), then builds that list's number in as the launcher's floor, runs the unit tests and builds every platform. The release stops if no signed list is published yet or any listed release could not be verified by this launcher.
 2. **Sign Windows build**: in the `windows-signing` environment, Authenticode-signs the Windows build and hands back only that build. This job holds only the Windows signing credential and builds nothing.
 3. **Upload**: checks that the Windows build came back signed, then uploads each build as `installer-builds/serverless-<version>-<os>-<arch>`. An upload never replaces a file: when `VERSION` was not raised, the release stops here and nothing is published.
 4. **Sign**: in the `stable-signing` environment, which only `main` may use and which waits for a maintainer's approval, signs each build's checksum and reads every file back from the install host to verify it. This job installs and builds nothing.

@@ -453,6 +453,20 @@ describe('launcher release signing', () => {
     expect(steps[check].run).toContain('INDEX_FLOOR=')
   })
 
+  // Versioned launcher builds are written once and existing launchers never
+  // update to a lower version, so the build stops unless VERSION is higher
+  // than the launcher published now.
+  test('checks the launcher version is higher than the published one before building', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const steps = jobs['build-installer-binary'].steps
+    const names = steps.map(({ name }) => name)
+    const check = names.indexOf('Check: Launcher Version')
+    expect(check).toBeGreaterThan(names.indexOf('Setup: Version'))
+    expect(check).toBeLessThan(names.indexOf('Build: Production'))
+    expect(steps[check].run).toContain('scripts/check-launcher-version.sh')
+    expect(steps[check].run).toContain('steps.version.outputs.version')
+  })
+
   // The Windows signing credential trusts the windows-signing environment,
   // and the upload role trusts main outside any environment, so each
   // credential is reachable from one job only.
