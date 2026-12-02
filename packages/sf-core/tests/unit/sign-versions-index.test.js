@@ -405,7 +405,25 @@ describe('sign-versions-index.sh', () => {
     const { status, stderr } = run('4.4.0')
     expect(status).not.toBe(0)
     expect(stderr).toMatch(
-      /INDEX_CHANGED_DURING_RELEASE: .*\(it also lists: 4\.5\.0\)\. Usually an earlier run wrote it/,
+      /INDEX_CHANGED_DURING_RELEASE: .*\(compared with this run, that list has: 4\.5\.0 added\)\. Usually an earlier run wrote it/,
+    )
+    expect(pointer()).toBe('1\n')
+  })
+
+  itPosix('names a version an unfinished block or unblock run changed', () => {
+    run('--initialize')
+    writeFileSync(
+      stored('versions-2.json'),
+      JSON.stringify({
+        sequence: 2,
+        supportedVersions: ['4.1.0', '4.2.0'],
+        blockedVersions: ['4.2.0'],
+      }),
+    )
+    const { status, stderr } = run('4.4.0')
+    expect(status).not.toBe(0)
+    expect(stderr).toMatch(
+      /\(compared with this run, that list has: 4\.2\.0 blocked, 4\.1\.13 unblocked\)\./,
     )
     expect(pointer()).toBe('1\n')
   })
