@@ -103,9 +103,6 @@ updates:
       - dependency-name: 'globby'
         # globby v15 drops support for Node.js 18
         versions: ['>= 15.0.0']
-      - dependency-name: 'glob'
-        # glob v15 drops support for Node.js 18
-        versions: ['>= 15.0.0']
       - dependency-name: 'chokidar'
         # chokidar v5 drops support for Node.js 18
         versions: ['>= 5.0.0']
