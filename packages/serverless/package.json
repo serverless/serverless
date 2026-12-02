@@ -107,7 +107,7 @@
     "tsx": "^4.23.15",
     "type": "^2.7.3",
     "uuid": "^13.0.2",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@aws-sdk/client-secrets-manager": "3.1177.0",
