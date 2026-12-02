@@ -3,6 +3,13 @@ import resolveLambdaTarget from '../../../utils/resolve-lambda-target.js'
 import getStreamNameFromArn from '../../../utils/get-stream-name-from-arn.js'
 import ServerlessError from '../../../../../serverless-error.js'
 import usesDedicatedPerFunctionRole from '../../lib/uses-dedicated-per-function-role.js'
+import {
+  onFailureDestinationsSchema,
+  resolveOnFailureDestination,
+  createOnFailureStatements,
+  addOnFailureDestination,
+  pushOnFailureStatements,
+} from './lib/on-failure-destination.js'
 
 class AwsCompileStreamEvents {
   constructor(serverless) {
@@ -123,43 +130,7 @@ events:
               description: `Enable partial batch item failure response mode.`,
               enum: ['ReportBatchItemFailures'],
             },
-            destinations: {
-              description: `Destination configuration for failed batches.`,
-              type: 'object',
-              properties: {
-                onFailure: {
-                  description: `Destination target for failed batch records.`,
-                  anyOf: [
-                    { $ref: '#/definitions/awsArnString' },
-                    {
-                      type: 'object',
-                      properties: {
-                        // arn constraints are listed in oneOf property of this schema
-                        arn: {},
-                        type: { enum: ['sns', 'sqs'] },
-                      },
-                      additionalProperties: false,
-                      anyOf: [
-                        {
-                          properties: {
-                            arn: { $ref: '#/definitions/awsCfFunction' },
-                          },
-                          required: ['arn', 'type'],
-                        },
-                        {
-                          properties: {
-                            arn: { $ref: '#/definitions/awsArnString' },
-                          },
-                          required: ['arn'],
-                        },
-                      ],
-                    },
-                  ],
-                },
-              },
-              additionalProperties: false,
-              required: ['onFailure'],
-            },
+            destinations: onFailureDestinationsSchema,
             tumblingWindowInSeconds: {
               description: `Tumbling window duration in seconds for aggregation.`,
               type: 'integer',
@@ -237,16 +208,7 @@ events:
           Action: ['kinesis:SubscribeToShard'],
           Resource: [],
         }
-        const onFailureSnsStatement = {
-          Effect: 'Allow',
-          Action: ['sns:Publish'],
-          Resource: [],
-        }
-        const onFailureSqsStatement = {
-          Effect: 'Allow',
-          Action: ['sqs:ListQueues', 'sqs:SendMessage'],
-          Resource: [],
-        }
+        const onFailureStatements = createOnFailureStatements()
 
         functionObj.events.forEach((event) => {
           if (event.stream) {
@@ -358,28 +320,16 @@ events:
             }
 
             if (event.stream.destinations) {
-              let OnFailureDestinationArn
-
-              if (typeof event.stream.destinations.onFailure === 'object') {
-                OnFailureDestinationArn =
-                  event.stream.destinations.onFailure.arn
-              } else {
-                OnFailureDestinationArn = event.stream.destinations.onFailure
-              }
-
-              const destinationType =
-                event.stream.destinations.onFailure.type ||
-                OnFailureDestinationArn.split(':')[2]
+              const destination = resolveOnFailureDestination(
+                event.stream.destinations.onFailure,
+                { eventType: 'stream', functionName },
+              )
               // add on failure destination ARNs to PolicyDocument statements
-              if (destinationType === 'sns') {
-                onFailureSnsStatement.Resource.push(OnFailureDestinationArn)
-              } else {
-                onFailureSqsStatement.Resource.push(OnFailureDestinationArn)
-              }
+              addOnFailureDestination(onFailureStatements, destination)
 
               streamResource.Properties.DestinationConfig = {
                 OnFailure: {
-                  Destination: OnFailureDestinationArn,
+                  Destination: destination.arn,
                 },
               }
             }
@@ -462,12 +412,7 @@ events:
           if (kinesisConsumerStatement.Resource.length) {
             statement.push(kinesisConsumerStatement)
           }
-          if (onFailureSnsStatement.Resource.length) {
-            statement.push(onFailureSnsStatement)
-          }
-          if (onFailureSqsStatement.Resource.length) {
-            statement.push(onFailureSqsStatement)
-          }
+          pushOnFailureStatements(onFailureStatements, statement)
         }
       }
     })

@@ -72,6 +72,26 @@ describe('the live mcp suite is reachable only through test:mcp', () => {
   })
 })
 
+// The live kafka suite builds its own Kafka 4.2 broker on EC2 for every run, so
+// it runs from its own path-filtered workflow (.github/workflows/ci-kafka.yml)
+// via `test:kafka`, not on every pull request.
+describe('the live kafka suite is reachable only through test:kafka', () => {
+  const KAFKA_PATH = 'tests/integration/kafka/'
+
+  test.each(['test', 'test:binary'])(
+    'the %s script excludes the kafka suite',
+    async (scriptName) => {
+      const scripts = await readScripts()
+      expect([...ignorePatternsOf(scripts[scriptName])]).toContain(KAFKA_PATH)
+    },
+  )
+
+  test('test:kafka targets the kafka suite', async () => {
+    const scripts = await readScripts()
+    expect(passesPathArgument(scripts['test:kafka'], KAFKA_PATH)).toBe(true)
+  })
+})
+
 // CI runs these scripts on Linux and Windows. npm runs scripts through cmd.exe
 // on Windows, which neither sets variables with POSIX `NAME=value` syntax nor
 // expands globs: Jest then treats a pattern like `tests/resolvers/**` as

@@ -1,6 +1,6 @@
 <!--
 title: Self-Managed Apache Kafka Events
-description: 'Trigger a Lambda function from a self-managed Apache Kafka topic with the kafka event: authentication, VPC access, batching, filters and provisioned mode.'
+description: 'Trigger a Lambda function from a self-managed Apache Kafka topic with the kafka event: authentication, VPC access, queue mode, batching and filters.'
 short_title: Kafka
 keywords:
   [
@@ -8,6 +8,8 @@ keywords:
     'AWS Lambda Kafka trigger',
     'self-managed Apache Kafka',
     'Kafka event source mapping',
+    'Kafka queue mode',
+    'Kafka share groups',
     'SASL/SCRAM',
     'mTLS',
   ]
@@ -66,19 +68,21 @@ Lambda must reach the brokers: either they have public endpoints, or you give th
 
 The `kafka` event accepts these keys:
 
-| Key                         | Type                                       | Default                      | Description                                                    |
-| --------------------------- | ------------------------------------------ | ---------------------------- | -------------------------------------------------------------- |
-| `accessConfigurations`      | object                                     | Required                     | Authentication and VPC settings; at least one key              |
-| `bootstrapServers`          | list of `host:port` strings                | Required                     | The cluster's bootstrap brokers                                |
-| `topic`                     | string                                     | Required                     | The topic to consume                                           |
-| `consumerGroupId`           | string, up to 200 characters               | Not set                      | The Kafka consumer group to join                               |
-| `startingPosition`          | `TRIM_HORIZON`, `LATEST` or `AT_TIMESTAMP` | `TRIM_HORIZON`               | Where Lambda starts reading                                    |
-| `startingPositionTimestamp` | number, Unix time in seconds               | Required with `AT_TIMESTAMP` | The time to start reading from                                 |
-| `batchSize`                 | number, `1`–`10000`                        | `100`                        | The largest number of records in one invocation                |
-| `maximumBatchingWindow`     | number, `0`–`300` seconds                  | 500 ms                       | How long Lambda gathers records before it invokes the function |
-| `filterPatterns`            | list of 1–10 patterns                      | No filter                    | Patterns a record must match to reach the function             |
-| `enabled`                   | boolean                                    | `true`                       | Whether Lambda polls the topic                                 |
-| `provisionedPollers`        | object, or `false`                         | Not set: on-demand mode      | Provisioned mode settings                                      |
+| Key                         | Type                                         | Default                      | Description                                                    |
+| --------------------------- | -------------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
+| `accessConfigurations`      | object                                       | Required                     | Authentication and VPC settings; at least one key              |
+| `bootstrapServers`          | list of `host:port` strings                  | Required                     | The cluster's bootstrap brokers                                |
+| `topic`                     | string                                       | Required                     | The topic to consume                                           |
+| `consumptionMode`           | `stream` or `queue`                          | `stream`                     | How Lambda reads the topic; see [Queue mode](#queue-mode)      |
+| `consumerGroupId`           | string, up to 200 characters                 | Not set                      | The Kafka consumer group to join (share group in queue mode)   |
+| `startingPosition`          | `TRIM_HORIZON`, `LATEST` or `AT_TIMESTAMP`   | `TRIM_HORIZON`               | Where Lambda starts reading                                    |
+| `startingPositionTimestamp` | number, Unix time in seconds                 | Required with `AT_TIMESTAMP` | The time to start reading from                                 |
+| `batchSize`                 | number, `1`–`10000`                          | `100`                        | The largest number of records in one invocation                |
+| `maximumBatchingWindow`     | number, `0`–`300` seconds                    | 500 ms                       | How long Lambda gathers records before it invokes the function |
+| `filterPatterns`            | list of 1–10 patterns (5 in queue mode)      | No filter                    | Patterns a record must match to reach the function             |
+| `enabled`                   | boolean                                      | `true`                       | Whether Lambda polls the topic                                 |
+| `provisionedPollers`        | object, or `false`                           | Not set: on-demand mode      | Provisioned mode settings                                      |
+| `destinations.onFailure`    | SQS queue or SNS topic ARN, or `{arn, type}` | Not set                      | Where Lambda sends a record of each batch it stops retrying    |
 
 ## Authentication
 
@@ -138,6 +142,77 @@ functions:
 ```
 
 Lambda creates network interfaces in these subnets to reach the brokers, so the security group must allow traffic to the brokers' ports. In the default on-demand mode, the event source mapping also needs AWS PrivateLink VPC endpoints for Lambda, AWS STS and, with secrets, Secrets Manager, or a NAT gateway; provisioned mode doesn't. See [Configuring self-managed Apache Kafka cluster network access](https://docs.aws.amazon.com/lambda/latest/dg/with-kafka-cluster-network.html).
+
+## Queue mode
+
+The `kafka` event's `consumptionMode: queue` reads the topic through a Kafka share group instead of a consumer group. In stream mode, the default, Lambda reads each partition with one poller and in order, so a topic with 10 partitions processes at most 10 batches at a time. In queue mode, several pollers read the same partition at once, each poller runs up to 10 invocations at a time, and records arrive in no particular order. Use queue mode for records that don't depend on each other, such as image renditions, notifications or enrichment jobs.
+
+Queue mode needs Apache Kafka 4.2 or later with share groups enabled (the `share.version` feature), on a cluster you run or a provider that offers it. Amazon MSK events don't offer queue mode.
+
+This `serverless.yml` processes the `thumbnails` topic in queue mode and sends a record of the batches Lambda gives up on to an SQS queue:
+
+```yaml
+# serverless.yml
+service: my-service
+
+provider:
+  name: aws
+  runtime: nodejs26.x
+
+functions:
+  render:
+    handler: handler.render
+    events:
+      - kafka:
+          accessConfigurations:
+            saslScram512Auth: arn:aws:secretsmanager:us-east-1:123456789012:secret:MyBrokerSecret
+          bootstrapServers:
+            - broker1.example.com:9092
+          topic: thumbnails
+          consumptionMode: queue
+          consumerGroupId: thumbnails-render
+          batchSize: 10
+          destinations:
+            onFailure: arn:aws:sqs:us-east-1:123456789012:thumbnails-failed
+```
+
+- `consumptionMode`: `stream` or `queue`, in any case. When it isn't set, Lambda uses stream mode.
+- Queue mode doesn't take `startingPosition`, `startingPositionTimestamp` or `maximumBatchingWindow`: the share group reads from its own position, and Lambda acknowledges each batch before it fetches the next. The Framework stops before deploying when the event sets one of them.
+- In queue mode, `consumerGroupId` names the share group. It's optional, and it's the only way to configure the group before the first deploy (see [Where a new share group starts reading](#where-a-new-share-group-starts-reading)).
+- The function receives the same event shape as in stream mode. Lambda processes each record at least once and in any order, so make the handler idempotent.
+- Queue mode works with `batchSize`, `filterPatterns` (up to 5 patterns, instead of 10 in stream mode), `enabled` and `provisionedPollers`. A `provisionedPollers.group` holds mappings of one mode only.
+
+See [Polling Kafka topics in Queue mode](https://docs.aws.amazon.com/lambda/latest/dg/polling-kafka-queue.html) for the scaling limits of each mode.
+
+### Where a new share group starts reading
+
+A new share group starts at the newest record, because the cluster's `share.auto.offset.reset` defaults to `latest`. Records already in the topic, and records written while Lambda creates the mapping, are not processed. To process the topic from its oldest record, set the `kafka` event's `consumerGroupId`, and before the first deploy set that group's `share.auto.offset.reset` to `earliest` with Kafka's `kafka-configs.sh`:
+
+```bash
+kafka-configs.sh --bootstrap-server BROKER --command-config CLIENT_PROPERTIES --alter --entity-type groups --entity-name thumbnails-render --add-config share.auto.offset.reset=earliest
+```
+
+- `BROKER`: one of the cluster's bootstrap servers, as `host:port`.
+- `CLIENT_PROPERTIES`: a client properties file with the credentials of a user allowed to change group settings.
+
+Without `consumerGroupId`, Lambda names the share group after the mapping's ID, which exists only after the deploy.
+
+### Failed records in queue mode
+
+What happens to a batch whose invocation fails depends on the scaling mode and on `destinations.onFailure`:
+
+- On-demand mode, no destination: the cluster delivers the failing records again, up to its `group.share.delivery.count.limit` (5 by default), and then archives them. Nothing records which records were archived.
+- On-demand mode with `destinations.onFailure`: Lambda retries the whole batch, then sends a record of it (topic, partition and offsets, not the record values) to the destination. The batch's other records are processed again on each retry.
+- Provisioned mode: Lambda also offers Kafka retry settings (maximum retry attempts, splitting a failing batch), which the `kafka` event has no keys for; see [Kafka retry configurations](https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html).
+
+### Switch an existing event between stream and queue mode
+
+Lambda fixes a mapping's consumption mode when it creates the mapping, and keeps one mapping per function, brokers and topic. A single deploy that changes `consumptionMode` (or removes it from a queue-mode event) therefore stops, and CloudFormation rolls the stack back with the existing mapping still in place (see [Troubleshooting Kafka events](#troubleshooting-kafka-events)). To switch modes:
+
+1. Remove the `kafka` event from the function and deploy.
+2. Add the event back with the new `consumptionMode` and deploy again.
+
+Records written between the two deploys are read according to where the new mapping starts. A consumer group ID used in stream mode can't name a share group: give the queue-mode event a new `consumerGroupId`, or delete the old consumer group on the cluster before the second deploy.
 
 ## Starting position and consumer group
 
@@ -243,7 +318,7 @@ functions:
 ```
 
 - `min`: integer, `1` to `200`; AWS uses `1` when it isn't set.
-- `max`: integer, `1` to `2000`, at least `min`; AWS uses `200` when it isn't set. Lambda caps it at the topic's partition count.
+- `max`: integer, `1` to `2000`, at least `min`; AWS uses `200` when it isn't set. In stream mode, Lambda caps it at the topic's partition count.
 - `group`: up to 128 letters, digits, hyphens and underscores. Up to 100 event source mappings in the same VPC that share a group name share event poller capacity, which lowers cost; the `max` values in a group add up to at most 2,000. Removing `group` takes the mapping out of its group on the next deploy and keeps its `min` and `max`.
 
 Provisioned mode adds a charge per event poller, and `min` pollers run all the time; see [AWS Lambda pricing](https://aws.amazon.com/lambda/pricing/).
@@ -251,6 +326,37 @@ Provisioned mode adds a charge per event poller, and `min` pollers run all the t
 **Important:** Removing `provisionedPollers` from `serverless.yml`, or running `serverless rollback` to a deployment without it, leaves provisioned mode on for the deployed mapping, and its pollers keep running. To turn provisioned mode off, deploy once with `provisionedPollers: false`. Use `false` only for a mapping that already exists; for a new mapping, omit the key.
 
 See [Provisioned mode for Kafka event source mappings](https://docs.aws.amazon.com/lambda/latest/dg/kafka-scaling-modes.html#kafka-provisioned-mode).
+
+## On-failure destination
+
+The `kafka` event's `destinations.onFailure` names an SQS queue or SNS topic that receives a record of each batch Lambda stops retrying: the topic, partition and offsets of the batch, not the record values. Set it to the queue's or topic's ARN:
+
+```yaml
+functions:
+  compute:
+    handler: handler.compute
+    events:
+      - kafka:
+          accessConfigurations:
+            saslScram512Auth: arn:aws:secretsmanager:us-east-1:123456789012:secret:MyBrokerSecret
+          bootstrapServers:
+            - broker1.example.com:9092
+          topic: orders
+          destinations:
+            onFailure: arn:aws:sqs:us-east-1:123456789012:orders-failed
+```
+
+When the ARN is a CloudFormation reference, `onFailure` takes an object with the reference in `arn` and the destination's `type`, `sqs` or `sns`:
+
+```yaml
+destinations:
+  onFailure:
+    arn:
+      Fn::GetAtt: [OrdersFailedQueue, Arn]
+    type: sqs
+```
+
+The `kafka` event takes SQS queues and SNS topics as destinations. The Framework adds `sqs:ListQueues` and `sqs:SendMessage`, or `sns:Publish`, on the destination to the execution role it generates. See [Retaining records of Kafka invocations](https://docs.aws.amazon.com/lambda/latest/dg/kafka-on-failure.html).
 
 ## Disable the event source mapping
 
@@ -276,6 +382,7 @@ For `kafka` events, the Framework adds these permissions to the execution role i
 
 - `secretsmanager:GetSecretValue` on each secret in `accessConfigurations`.
 - With `vpcSubnet` and `vpcSecurityGroup`: `ec2:CreateNetworkInterface`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeVpcs`, `ec2:DeleteNetworkInterface`, `ec2:DescribeSubnets` and `ec2:DescribeSecurityGroups`.
+- With `destinations.onFailure`: `sqs:ListQueues` and `sqs:SendMessage` on an SQS queue, or `sns:Publish` on an SNS topic.
 
 When a secret is encrypted with a customer managed KMS key, add `kms:Decrypt` on that key yourself:
 
@@ -307,8 +414,36 @@ This happens when `startingPosition` is `AT_TIMESTAMP` without `startingPosition
 
 This happens when `provisionedPollers.min` is larger than `provisionedPollers.max`. Lower `min` or raise `max`.
 
+### `The "kafka" event of function "..." sets consumptionMode "queue" with "startingPosition". ...`
+
+This happens when a queue-mode event also sets `startingPosition`, `startingPositionTimestamp` or `maximumBatchingWindow`; the message names the keys it found. Remove them: a share group reads from its own position, without a batching window.
+
+### `The "kafka" event of function "..." has consumptionMode "...". Use "stream" or "queue".`
+
+This happens when `consumptionMode` is a value other than `stream` or `queue`. Set one of the two values; any case works.
+
+### `The "kafka" events of functions "..." and "..." share provisionedPollers.group "..." but use different consumption modes. ...`
+
+This happens when queue-mode and stream-mode events in the service use the same `provisionedPollers.group`. Lambda keeps each poller group to one mode: give each mode its own group name. An event without `consumptionMode` counts as stream mode.
+
+### `The "kafka" event of function "..." sends failed batches to "...", which is not an SQS queue or SNS topic. ...`
+
+This happens when `destinations.onFailure` is an ARN of another service, such as an S3 bucket. Set it to an SQS queue or SNS topic ARN, or, for a CloudFormation reference, to an object with `arn` and `type: sqs` or `type: sns`.
+
+### `An event source mapping with event source (...), function (...), topics (...) already exists. ...`
+
+This happens when a deploy changes a setting that Lambda fixes when it creates the mapping: `consumptionMode`, `startingPosition`, `startingPositionTimestamp` or `bootstrapServers`. CloudFormation creates the new mapping before it deletes the old one, and Lambda keeps one mapping per function, brokers and topic, and one per `consumerGroupId`, so the deploy stops and the stack rolls back. Remove the event and deploy, then add it back with the new setting and deploy again (see [Switch an existing event between stream and queue mode](#switch-an-existing-event-between-stream-and-queue-mode)). When the event sets `consumerGroupId`, the message names `selfManagedKafkaEventSourceConfig.consumerGroupId` instead of the topic; if the deploy changed none of those settings, another mapping on these brokers uses that `consumerGroupId`: choose a different one. If the deploy changed none of them and the message names the topic, a mapping created outside this service already reads the topic for this function: delete it or remove this event.
+
+### A queue-mode mapping deploys but processes no records
+
+When a queue-mode mapping is `Enabled` but the function never runs, check the mapping's last processing result in the Lambda console, or with `aws lambda get-event-source-mapping --uuid UUID --query LastProcessingResult` (`UUID` is the mapping's ID). Two results point at the cluster:
+
+- `PROBLEM: The Kafka broker does not support the required API version for this event source mapping configuration. Verify that your Kafka broker version is compatible.` The cluster runs a Kafka version older than 4.2, or share groups are off. Upgrade the cluster or enable the `share.version` feature.
+- `PROBLEM: The specified consumer group ID already exists on the Kafka broker as an incompatible group type. Verify the consumer group ID, or use a different one.` The `consumerGroupId` names an existing consumer group, often one a stream-mode mapping used. Set a new `consumerGroupId`, or delete the old group on the cluster; the mapping recovers without a redeploy.
+
 ## Related
 
 - [Amazon MSK events](./msk.md)
 - [Kafka settings in the serverless.yml reference](../guide/serverless.yml.md#kafka)
 - [Using Lambda with self-managed Apache Kafka](https://docs.aws.amazon.com/lambda/latest/dg/with-kafka.html)
+- [Polling Kafka topics in Queue mode](https://docs.aws.amazon.com/lambda/latest/dg/polling-kafka-queue.html)

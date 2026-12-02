@@ -1,11 +1,8 @@
 import AWS from '../../aws/v2/sdk.js'
 import _ from 'lodash'
 import naming, { LOG_GROUP_CLASSES } from './lib/naming.js'
-import {
-  APPLICATION_LOG_LEVELS,
-  SYSTEM_LOG_LEVELS,
-  anyCasePattern,
-} from './lib/log-levels.js'
+import { APPLICATION_LOG_LEVELS, SYSTEM_LOG_LEVELS } from './lib/log-levels.js'
+import { anyCasePattern } from './lib/any-case-pattern.js'
 import fsp from 'fs/promises'
 import getS3EndpointForRegion from './utils/get-s3-endpoint-for-region.js'
 import memoizeeMethods from 'memoizee/methods.js'

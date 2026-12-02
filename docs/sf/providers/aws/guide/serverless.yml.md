@@ -1763,6 +1763,9 @@ functions:
             - abc2.xyz.com:9092
           # name of Kafka topic to consume from
           topic: MySelfManagedKafkaTopic
+          # Optional, stream (default) or queue. Queue mode reads the topic with a Kafka share group (Apache Kafka 4.2+)
+          # and doesn't take startingPosition, startingPositionTimestamp or maximumBatchingWindow
+          consumptionMode: stream
           # Optional, must be in 1-10000 range (AWS default: 100)
           batchSize: 100
           # Optional, must be in 0-300 range (seconds) (AWS default: 0.5 seconds)
@@ -1775,6 +1778,9 @@ functions:
           enabled: false
           # Optional, the consumer group ID, up to 200 characters. It can't be changed after the mapping is created
           consumerGroupId: MyConsumerGroupId
+          # Optional, SQS queue or SNS topic that receives a record of each batch Lambda stops retrying
+          destinations:
+            onFailure: arn:aws:sqs:us-east-1:123456789012:MyFailedRecords
           # Optional, 1-10 patterns; Kafka filters on the record value
           filterPatterns:
             - value:

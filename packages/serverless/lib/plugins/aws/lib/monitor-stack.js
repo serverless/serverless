@@ -6,6 +6,7 @@ import getMonitoringFrequency from '../utils/get-monitoring-frequency.js'
 import { WEB_FUNCTION_QUOTA_CONTEXT, serviceHasWebApps } from './web-apps.js'
 import { getSandboxVersionLimitContext } from '../sandboxes/utils/failure-context.js'
 import { getFunctionReplacementContext } from './function-replacement-context.js'
+import { getEventSourceMappingReplacementContext } from './event-source-mapping-replacement-context.js'
 
 const mainProgress = progress.get('main')
 const validStatuses = new Set([
@@ -34,7 +35,8 @@ const resourceTypeToErrorCodePostfix = (resourceType) => {
  * account's Web Function quotas, a sandbox image at its version limit gets
  * how to prune old versions, and a function that would need replacing under
  * its custom name gets which settings are fixed at creation and how to change
- * them.
+ * them, and so does an event source mapping that collides with the mapping it
+ * replaces.
  */
 const getFailureContext = (serverless, event) => {
   if (
@@ -47,7 +49,8 @@ const getFailureContext = (serverless, event) => {
   return (
     getSandboxVersionLimitContext(serverless, event) ??
     getCustomerManagedRuntimeFailureContext(serverless, event) ??
-    getFunctionReplacementContext(event)
+    getFunctionReplacementContext(event) ??
+    getEventSourceMappingReplacementContext(event)
   )
 }
 

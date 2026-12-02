@@ -1,0 +1,170 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Per-run Apache Kafka 4.2 broker for the kafka integration suite: one EC2
+  instance in the account's default VPC (a security group without VpcId and an
+  instance without a subnet land there, with a public address), SASL/SCRAM over
+  TLS on port 9096, share groups enabled. The suite creates and deletes this
+  stack.
+
+Parameters:
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  Topic:
+    Type: String
+  ShareGroupId:
+    Type: String
+
+Resources:
+  BrokerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Kafka SASL_SSL listener for the kafka integration suite
+      SecurityGroupIngress:
+        # Lambda's event pollers reach the broker over the internet; the
+        # listener takes SCRAM credentials over TLS only.
+        - IpProtocol: tcp
+          FromPort: 9096
+          ToPort: 9096
+          CidrIp: 0.0.0.0/0
+
+  # The broker generates its SCRAM password and its CA and writes both here,
+  # so neither value passes through the test run.
+  ScramSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: SASL/SCRAM credentials of the kafka integration suite broker
+      SecretString: '{"username":"lambda","password":"set-by-the-broker"}'
+  CaSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Root CA of the kafka integration suite broker
+      SecretString: '{"certificate":"set-by-the-broker"}'
+
+  BrokerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: write-secrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:PutSecretValue
+                Resource: [!Ref ScramSecret, !Ref CaSecret]
+  BrokerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref BrokerRole]
+
+  Broker:
+    Type: AWS::EC2::Instance
+    CreationPolicy:
+      ResourceSignal:
+        Count: 1
+        Timeout: PT12M
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t3.medium
+      # The user data schedules a shutdown, so a broker whose run never got to
+      # its teardown stops billing on its own
+      InstanceInitiatedShutdownBehavior: terminate
+      IamInstanceProfile: !Ref BrokerProfile
+      MetadataOptions:
+        HttpTokens: required
+      SecurityGroupIds: [!GetAtt BrokerSecurityGroup.GroupId]
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          # A run lasts under an hour; the instance terminates itself after 90 minutes
+          shutdown -h +90
+          signal() { /opt/aws/bin/cfn-signal -e "$1" --stack ${AWS::StackName} --resource Broker --region ${AWS::Region} || true; }
+          # Any exit, success or failure, reports its status to CloudFormation
+          trap 'signal $?' EXIT
+          dnf install -y java-21-amazon-corretto-headless openssl aws-cfn-bootstrap
+
+          # Kafka 4.2.2 from the Apache archive, checked against its SHA-512
+          cd /opt
+          V=4.2.2
+          F=kafka_2.13-$V.tgz
+          fetch() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "$1" -o "$2"; }
+          fetch https://dlcdn.apache.org/kafka/$V/$F $F || fetch https://archive.apache.org/dist/kafka/$V/$F $F
+          fetch https://archive.apache.org/dist/kafka/$V/$F.sha512 $F.sha512
+          want=$(cut -d: -f2 $F.sha512 | tr -d ' \n' | tr 'A-F' 'a-f')
+          have=$(sha512sum $F | cut -d' ' -f1)
+          [ "$want" = "$have" ]
+          tar -xzf $F
+          K=/opt/kafka_2.13-$V
+
+          TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
+          DNS=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-hostname)
+
+          # A private CA and a broker certificate for the public name
+          mkdir -p /opt/certs && cd /opt/certs
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=sfc-kafka-ca"
+          openssl req -newkey rsa:2048 -nodes -keyout broker.key -out broker.csr -subj "/CN=$DNS"
+          printf 'subjectAltName=DNS:%s\n' "$DNS" > san.ext
+          openssl x509 -req -in broker.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out broker.pem -days 2 -extfile san.ext
+          KS_PASS=$(openssl rand -hex 16)
+          openssl pkcs12 -export -in broker.pem -inkey broker.key -certfile ca.pem -out broker.p12 -passout "pass:$KS_PASS"
+          PW=$(openssl rand -hex 16)
+
+          cat > /opt/server.properties <<EOF
+          process.roles=broker,controller
+          node.id=1
+          controller.quorum.voters=1@localhost:9093
+          listeners=SASL_SSL://0.0.0.0:9096,CONTROLLER://localhost:9093,INTERNAL://localhost:9092
+          advertised.listeners=SASL_SSL://$DNS:9096,INTERNAL://localhost:9092
+          listener.security.protocol.map=SASL_SSL:SASL_SSL,CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT
+          inter.broker.listener.name=INTERNAL
+          controller.listener.names=CONTROLLER
+          sasl.enabled.mechanisms=SCRAM-SHA-512
+          listener.name.sasl_ssl.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;
+          ssl.keystore.type=PKCS12
+          ssl.keystore.location=/opt/certs/broker.p12
+          ssl.keystore.password=$KS_PASS
+          ssl.key.password=$KS_PASS
+          log.dirs=/opt/kafka-data
+          num.partitions=4
+          offsets.topic.replication.factor=1
+          transaction.state.log.replication.factor=1
+          transaction.state.log.min.isr=1
+          share.coordinator.state.topic.replication.factor=1
+          share.coordinator.state.topic.min.isr=1
+          EOF
+          $K/bin/kafka-storage.sh format -t "$($K/bin/kafka-storage.sh random-uuid)" -c /opt/server.properties --add-scram "SCRAM-SHA-512=[name=lambda,password=$PW]"
+          KAFKA_HEAP_OPTS='-Xmx1g -Xms512m' nohup $K/bin/kafka-server-start.sh /opt/server.properties > /opt/kafka.out 2>&1 &
+          for i in $(seq 1 60); do $K/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 && break; sleep 5; done
+
+          # The topic, and the share group preset to read from the oldest record
+          $K/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic ${Topic} --partitions 4
+          $K/bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type groups --entity-name ${ShareGroupId} --add-config share.auto.offset.reset=earliest
+
+          # The credentials Lambda reads, written by the broker itself
+          python3 -c "import json,sys; print(json.dumps({'username':'lambda','password':sys.argv[1]}))" "$PW" > /tmp/scram.json
+          aws secretsmanager put-secret-value --region ${AWS::Region} --secret-id ${ScramSecret} --secret-string file:///tmp/scram.json
+          rm -f /tmp/scram.json
+          python3 -c "import json; print(json.dumps({'certificate': open('/opt/certs/ca.pem').read()}))" > /tmp/ca.json
+          aws secretsmanager put-secret-value --region ${AWS::Region} --secret-id ${CaSecret} --secret-string file:///tmp/ca.json
+
+Outputs:
+  BootstrapServer:
+    Value: !Sub '${Broker.PublicDnsName}:9096'
+  InstanceId:
+    Value: !Ref Broker
+  ScramSecretArn:
+    Value: !Ref ScramSecret
+  CaSecretArn:
+    Value: !Ref CaSecret
