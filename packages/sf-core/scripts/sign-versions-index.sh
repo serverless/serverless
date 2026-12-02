@@ -203,15 +203,17 @@ if ! err=$(aws s3api put-object --bucket "$bucket" --key "$name" \
   get "$name" "$work/existing.json" > /dev/null
   if ! cmp -s "$work/existing.json" "$work/out/$name"; then
     # Usually an earlier run wrote this list and stopped before moving the
-    # pointer: name how it differs from this run's list, so that run can be
-    # found and finished first.
-    differs=$(jq -r --slurpfile mine "$work/out/$name" '$mine[0] as $m
+    # pointer: name what it changed in the current list (the one this run
+    # started from), so that run can be found and finished first.
+    base="$work/current.json"
+    [ -f "$base" ] || base="$work/out/$name"
+    differs=$(jq -r --slurpfile mine "$base" '$mine[0] as $m
       | (.blockedVersions // []) as $b | ($m.blockedVersions // []) as $mb
       | (.supportedVersions - $m.supportedVersions | map(. + " added"))
         + (($b - $mb) | map(. + " blocked"))
         + (($mb - $b) | map(. + " unblocked"))
       | join(", ")' "$work/existing.json" 2> /dev/null || true)
-    fail INDEX_CHANGED_DURING_RELEASE "s3://$bucket/$name is already published with other versions${differs:+ (compared with this run, that list has: $differs)}. Usually an earlier run wrote it and stopped before moving $pointer: finish that run first (rerun the signing job of that release, or the block or unblock job), then rerun this one. Otherwise $pointer was moved back to an older list. Nothing was changed."
+    fail INDEX_CHANGED_DURING_RELEASE "s3://$bucket/$name is already published with other versions${differs:+ (compared with the current list, that list has: $differs)}. Usually an earlier run wrote it and stopped before moving $pointer: finish that run first (rerun the signing job of that release, or the block or unblock job), then rerun this one. Otherwise $pointer was moved back to an older list. Nothing was changed."
   fi
 fi
 
