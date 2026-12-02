@@ -111,7 +111,7 @@ To check that it worked: `serverless --version` prints the Framework version, th
 
 During installation, the Serverless Framework CLI downloads its binary from `install.serverless.com`. When it runs, it connects to these hosts over HTTPS (port 443):
 
-- `install.serverless.com`: downloads of the CLI binary and Framework releases, and version checks for automatic updates.
+- `install.serverless.com`: downloads of the CLI binary and Framework releases, their signed checksums, and version checks for automatic updates ([Verifying downloads](guides/verifying-downloads.md)).
 - `core.serverless.com`: License Key validation, authentication and usage reporting.
 - `api.serverless.com`: signing in through the browser, for example with `serverless login`.
 - `github.com`: downloading the template that the `serverless` onboarding command creates a new service from.
@@ -345,7 +345,7 @@ The command also deletes the service's deployment artifacts. The region's shared
 
 ## Update Serverless Framework
 
-The Serverless Framework CLI checks for a new release every 24 hours and updates itself. To update now, run:
+The Serverless Framework CLI checks for a new release every 24 hours and updates itself. Before it installs a release, it checks the release's signed checksum ([Verifying downloads](./guides/verifying-downloads.md)). To update now, run:
 
 ```bash
 serverless update

@@ -112,3 +112,41 @@ jobs:
           echo "E2E_MOUNTED_HOME=$home" >> "$GITHUB_ENV"
       - name: 'Test: E2E'
         run: go test -tags e2e ./e2e/ -v -count=1 -timeout 45m
+
+  # Launchers users already have keep reading the unsigned versions.json, the
+  # archives and the unversioned builds, and move to a new launcher with
+  # `serverless update`. This runs the build users download today, the oldest
+  # launcher in this repository and published npm packages (which download
+  # that build) against the live install host on each platform. Run it by
+  # hand at each rollout step (workflow_dispatch).
+  launchers-in-use:
+    name: 'Test: Launchers In Use (${{ matrix.os }})'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    steps:
+      - name: 'Checkout Code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The oldest launcher is built from an earlier commit.
+          fetch-depth: 0
+      - name: 'Setup: Go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '>=1.27.4'
+          cache: false
+      - name: 'Setup: Node.js'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+      # 8cec971f1: the launcher as it entered this repository (December 2025).
+      - name: 'Test: Launchers In Use'
+        run: bash binary-installer/scripts/check-launchers-in-use.sh 8cec971f1

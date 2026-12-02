@@ -1,10 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -257,20 +257,8 @@ func updateInstaller() {
 	} else {
 		fmt.Fprintln(os.Stderr, "Updating installer...")
 	}
-	// Get the correct binary name based on OS and architecture
-	binaryName := getBinaryName()
-	client := http.Client{Timeout: 2 * time.Minute}
-	// Download the latest installer
-	response, err := client.Get(binaryName)
-	if err != nil {
-		panic(fmt.Errorf("downloading installer from %s: %w", binaryName, err))
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		limited := io.LimitReader(response.Body, 2048)
-		b, _ := io.ReadAll(limited)
-		panic(fmt.Errorf("installer download failed: GET %s returned %s; body: %s", binaryName, response.Status, strings.TrimSpace(string(b))))
-	}
+	// Stops on a platform with no launcher build.
+	getBinaryName()
 
 	// Get the path of the current executable
 	name, err := os.Executable()
@@ -281,17 +269,34 @@ func updateInstaller() {
 	if err != nil {
 		panic(fmt.Errorf("resolving executable symlink: %w", err))
 	}
-	newName := name + ".new"
+	// A name of its own, so two updates running at once never write into, or
+	// rename, each other's download.
+	newName := fmt.Sprintf("%s.new-%d", name, os.Getpid())
 	oldName := name + ".old"
-	// Create a new file to write the downloaded installer
-	out, err := os.OpenFile(newName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
-	if err != nil {
-		panic(fmt.Errorf("creating temp installer %s: %w", newName, err))
+	// Download the latest launcher into the .new file, kept only once its
+	// signed checksum verifies with this launcher's keys.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	client := http.Client{Timeout: 5 * time.Minute}
+	latest, err := version.FetchLatestLauncher(ctx, &client, getInstallBaseUrl(), newName)
+	if errors.Is(err, version.ErrLauncherCurrent) {
+		if !useSpinner {
+			fmt.Fprintf(os.Stderr, "Installer is up to date (%s)\n", version.LauncherVersion)
+		}
+		return
 	}
-	// Write the downloaded installer to .new file
-	_, err = io.Copy(out, response.Body)
 	if err != nil {
-		panic(fmt.Errorf("writing temp installer %s: %w", newName, err))
+		// The launcher already installed keeps running and still checks every
+		// release it downloads, so the Framework update goes ahead with it.
+		os.Remove(newName)
+		if useSpinner {
+			updateSpinner.Stop()
+		}
+		fmt.Fprintln(os.Stderr, launcherUpdateWarning(err, version.LauncherVersion))
+		return
+	}
+	if err := os.Chmod(newName, 0755); err != nil {
+		panic(fmt.Errorf("making %s executable: %w", newName, err))
 	}
 	// Remove the .old (from the last update) if it exists
 	if _, err := os.Stat(oldName); err == nil {
@@ -304,16 +309,23 @@ func updateInstaller() {
 		panic(fmt.Errorf("renaming %s to %s: %w", name, oldName, err))
 	}
 
-	// Close the file to avoid "The process cannot access the file because it is being used by another process." error
-	out.Close()
-
 	// Rename the .new installer to the current executable
 	if err := os.Rename(newName, name); err != nil {
 		panic(fmt.Errorf("renaming %s to %s: %w", newName, name, err))
 	}
 	if !useSpinner {
-		fmt.Fprintln(os.Stderr, "Installer update complete")
+		fmt.Fprintf(os.Stderr, "Installer updated to %s\n", latest)
 	}
+}
+
+// launcherUpdateWarning says that `serverless update` keeps the current
+// launcher and goes on to update the Framework.
+func launcherUpdateWarning(err error, current string) string {
+	var lerr *version.LauncherError
+	if errors.As(err, &lerr) {
+		return fmt.Sprintf("Warning: the Serverless Framework launcher was not updated: %s. Keeping the current launcher (%s) and updating the Serverless Framework (%s). See %s", lerr.Detail, current, lerr.Code, version.DocsLink(lerr.Code))
+	}
+	return fmt.Sprintf("Warning: the Serverless Framework launcher was not updated: %v. Keeping the current launcher (%s) and updating the Serverless Framework.", err, current)
 }
 
 func getLocalServerlessConfigFilePath() string {
@@ -401,7 +413,8 @@ func main() {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
-	cmd.Env = os.Environ()
+	// Appended last, so these values win over any of the same name already set.
+	cmd.Env = append(os.Environ(), version.LauncherEnv(release.ReleasePath)...)
 
 	if enableSourcemaps {
 		cmd.Env = append(cmd.Env, "NODE_OPTIONS=--enable-source-maps")

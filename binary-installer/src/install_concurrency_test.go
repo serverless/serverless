@@ -108,13 +108,22 @@ func readEntry(t *testing.T, releasePath string) string {
 
 // waitForExtractionStarted blocks until some launcher has extracted
 // package.json anywhere under ~/.serverless, i.e. an install is in progress.
-func waitForExtractionStarted(t *testing.T, home string) {
+// waitForInstallInProgress waits until an install is downloading its archive
+// (the archive is downloaded and verified in full before anything is
+// extracted) or extracting it.
+func waitForInstallInProgress(t *testing.T, home string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		found := false
 		_ = filepath.WalkDir(filepath.Join(home, ".serverless"), func(p string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && d.Name() == "package.json" {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			// The archive file exists only once the install holds the release
+			// lock. Its size is not checked: Windows directory listings report a
+			// file that is still open for writing as empty.
+			if d.Name() == "package.json" || strings.HasSuffix(d.Name(), ".tgz") {
 				found = true
 				return filepath.SkipAll
 			}
@@ -125,7 +134,7 @@ func waitForExtractionStarted(t *testing.T, home string) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("first install never started extracting")
+	t.Fatal("first install never started downloading")
 }
 
 // A launcher that starts while another is still extracting the same release
@@ -183,7 +192,7 @@ func withoutLocking(t *testing.T) {
 
 // startStalledInstall starts an install whose download stalls mid-archive
 // until the returned release function is called, and waits until it is
-// extracting.
+// downloading.
 func startStalledInstall(t *testing.T, home string) (url string, requests *atomic.Int32, release func(), done <-chan error) {
 	t.Helper()
 	archive, stallAt := buildTestArchive(t)
@@ -213,7 +222,7 @@ func startStalledInstall(t *testing.T, home string) (url string, requests *atomi
 		<-finished
 		ts.Close()
 	})
-	waitForExtractionStarted(t, home)
+	waitForInstallInProgress(t, home)
 	return ts.URL, requests, release, errs
 }
 
@@ -248,6 +257,9 @@ func TestDownloadFrameworkVersion_ConcurrentInstallWaitsForPeer(t *testing.T) {
 	}
 	if n := requests.Load(); n != 1 {
 		t.Fatalf("archive downloaded %d times, want 1", n)
+	}
+	if got := readVerificationRecord(secondPath); got != VerificationVerified {
+		t.Fatalf("installed release records verification %q, want %q", got, VerificationVerified)
 	}
 }
 
@@ -531,11 +543,14 @@ func TestRemoveStaleTemporaryDirs_NeverLeavesReleasesDirectory(t *testing.T) {
 		mkOld(".4.1.0.tmp-123-456", true),
 		mkOld(".4.1.0.tmp-123-456.previous-0", true),
 		mkOld(".canary-abc1234.tmp-1-2", true),
+		// The archive a killed install downloaded next to its directory.
+		mkOld(".4.1.0.tmp-123-456.tgz", false),
 	}
 	kept := []string{
 		mkOld("4.1.0", true),
 		mkOld(".4.1.0.tmp-7-8.txt", false),
 		mkOld(".fseventsd", true),
+		mkOld("serverless-4.1.0.tgz", false),
 	}
 	if runtime.GOOS != "windows" {
 		link := filepath.Join(releasesDir, ".4.1.0.tmp-9-9")

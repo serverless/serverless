@@ -41,9 +41,65 @@ or with the Windows SDK:
 signtool verify /pa serverless-windows-amd64
 ```
 
-Note that the binaries at `installer-builds/` are overwritten in place on each launcher release, so pinned file hashes stop matching after each release. If your antivirus software flags a binary, check its Authenticode signature and report the false positive to your vendor (for Microsoft Defender: https://www.microsoft.com/en-us/wdsi/filesubmission).
+Each launcher release also publishes every build under a name with its version, `installer-builds/serverless-<version>-<os>-<arch>`, with a `.sha256` checksum file and a signature next to it; those files never change. The unversioned names (`installer-builds/serverless-<os>-<arch>`) are replaced on each release, so a hash pinned to them stops matching after a release. If your antivirus software flags a binary, check its Authenticode signature and report the false positive to your vendor (for Microsoft Defender: https://www.microsoft.com/en-us/wdsi/filesubmission).
 
-The release workflow (`.github/workflows/release-binary-installer.yml`) signs via GitHub OIDC (no stored credentials): the workflow's `id-token: write` permission lets it obtain an OIDC token, which Azure exchanges for signing access via a federated identity credential configured for this repository. The Azure identity holds only the `Artifact Signing Certificate Profile Signer` role. The workflow requires the repository secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_SUBSCRIPTION_ID`, and the repository variables `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT`, and `AZURE_TRUSTED_SIGNING_CERT_PROFILE`.
+The release workflow (`.github/workflows/release-binary-installer.yml`) signs via GitHub OIDC (no stored credentials): its Windows signing job, which runs in the `windows-signing` environment that only `main` may use, obtains an OIDC token, which Azure exchanges for signing access via a federated identity credential that trusts only that environment. The Azure identity holds only the `Artifact Signing Certificate Profile Signer` role. The workflow requires the repository secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_SUBSCRIPTION_ID`, and the repository variables `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT`, and `AZURE_TRUSTED_SIGNING_CERT_PROFILE`.
+
+## Releasing the launcher
+
+The launcher has its own version in `binary-installer/VERSION` (semver). It is raised by hand in a reviewed pull request, like the Framework's version, and every launcher release needs a new one: the versioned files it publishes are written once and can never be replaced.
+
+The release runs when someone starts the "Release: Binary Installer" workflow from `main`. It runs five jobs:
+
+1. **Build**: with no cloud credentials, verifies the latest signed versions list on the install host with the launcher's keys and checks that every release it lists is signed and matches its checksum (`scripts/check-signed-releases.sh`), then builds that list's number in as the launcher's floor, runs the unit tests and builds every platform. The release stops if no signed list is published yet or any listed release could not be verified by this launcher.
+2. **Sign Windows build**: in the `windows-signing` environment, Authenticode-signs the Windows build and hands back only that build. This job holds only the Windows signing credential and builds nothing.
+3. **Upload**: checks that the Windows build came back signed, then uploads each build as `installer-builds/serverless-<version>-<os>-<arch>`. An upload never replaces a file: when `VERSION` was not raised, the release stops here and nothing is published.
+4. **Sign**: in the `stable-signing` environment, which only `main` may use and which waits for a maintainer's approval, signs each build's checksum and reads every file back from the install host to verify it. This job installs and builds nothing.
+5. **Publish**: uploads the unversioned copies and `install.sh`, filled in with this release's version and the SHA-256 of each Linux and macOS build, then `installer-builds/latest.txt` last. From then on `serverless update`, the npm package and `install.sh` install this version.
+
+### Before approving the signing job
+
+While the sign job waits for approval, the five versioned builds are already on the install host, the Windows one already Authenticode-signed, and nothing points to them yet: `latest.txt`, `install.sh` and the unversioned builds still serve the previous launcher. These are the exact files users will get (signing only adds the `.sha256` and signature files next to them), so test them before approving. Start each check from the root of a `main` checkout (it reads `binary-installer/VERSION`), with Node.js installed. Each run uses an empty home directory, so nothing cached from an earlier launcher is used.
+
+- [ ] **macOS and Linux**, on each OS and architecture you can (`darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`):
+
+  ```bash
+  v=$(cat binary-installer/VERSION); build=serverless-$v-darwin-arm64
+  mkdir -p /tmp/launcher-check && cd /tmp/launcher-check
+  curl -fsSLo serverless "https://install.serverless.com/installer-builds/$build" && chmod +x serverless
+  export HOME=$(mktemp -d)
+  ./serverless --version
+  printf 'service: launcher-check\nframeworkVersion: 4.4.0\nprovider:\n  name: aws\n' > serverless.yml
+  ./serverless --version
+  ```
+
+  The first `--version` installs the latest release and the second the pinned 4.4.0, a release signed by the backfill. Both must print their version with no warning about verification.
+
+- [ ] **Windows** (PowerShell):
+
+  ```powershell
+  $v = Get-Content binary-installer\VERSION
+  Invoke-WebRequest "https://install.serverless.com/installer-builds/serverless-$v-windows-amd64" -OutFile serverless.exe
+  Get-AuthenticodeSignature .\serverless.exe | Format-List Status, SignerCertificate
+  $env:USERPROFILE = (New-Item -ItemType Directory "$env:TEMP\launcher-check-$(Get-Random)").FullName
+  .\serverless.exe --version
+  ```
+
+  `Status` must be `Valid` with a `Serverless Inc` signer, and `--version` must install and print the latest release.
+
+- [ ] **The signed list on this machine**: after the first run, `~/.serverless/binaries/versions-verified.json` exists and its `sequence` equals `https://install.serverless.com/versions-latest.txt`.
+
+If any check fails, reject the deployment: nothing was published, and the release is fixed and run again with a new `VERSION`.
+
+### Launchers already installed
+
+Users keep the launcher they have until they run `serverless update` or reinstall, so every step of a rollout that changes the install host (signing the first releases, publishing the signed versions list, a launcher release) is also checked with the launchers already in use, on Linux, macOS and Windows:
+
+- [ ] Before the step, and again right after it: run the "CI: Binary Installer" workflow by hand (Actions, Run workflow, `main`). Its "Test: Launchers In Use" jobs run, on each platform, the build users download today, the oldest launcher in this repository and the hosted `install.sh` (Linux and macOS), published versions of the `serverless` npm package (the latest, with and without install scripts, and older versions people still pin) against the live host (`scripts/check-launchers-in-use.sh`): each installs the latest release with an empty home directory, the launchers also pinned 4.4.0, and the current build also runs `serverless update` and is checked again afterwards. Compare with the run before the step: any check that passed before must still pass.
+- [ ] Right after a launcher release is published, by hand on each platform, with a launcher installed before the release: `serverless update`, then `serverless --version` in a project and in an empty directory. The update must install the new version and both commands must work.
+- [ ] Right after a launcher release is published: run the "CI: Binary Installer" workflow again. Its check also installs with the hosted `install.sh` (Linux and macOS), which goes live only with the publish.
+
+If the build or Windows signing job fails, re-run the release: nothing was uploaded yet. If the sign or publish job fails, re-run the failed jobs: they use the builds the upload job kept, for 35 days (longer than GitHub waits for the signing approval). If the upload job fails after it uploaded any versioned build, or the kept builds have expired, a re-run is refused, because the versioned files already exist or a rebuild differs (the Windows signature carries a timestamp): raise `VERSION` and release again. The builds already uploaded under the old version stay on the host unsigned and are never listed in `latest.txt`.
 
 ## How the Binary Installer Works
 
@@ -52,7 +108,7 @@ The release workflow (`.github/workflows/release-binary-installer.yml`) signs vi
 1. Startup and environment prep (`main.go`):
    - Optionally configures extra CA certificates when `SLS_DISABLE_EXTRA_CA_CERTS` is set to a non-"false" value (see Custom CA Certificates section).
    - Ensures `~/.serverless/binaries` exists.
-   - If invoked as `serverless update`, downloads and swaps the installer binary in place.
+   - If invoked as `serverless update`, reads `installer-builds/latest.txt`, refuses a version older than its own, downloads that versioned build only after its signed checksum verifies with the launcher's built-in keys, and swaps it in place.
    - If a local v3 `node_modules/serverless` is present, defers execution to it for backwards compatibility.
 2. Config resolution:
    - Determines the service config path from `--config/-c` flags or scans the CWD for supported filenames (`serverless.*`, `serverless-compose.*`, `serverless.containers.*`, `serverless.ai.*`).
@@ -71,13 +127,19 @@ The release workflow (`.github/workflows/release-binary-installer.yml`) signs vi
 
 - `~/.serverless/binaries/metadata.json`
   - Fields: `{ "version": string, "updateLastChecked": ISO8601 }`
-  - Purpose: `updateLastChecked` throttles how often the versions index is re-fetched. `version` is informational (printed on install) and not used for logic.
+  - Purpose: `updateLastChecked` throttles how often launchers released before verification re-fetch `versions.json`; this launcher keeps updating it for them. `version` is informational (printed on install) and not used for logic.
+- `~/.serverless/binaries/versions-verified.checked`
+  - Empty file whose modification time is when this launcher last asked for the signed versions list, or fell back after asking. Throttles that request to once per 24 hours.
+- `~/.serverless/binaries/versions-verified.json`
+  - The last signed versions list this launcher verified (`sequence`, `supportedVersions`, `blockedVersions`).
+  - Used to resolve the latest supported version or a best match for ranges when fresh (see throttling below), and when the install host cannot be reached. Its `sequence` is the newest list this machine has verified; an older list is refused.
 - `~/.serverless/binaries/versions.json`
-  - Cached copy of the versions index (`supportedVersions`, `blockedVersions`).
-  - Used to resolve the latest supported version or a best match for ranges when fresh (see throttling below). Falls back when network errors occur.
+  - The unsigned versions index that launchers released before verification cache. This launcher reads it only when the install host cannot be reached or does not serve the signed list (any status other than 200), and it has no verified list yet.
 - `~/.serverless/releases/<version>/`
   - Extracted framework release contents with `package/` and installed dependencies.
   - The CLI entry executed is `package/dist/sf-core.js`.
+- `~/.serverless/releases/<version>/.launcher-verification`
+  - `verified` or `skipped` (the archive's check failed and `SLS_DISABLE_DOWNLOAD_VERIFICATION` was set), written when the release is installed. Releases installed by launchers released before verification have none.
 - `~/.serverless/releases/.<version>.lock`
   - Empty lock file that serializes installs of `<version>`. Never deleted.
 - `~/.serverless/releases/.<version>.tmp-*/`
@@ -85,10 +147,11 @@ The release workflow (`.github/workflows/release-binary-installer.yml`) signs vi
 
 ### HTTP calls and throttling
 
-- Versions index (stable channel):
-  - URL: `https://install.serverless.com/versions.json`
-  - Throttling: at most once per 24 hours, keyed by `metadata.json.updateLastChecked`.
-  - Cache: on successful fetch, response is written to `~/.serverless/binaries/versions.json`. On errors, a present cache is used as a fallback.
+- Signed versions index (stable channel):
+  - URLs: `https://install.serverless.com/versions-latest.txt` (the number of the latest list), then `versions-<n>.json`, its `.sha256` and its signature.
+  - Accepted only when the signature verifies with a built-in key, the number inside equals the pointer, and it is not lower than the floor built into the launcher or the newest list this machine has verified.
+  - Throttling: at most once per 24 hours, keyed by the time of `~/.serverless/binaries/versions-verified.checked`, which only this launcher writes: an older launcher on the same machine refreshing `versions.json` does not delay it.
+  - Cache: a verified list is written to `~/.serverless/binaries/versions-verified.json`. When the host cannot be reached or answers a list request with a status other than 200, that list is used, as launchers always did. When the latest list does not verify, the launcher warns and uses that list, or stops with `RELEASE_INDEX_INVALID` when it has none. `SLS_DISABLE_DOWNLOAD_VERIFICATION=true` uses the unsigned `versions.json` instead, with a warning.
 - Canary release metadata (canary channel):
   - URL: `https://install.serverless-dev.com/releases.json` (for latest canary). For pinned canary, the version is taken from config directly.
   - Throttling: not throttled; only requested when using the canary channel.
@@ -96,9 +159,9 @@ The release workflow (`.github/workflows/release-binary-installer.yml`) signs vi
   - Stable: `https://install.serverless.com/archives/serverless-<version>.tgz`
   - Canary: `https://install.serverless-dev.com/archives/<canary-version>.tgz` (or `canary-<x>.tgz` for latest)
   - Downloaded when the target release directory is missing (see below). On success, `metadata.json` is updated.
-- Installer self-update:
-  - URL: `<install host>/installer-builds/serverless-<os>-<arch>`
-  - Only when running `serverless update`.
+- Launcher update:
+  - URLs: `https://install.serverless.com/installer-builds/latest.txt` (the current launcher version), then `installer-builds/serverless-<version>-<os>-<arch>`, its `.sha256` and its signature.
+  - Only when running `serverless update`. A version older than the running launcher is refused, and the build replaces the launcher only after its signature verifies with a built-in key.
 
 ### Update policy (when downloads happen)
 
@@ -111,12 +174,21 @@ The release workflow (`.github/workflows/release-binary-installer.yml`) signs vi
 
 - `SERVERLESS_FRAMEWORK_FORCE_UPDATE`
   - When set, forces a fresh version resolution (see the update policy for which releases are then downloaded).
+- `SLS_DISABLE_DOWNLOAD_VERIFICATION`
+  - Only `true` or `1`: a release archive or versions list that fails its signature check is used with a warning that names the reason code. Never applies to `serverless update` replacing the launcher. See the public "Verifying downloads" docs page.
 - `SLS_DISABLE_EXTRA_CA_CERTS`
   - When set to any value other than "false", augments the HTTP client trust store with additional CAs from the variables below.
 - `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`
   - Standard Node/OpenSSL variables used to provide additional root CAs (see Custom CA Certificates).
 - `CI`
   - When present, sets a flag that influences whether an auto-update suggestion is printed when no `frameworkVersion` is specified.
+
+The launcher sets two variables for the Framework process it starts. They are informative only: the Framework copies them into its analytics event as `launcher.version` and `launcher.verification`, and nothing reads them to change behaviour.
+
+- `SLS_LAUNCHER_VERSION`
+  - This launcher's version from `binary-installer/VERSION`, for example `1.0.0`. Not set by a development build.
+- `SLS_LAUNCHER_VERIFICATION`
+  - How the running release's archive was checked when it was installed: `verified`, `skipped`, or `unknown` for a release installed by a launcher released before verification.
 
 ### Requirements
 
