@@ -115,7 +115,7 @@ jobs:
       - name: 'Build: Framework'
         run: npm run build
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::377024778620:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
@@ -155,7 +155,7 @@ jobs:
       - name: 'Setup: npm'
         uses: ./.github/actions/setup-npm
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::802587217904:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
