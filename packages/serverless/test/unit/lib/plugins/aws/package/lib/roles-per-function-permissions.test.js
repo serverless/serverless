@@ -1186,3 +1186,74 @@ describe('applyPerFunctionPermissions - KMS Permissions', () => {
     ).toBe(false)
   })
 })
+
+describe('applyPerFunctionPermissions - Kafka on-failure destinations', () => {
+  const provider = {
+    naming: { getLogGroupName: (name) => `/aws/lambda/${name}` },
+    getLogGroupClass: () => undefined,
+  }
+  const serverless = {
+    service: {
+      provider: {},
+      getFunction: (name) => ({ name: `test-service-dev-${name}` }),
+    },
+    getProvider: () => provider,
+  }
+  const functionIamRole = {
+    Properties: {
+      ManagedPolicyArns: [],
+      AssumeRolePolicyDocument: { Statement: [] },
+    },
+  }
+  const kafkaEvent = (destinations) => ({
+    kafka: {
+      accessConfigurations: {
+        saslScram512Auth: [
+          'arn:aws:secretsmanager:us-east-1:123456789012:secret:broker',
+        ],
+      },
+      bootstrapServers: ['broker1.example.com:9092'],
+      topic: 'orders',
+      destinations,
+    },
+  })
+  const statementsFor = (events) => {
+    const policyStatements = []
+    applyPerFunctionPermissions({
+      functionName: 'worker',
+      functionObject: { name: 'test-function', events },
+      functionIamRole,
+      policyStatements,
+      serverless,
+      provider,
+    })
+    return policyStatements
+  }
+
+  it('grants the dedicated role sqs:SendMessage on an SQS destination', () => {
+    const arn = 'arn:aws:sqs:us-east-1:123456789012:orders-failed'
+    expect(statementsFor([kafkaEvent({ onFailure: arn })])).toContainEqual({
+      Effect: 'Allow',
+      Action: ['sqs:ListQueues', 'sqs:SendMessage'],
+      Resource: [arn],
+    })
+  })
+
+  it('grants the dedicated role sns:Publish on an intrinsic SNS destination', () => {
+    const arn = { Ref: 'FailuresTopic' }
+    expect(
+      statementsFor([kafkaEvent({ onFailure: { arn, type: 'sns' } })]),
+    ).toContainEqual({
+      Effect: 'Allow',
+      Action: ['sns:Publish'],
+      Resource: [arn],
+    })
+  })
+
+  it('adds no destination statement for an event without one', () => {
+    const statements = statementsFor([kafkaEvent(undefined)])
+    expect(JSON.stringify(statements)).not.toMatch(
+      /sqs:SendMessage|sns:Publish/,
+    )
+  })
+})

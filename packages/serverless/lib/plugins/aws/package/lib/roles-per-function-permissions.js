@@ -2,6 +2,12 @@ import _ from 'lodash'
 import resolveFileSystemType from '../../utils/resolve-file-system-type.js'
 import getStreamNameFromArn from '../../utils/get-stream-name-from-arn.js'
 import { grantWebAppLogGroups } from '../../web-apps/iam.js'
+import {
+  resolveOnFailureDestination,
+  createOnFailureStatements,
+  addOnFailureDestination,
+  pushOnFailureStatements,
+} from '../compile/events/lib/on-failure-destination.js'
 
 function applyLogPermissions({
   functionObject,
@@ -144,16 +150,7 @@ function applyStreamPermissions({
     Action: ['kinesis:SubscribeToShard'],
     Resource: [],
   }
-  const onFailureSnsStatement = {
-    Effect: 'Allow',
-    Action: ['sns:Publish'],
-    Resource: [],
-  }
-  const onFailureSqsStatement = {
-    Effect: 'Allow',
-    Action: ['sqs:ListQueues', 'sqs:SendMessage'],
-    Resource: [],
-  }
+  const onFailureStatements = createOnFailureStatements()
   for (const event of functionObject.events) {
     if (!event.stream) continue
     const streamArn = event.stream.arn || event.stream
@@ -190,20 +187,13 @@ function applyStreamPermissions({
         }
     }
     if (event.stream.destinations) {
-      let onFailureDestinationArn
-      if (typeof event.stream.destinations.onFailure === 'object') {
-        onFailureDestinationArn = event.stream.destinations.onFailure.arn
-      } else {
-        onFailureDestinationArn = event.stream.destinations.onFailure
-      }
-      const destinationType =
-        event.stream.destinations.onFailure.type ||
-        onFailureDestinationArn.split(':')[2]
-      if (destinationType === 'sns') {
-        onFailureSnsStatement.Resource.push(onFailureDestinationArn)
-      } else {
-        onFailureSqsStatement.Resource.push(onFailureDestinationArn)
-      }
+      addOnFailureDestination(
+        onFailureStatements,
+        resolveOnFailureDestination(event.stream.destinations.onFailure, {
+          eventType: 'stream',
+          functionName,
+        }),
+      )
     }
   }
   if (dynamodbStreamStatement.Resource.length) {
@@ -218,12 +208,7 @@ function applyStreamPermissions({
   if (kinesisConsumerStatement.Resource.length) {
     policyStatements.push(kinesisConsumerStatement)
   }
-  if (onFailureSnsStatement.Resource.length) {
-    policyStatements.push(onFailureSnsStatement)
-  }
-  if (onFailureSqsStatement.Resource.length) {
-    policyStatements.push(onFailureSqsStatement)
-  }
+  pushOnFailureStatements(onFailureStatements, policyStatements)
 }
 
 function applySqsPermissions({ functionObject, policyStatements }) {
@@ -330,13 +315,27 @@ function applyMqPermissions({ functionObject, policyStatements }) {
   }
 }
 
-function applyKafkaPermissions({ functionObject, policyStatements }) {
+function applyKafkaPermissions({
+  functionName,
+  functionObject,
+  policyStatements,
+}) {
   if (!Array.isArray(functionObject.events)) return
 
   const secretsResources = []
   let needsEc2Permissions = false
+  const onFailureStatements = createOnFailureStatements()
 
   for (const event of functionObject.events) {
+    if (event.kafka?.destinations) {
+      addOnFailureDestination(
+        onFailureStatements,
+        resolveOnFailureDestination(event.kafka.destinations.onFailure, {
+          eventType: 'kafka',
+          functionName,
+        }),
+      )
+    }
     if (!event.kafka || !event.kafka.accessConfigurations) continue
     const { accessConfigurations } = event.kafka
     for (const [type, values] of Object.entries(accessConfigurations)) {
@@ -383,6 +382,8 @@ function applyKafkaPermissions({ functionObject, policyStatements }) {
       Resource: '*',
     })
   }
+
+  pushOnFailureStatements(onFailureStatements, policyStatements)
 }
 
 function applyMskPermissions({ functionObject, policyStatements }) {
@@ -708,7 +709,7 @@ export default function applyPerFunctionPermissions({
 
   applyWebsocketsPermissions({ functionObject, policyStatements })
   applyMqPermissions({ functionObject, policyStatements })
-  applyKafkaPermissions({ functionObject, policyStatements })
+  applyKafkaPermissions({ functionName, functionObject, policyStatements })
   applyMskPermissions({ functionObject, policyStatements })
   applyCloudFrontPermissionsAndTrust({
     functionObject,

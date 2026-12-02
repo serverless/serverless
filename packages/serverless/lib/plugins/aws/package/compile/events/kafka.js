@@ -2,6 +2,30 @@ import ServerlessError from '../../../../../serverless-error.js'
 import resolveLambdaTarget from '../../../utils/resolve-lambda-target.js'
 import usesDedicatedPerFunctionRole from '../../lib/uses-dedicated-per-function-role.js'
 import _ from 'lodash'
+import { anyCasePattern } from '../../../lib/any-case-pattern.js'
+import {
+  KAFKA_CONSUMPTION_MODES,
+  normalizeKafkaConsumptionMode,
+  toCloudFormationConsumptionMode,
+} from './lib/kafka-consumption-mode.js'
+import {
+  onFailureDestinationsSchema,
+  resolveOnFailureDestination,
+  createOnFailureStatements,
+  addOnFailureDestination,
+  pushOnFailureStatements,
+} from './lib/on-failure-destination.js'
+
+// Destination types the kafka event grants permissions for.
+const KAFKA_DESTINATION_TYPES = ['sqs', 'sns']
+
+// Lambda rejects these with ConsumptionMode Queue: a share group reads from its
+// own position and acknowledges every record before the next fetch.
+const QUEUE_MODE_UNSUPPORTED_KEYS = [
+  'startingPosition',
+  'startingPositionTimestamp',
+  'maximumBatchingWindow',
+]
 
 class AwsCompileKafkaEvents {
   constructor(serverless) {
@@ -127,6 +151,14 @@ events:
           maxLength: 200,
           pattern: '[a-zA-Z0-9-/*:_+=.@-]*',
         },
+        consumptionMode: {
+          description: `How Lambda reads the topic: stream (default) reads each partition in order with a consumer group; queue reads it with a Kafka share group, so many pollers process one partition at once, unordered. Queue mode needs Apache Kafka 4.2 or later with share groups enabled, and doesn't take startingPosition, startingPositionTimestamp or maximumBatchingWindow. Any case.
+@see https://docs.aws.amazon.com/lambda/latest/dg/polling-kafka-queue.html
+@example 'queue'`,
+          type: 'string',
+          pattern: anyCasePattern(KAFKA_CONSUMPTION_MODES),
+        },
+        destinations: onFailureDestinationsSchema,
         filterPatterns: { $ref: '#/definitions/filterPatterns' },
         provisionedPollers: {
           description: `Provisioned mode for the event source mapping — dedicated event pollers with min/max bounds and optional poller group. Set to false to disable provisioned mode on an existing mapping.
@@ -172,6 +204,8 @@ provisionedPollers:
   }
 
   compileKafkaEvents() {
+    this.validatePollerGroupModes()
+
     this.serverless.service.getAllFunctions().forEach((functionName) => {
       const functionObj = this.serverless.service.getFunction(functionName)
       const cfTemplate =
@@ -224,6 +258,8 @@ provisionedPollers:
         Resource: [],
       }
 
+      const onFailureStatements = createOnFailureStatements()
+
       let hasKafkaEvent = false
       let needsEc2Permissions = false
 
@@ -253,7 +289,14 @@ provisionedPollers:
           enabled,
           consumerGroupId,
         } = event.kafka
-        const startingPosition = event.kafka.startingPosition || 'TRIM_HORIZON'
+        const consumptionMode = this.resolveConsumptionMode(
+          functionName,
+          event.kafka,
+        )
+        const isQueueMode = consumptionMode === 'queue'
+        const startingPosition = isQueueMode
+          ? undefined
+          : event.kafka.startingPosition || 'TRIM_HORIZON'
         const startingPositionTimestamp = event.kafka.startingPositionTimestamp
 
         if (
@@ -293,7 +336,7 @@ provisionedPollers:
           DependsOn: dependsOn,
           Properties: {
             FunctionName: resolveLambdaTarget(functionName, functionObj),
-            StartingPosition: startingPosition,
+            ...(startingPosition && { StartingPosition: startingPosition }),
             SelfManagedEventSource: {
               Endpoints: {
                 KafkaBootstrapServers: event.kafka.bootstrapServers,
@@ -369,9 +412,33 @@ provisionedPollers:
           kafkaResource.Properties.Enabled = enabled
         }
 
-        if (consumerGroupId) {
+        // Only queue mode is emitted: stream is Lambda's default, so an explicit
+        // `consumptionMode: stream` compiles like an unset key and never
+        // updates a deployed mapping (Lambda refuses updates that carry
+        // ConsumerGroupId).
+        if (consumerGroupId || isQueueMode) {
           kafkaResource.Properties.SelfManagedKafkaEventSourceConfig = {
-            ConsumerGroupId: consumerGroupId,
+            ...(consumerGroupId && { ConsumerGroupId: consumerGroupId }),
+            ...(isQueueMode && {
+              ConsumptionMode: toCloudFormationConsumptionMode(consumptionMode),
+            }),
+          }
+        }
+
+        if (event.kafka.destinations) {
+          const destination = resolveOnFailureDestination(
+            event.kafka.destinations.onFailure,
+            { eventType: 'kafka', functionName },
+          )
+          if (!KAFKA_DESTINATION_TYPES.includes(destination.type)) {
+            throw new ServerlessError(
+              `The "kafka" event of function "${functionName}" sends failed batches to ${JSON.stringify(destination.arn)}, which is not an SQS queue or SNS topic. The kafka event's destinations.onFailure takes an SQS queue or SNS topic ARN.`,
+              'FUNCTION_KAFKA_DESTINATION_TYPE_UNSUPPORTED',
+            )
+          }
+          addOnFailureDestination(onFailureStatements, destination)
+          kafkaResource.Properties.DestinationConfig = {
+            OnFailure: { Destination: destination.arn },
           }
         }
 
@@ -434,8 +501,85 @@ provisionedPollers:
         if (needsEc2Permissions) {
           statement.push(ec2Statement)
         }
+        pushOnFailureStatements(onFailureStatements, statement)
       }
     })
+  }
+
+  /**
+   * The event's consumption mode in lowercase, or `undefined` when the event
+   * doesn't set one. Throws for an unknown value, which a
+   * `configValidationMode: warn` service can still reach, and for keys Lambda
+   * rejects in queue mode.
+   */
+  resolveConsumptionMode(functionName, kafkaEvent) {
+    if (kafkaEvent.consumptionMode == null) return undefined
+    const consumptionMode = normalizeKafkaConsumptionMode(
+      kafkaEvent.consumptionMode,
+    )
+    if (!consumptionMode) {
+      throw new ServerlessError(
+        `The "kafka" event of function "${functionName}" has consumptionMode ${JSON.stringify(kafkaEvent.consumptionMode)}. Use "stream" or "queue".`,
+        'FUNCTION_KAFKA_CONSUMPTION_MODE_INVALID',
+      )
+    }
+    if (consumptionMode === 'queue') {
+      const unsupported = QUEUE_MODE_UNSUPPORTED_KEYS.filter(
+        (key) => kafkaEvent[key] != null,
+      )
+      if (unsupported.length) {
+        throw new ServerlessError(
+          `The "kafka" event of function "${functionName}" sets consumptionMode "queue" with ${unsupported
+            .map((key) => `"${key}"`)
+            .join(
+              ', ',
+            )}. Lambda reads a topic in queue mode from the share group's position, with no batching window, so remove ${
+            unsupported.length > 1 ? 'these keys' : 'this key'
+          } from the event.`,
+          'FUNCTION_KAFKA_QUEUE_MODE_UNSUPPORTED_OPTION',
+        )
+      }
+    }
+    return consumptionMode
+  }
+
+  /**
+   * Lambda keeps queue-mode and stream-mode mappings in separate poller
+   * groups. Within this service, report a group shared by both modes before
+   * deploying; across services Lambda's own error applies.
+   */
+  validatePollerGroupModes() {
+    const firstByGroup = new Map()
+    for (const functionName of this.serverless.service.getAllFunctions()) {
+      const functionObj = this.serverless.service.getFunction(functionName)
+      for (const event of functionObj.events || []) {
+        const group = event?.kafka?.provisionedPollers?.group
+        if (typeof group !== 'string' || !group) continue
+        // An unknown mode gets its own error from resolveConsumptionMode
+        if (
+          event.kafka.consumptionMode != null &&
+          !normalizeKafkaConsumptionMode(event.kafka.consumptionMode)
+        ) {
+          continue
+        }
+        const mode =
+          normalizeKafkaConsumptionMode(event.kafka.consumptionMode) ?? 'stream'
+        const first = firstByGroup.get(group)
+        if (!first) {
+          firstByGroup.set(group, { functionName, mode })
+          continue
+        }
+        if (first.mode === mode) continue
+        const functions =
+          first.functionName === functionName
+            ? `function "${functionName}"`
+            : `functions "${first.functionName}" and "${functionName}"`
+        throw new ServerlessError(
+          `The "kafka" events of ${functions} share provisionedPollers.group "${group}" but use different consumption modes. Lambda keeps queue-mode and stream-mode event source mappings in separate poller groups, so give each mode its own group name.`,
+          'FUNCTION_KAFKA_POLLER_GROUP_MODE_MISMATCH',
+        )
+      }
+    }
   }
 }
 

@@ -1319,4 +1319,114 @@ describe('monitorStack', () => {
       )
     })
   })
+
+  describe('Event source mapping replacement failures', () => {
+    const kafkaContext =
+      "Lambda fixes a Kafka event source mapping's consumption mode, starting position and brokers when it creates the mapping, and keeps one mapping per function, brokers and topic. To change one of these settings on an existing event, remove the event and deploy, then add it back with the new setting and deploy again. If another stack or the console created the existing mapping, delete it or remove this event."
+    const kafkaGroupContext =
+      "Lambda fixes a Kafka event source mapping's consumption mode, starting position and brokers when it creates the mapping, and keeps one mapping per consumerGroupId on the brokers. If this deploy changes one of these settings on an existing event, remove the event and deploy, then add it back with the new setting and deploy again. Otherwise another mapping uses this consumerGroupId: choose a different one."
+    const mskContext =
+      "Lambda fixes an MSK event source mapping's starting position and cluster when it creates the mapping, and keeps one mapping per function, cluster and topic. To change one of these settings on an existing event, remove the event and deploy, then add it back with the new setting and deploy again. If another stack or the console created the existing mapping, delete it or remove this event."
+    const mskGroupContext =
+      "Lambda fixes an MSK event source mapping's starting position and cluster when it creates the mapping, and keeps one mapping per consumerGroupId on the cluster. If this deploy changes one of these settings on an existing event, remove the event and deploy, then add it back with the new setting and deploy again. Otherwise another mapping uses this consumerGroupId: choose a different one."
+    const otherContext =
+      "Lambda keeps one event source mapping per function and event source. If another stack or the console created the existing mapping, delete it or remove this event. If this deploy changes a setting Lambda fixes when it creates a mapping, such as a Kinesis or DynamoDB stream's starting position, remove the event and deploy, then add it back with the new setting and deploy again."
+
+    const runFailure = async ({ resourceType, reason }) => {
+      awsPlugin.serverless = { service: {}, configurationInput: {} }
+      awsPlugin.provider.request
+        .mockResolvedValueOnce({
+          StackEvents: [
+            {
+              EventId: '1',
+              StackName: 'shop-dev',
+              LogicalResourceId: 'shop-dev',
+              ResourceType: 'AWS::CloudFormation::Stack',
+              ResourceStatus: 'UPDATE_IN_PROGRESS',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          StackEvents: [
+            {
+              EventId: '2',
+              StackName: 'shop-dev',
+              LogicalResourceId: 'WorkerEventSourceMapping',
+              ResourceType: resourceType,
+              ResourceStatus: 'UPDATE_FAILED',
+              ResourceStatusReason: reason,
+            },
+          ],
+        })
+      return awsPlugin
+        .monitorStack('update', { StackId: 'shop-dev' }, { frequency: 10 })
+        .catch((error) => error)
+    }
+
+    it.each([
+      [
+        'a Kafka mapping that already exists',
+        'Resource handler returned message: "An event source mapping with event source ("broker1.example.com:9092"), function ("arn:aws:lambda:us-east-1:111111111111:function:shop-dev-worker"), topics ("orders") already exists. Please update or delete the existing mapping with UUID 00000000-0000-0000-0000-000000000000 (Service: Lambda, Status Code: 409, Request ID: 1)" (RequestToken: 1, HandlerErrorCode: AlreadyExists)',
+        kafkaContext,
+      ],
+      [
+        'a consumption mode update',
+        'Resource handler returned message: "Invalid request provided: Updates to the ConsumptionMode parameter are not supported for this event source mapping type. To change the consumption mode for a Kafka event source, create a new event source mapping. (Service: Lambda, Status Code: 400, Request ID: 1)" (RequestToken: 1, HandlerErrorCode: InvalidRequest)',
+        kafkaContext,
+      ],
+      [
+        'a Kafka consumer group ID that already exists',
+        'Resource handler returned message: "An event source mapping with event source ("broker1.example.com:9092"), selfManagedKafkaEventSourceConfig.consumerGroupId ("orders") already exists. Please update or delete the existing mapping with UUID 00000000-0000-0000-0000-000000000000 (Service: Lambda, Status Code: 409, Request ID: 1)" (RequestToken: 1, HandlerErrorCode: AlreadyExists)',
+        kafkaGroupContext,
+      ],
+      [
+        'an MSK mapping that already exists',
+        'Resource handler returned message: "An event source mapping with event source ("arn:aws:kafka:us-east-1:111111111111:cluster/orders/00000000-0000-0000-0000-000000000000-1"), function ("arn:aws:lambda:us-east-1:111111111111:function:shop-dev-worker"), topics ("orders") already exists. Please update or delete the existing mapping with UUID 00000000-0000-0000-0000-000000000000 (Service: Lambda, Status Code: 409, Request ID: 1)" (RequestToken: 1, HandlerErrorCode: AlreadyExists)',
+        mskContext,
+      ],
+      [
+        'an MSK consumer group ID that already exists',
+        'Resource handler returned message: "An event source mapping with event source ("arn:aws:kafka:us-east-1:111111111111:cluster/orders/00000000-0000-0000-0000-000000000000-1"), amazonManagedKafkaEventSourceConfig.consumerGroupId ("orders") already exists. Please update or delete the existing mapping with UUID 00000000-0000-0000-0000-000000000000 (Service: Lambda, Status Code: 409, Request ID: 1)" (RequestToken: 1, HandlerErrorCode: AlreadyExists)',
+        mskGroupContext,
+      ],
+      [
+        'a stream mapping that already exists',
+        'The event source arn (" arn:aws:kinesis:us-east-1:111111111111:stream/orders ") and function (" shop-dev-worker ") provided mapping already exists. Please update or delete the existing mapping with UUID 00000000-0000-0000-0000-000000000000 (Service: Lambda, Status Code: 409, Request ID: 1)',
+        otherContext,
+      ],
+    ])('follows %s with what to do', async (_label, reason, context) => {
+      const error = await runFailure({
+        resourceType: 'AWS::Lambda::EventSourceMapping',
+        reason,
+      })
+
+      expect(error.message).toBe(
+        `An error occurred: WorkerEventSourceMapping - ${reason}.\n${context}`,
+      )
+    })
+
+    it('leaves other event source mapping failures alone', async () => {
+      const error = await runFailure({
+        resourceType: 'AWS::Lambda::EventSourceMapping',
+        reason: 'Invalid request',
+      })
+
+      expect(error.message).toBe(
+        'An error occurred: WorkerEventSourceMapping - Invalid request.',
+      )
+    })
+
+    it('leaves the same reason on other resource types alone', async () => {
+      const reason =
+        'An event source mapping with event source (x), function (y), topics (z) already exists. Please update or delete the existing mapping with UUID 1'
+      const error = await runFailure({
+        resourceType: 'AWS::Lambda::Function',
+        reason,
+      })
+
+      expect(error.message).toBe(
+        `An error occurred: WorkerEventSourceMapping - ${reason}.`,
+      )
+    })
+  })
 })

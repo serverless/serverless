@@ -1,0 +1,121 @@
+name: 'CI: Kafka Events'
+
+# The live kafka suite builds its own Apache Kafka 4.2 broker on EC2 for every
+# run (tests/integration/kafka/broker.yml), which takes about ten minutes, so it
+# is excluded from the default `npm test` fleet and runs here instead: only when
+# something that can affect the kafka event changes. GitHub Actions has no
+# job-level path filter, so the filter lives on this workflow's own triggers,
+# the same way `CI: MCP Servers` scopes the mcp suite.
+
+permissions:
+  id-token: write
+  contents: read
+
+# The two path lists are duplicated rather than shared through a YAML anchor:
+# GitHub Actions does not resolve anchors in workflow files. Keep them identical.
+#
+# Entries that are not kafka-named but gate this suite all the same:
+#   - `on-failure-destination.js` and `any-case-pattern.js`: the kafka event's
+#     destinations and consumptionMode schema come from them;
+#   - `event-source-mapping-replacement-context.js` and `monitor-stack.js`: the
+#     suite asserts the deploy failure line they add;
+#   - `naming.js` names the kafka mapping's logical ID, and
+#     `roles-per-function-permissions.js` grants a dedicated role its kafka
+#     permissions;
+#   - `tests/utils/**` holds the suite's helpers;
+#   - the `package.json` holds `test:kafka`, the command this workflow runs.
+on:
+  # Dispatch works from the default branch. From any OTHER branch it fails at
+  # `Setup: AWS Credentials`, not in a test: the deployment role's trust scope
+  # may not cover feature-branch refs. Open the branch as a PR instead.
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    # The default types plus ready_for_review: the job skips drafts, so a
+    # draft marked ready would otherwise stay untested
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/ci-kafka.yml'
+      - 'packages/serverless/lib/plugins/aws/package/compile/events/kafka.js'
+      - 'packages/serverless/lib/plugins/aws/package/compile/events/lib/kafka-consumption-mode.js'
+      - 'packages/serverless/lib/plugins/aws/package/compile/events/lib/on-failure-destination.js'
+      - 'packages/serverless/lib/plugins/aws/lib/any-case-pattern.js'
+      - 'packages/serverless/lib/plugins/aws/lib/event-source-mapping-replacement-context.js'
+      - 'packages/serverless/lib/plugins/aws/lib/monitor-stack.js'
+      - 'packages/serverless/lib/plugins/aws/lib/naming.js'
+      - 'packages/serverless/lib/plugins/aws/package/lib/roles-per-function-permissions.js'
+      - 'packages/sf-core/package.json'
+      - 'packages/sf-core/tests/integration/kafka/**'
+      - 'packages/sf-core/tests/utils/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ci-kafka.yml'
+      - 'packages/serverless/lib/plugins/aws/package/compile/events/kafka.js'
+      - 'packages/serverless/lib/plugins/aws/package/compile/events/lib/kafka-consumption-mode.js'
+      - 'packages/serverless/lib/plugins/aws/package/compile/events/lib/on-failure-destination.js'
+      - 'packages/serverless/lib/plugins/aws/lib/any-case-pattern.js'
+      - 'packages/serverless/lib/plugins/aws/lib/event-source-mapping-replacement-context.js'
+      - 'packages/serverless/lib/plugins/aws/lib/monitor-stack.js'
+      - 'packages/serverless/lib/plugins/aws/lib/naming.js'
+      - 'packages/serverless/lib/plugins/aws/package/lib/roles-per-function-permissions.js'
+      - 'packages/sf-core/package.json'
+      - 'packages/sf-core/tests/integration/kafka/**'
+      - 'packages/sf-core/tests/utils/**'
+
+# A cancelled run leaves its broker and service stacks behind until someone
+# removes them (the broker terminates itself after 90 minutes), so a running
+# run is never cancelled. A run waiting for the group is replaced by a newer
+# one; it hasn't started, so it leaves nothing.
+concurrency:
+  group: ci-kafka-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-kafka:
+    name: 'Test: Kafka Events'
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    # The suite's budgets add up to 45 minutes (kafka.test.js); the rest is
+    # checkout and npm ci. A job this timeout kills skips the suite's teardown.
+    timeout-minutes: 55
+    # test-1, whose us-east-1 default VPC the broker runs in. Each run creates
+    # its broker and service under the run's stage and deletes both.
+    defaults:
+      run:
+        working-directory: ./packages/sf-core
+    steps:
+      - name: 'Checkout Code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing after checkout needs git credentials, so the GITHUB_TOKEN
+          # stays out of .git/config.
+          persist-credentials: false
+      - name: 'Setup: Node.js'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+          check-latest: true
+          cache: npm
+      - name: 'Setup: npm'
+        uses: ./.github/actions/setup-npm
+      - name: 'Install: Dependencies'
+        run: |
+          cd ../../
+          npm ci
+      # Only the tests get AWS credentials, and the role's one-hour session
+      # starts here rather than before npm ci.
+      - name: 'Setup: AWS Credentials'
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.TEST1_ROLE_ARN }}
+          aws-region: us-east-1
+          role-duration-seconds: 3600
+      - name: 'Test: Kafka Events'
+        run: npm run test:kafka
+        env:
+          SERVERLESS_LICENSE_KEY_DEV: ${{ secrets.SERVERLESS_LICENSE_KEY_DEV }}
+          SERVERLESS_ACCESS_KEY_DEV: ${{ secrets.SERVERLESS_ACCESS_KEY_DEV }}
+          TEST_STAGE: pr-${{ github.event.pull_request.user.login || github.actor }}
+          SLS_AWS_SDK: 3
+          AWS_MAX_ATTEMPTS: 7

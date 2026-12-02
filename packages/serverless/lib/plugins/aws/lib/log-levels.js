@@ -13,21 +13,6 @@ export const APPLICATION_LOG_LEVELS = [
 /** Lambda's `SystemLogLevel` values. Configuration accepts them in any case. */
 export const SYSTEM_LOG_LEVELS = ['DEBUG', 'INFO', 'WARN']
 
-/**
- * A JSON Schema `pattern` that matches one of `values` in any case. It uses the standard `pattern`
- * keyword, which the config validator always applies, and spells each letter as a character class
- * because `pattern` takes no flags.
- *
- * @param {string[]} values
- * @returns {string}
- */
-export const anyCasePattern = (values) =>
-  `^(?:${values
-    .map((value) =>
-      value.replace(/[a-z]/gi, (c) => `[${c.toUpperCase()}${c.toLowerCase()}]`),
-    )
-    .join('|')})$`
-
 /** The allowed values of a log level setting, by the setting's key. */
 export const LOG_LEVELS_BY_KEY = {
   applicationLogLevel: APPLICATION_LOG_LEVELS,

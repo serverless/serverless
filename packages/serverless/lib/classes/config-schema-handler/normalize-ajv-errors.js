@@ -1,6 +1,7 @@
 import _ from 'lodash'
 import { RUNTIME_RULE } from '../../plugins/aws/web-apps/constants.js'
 import { LOG_LEVELS_BY_KEY } from '../../plugins/aws/lib/log-levels.js'
+import { KAFKA_CONSUMPTION_MODES } from '../../plugins/aws/package/compile/events/lib/kafka-consumption-mode.js'
 import { LAMBDA_RUNTIME_IDENTIFIERS } from '../../plugins/aws/lib/lambda-runtimes.js'
 
 const isEventTypeInstancePath = RegExp.prototype.test.bind(
@@ -28,6 +29,10 @@ const logLevelKeyOf = (instancePath) =>
   /^\/(?:provider\/logs\/lambda|functions\/[^/]+\/logs)\/(applicationLogLevel|systemLogLevel)$/.exec(
     instancePath,
   )?.[1]
+// A `kafka` event's `consumptionMode`
+const isKafkaConsumptionModeInstancePath = RegExp.prototype.test.bind(
+  /^\/functions\/[^/]+\/events\/\d+\/kafka\/consumptionMode$/,
+)
 const oneOfPathPattern = /\/(?:anyOf|oneOf)(?:\/\d+\/|$)/
 const isAnyOfPathTypePostfix = RegExp.prototype.test.bind(/^\/\d+\/type$/)
 const oneOfKeywords = new Set(['anyOf', 'oneOf'])
@@ -305,6 +310,13 @@ const improveMessages = (resultErrorsSet) => {
         // The runtime pattern spells out "24 or newer" as a regular expression
         if (isWebAppRuntimeInstancePath(error.instancePath)) {
           error.message = `must be ${RUNTIME_RULE}`
+        } else if (isKafkaConsumptionModeInstancePath(error.instancePath)) {
+          // The pattern spells each mode in any case; name the modes instead
+          error.message = `must be equal to one of the allowed values [${[
+            ...KAFKA_CONSUMPTION_MODES,
+          ]
+            .sort()
+            .join(', ')}]`
         } else if (logLevelKeyOf(error.instancePath)) {
           // The pattern spells each level in any case; name the levels as the enum before it did
           const levels = [

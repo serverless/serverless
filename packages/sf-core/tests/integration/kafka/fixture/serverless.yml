@@ -1,0 +1,40 @@
+service: sfc-kafka
+frameworkVersion: '4'
+
+# No region: the deploy follows AWS_REGION, as the suite's checks do. The
+# suite sets the KAFKA_* variables from the per-run broker stack.
+provider:
+  name: aws
+  runtime: nodejs24.x
+
+functions:
+  worker:
+    handler: handler.worker
+    timeout: 30
+    events:
+      - kafka:
+          accessConfigurations:
+            saslScram512Auth: ${env:KAFKA_SCRAM_SECRET_ARN}
+            serverRootCaCertificate: ${env:KAFKA_CA_SECRET_ARN}
+          bootstrapServers:
+            - ${env:KAFKA_BOOTSTRAP_SERVER}
+          topic: ${env:KAFKA_TOPIC}
+          # The suite switches this to stream to check that the deploy stops
+          # with the mode-switch hint
+          consumptionMode: ${env:KAFKA_CONSUMPTION_MODE, 'queue'}
+          consumerGroupId: ${env:KAFKA_SHARE_GROUP_ID}
+          batchSize: 10
+          destinations:
+            onFailure:
+              arn:
+                Fn::GetAtt: [FailedBatchesQueue, Arn]
+              type: sqs
+
+resources:
+  Resources:
+    FailedBatchesQueue:
+      Type: AWS::SQS::Queue
+  Outputs:
+    FailedBatchesQueueUrl:
+      Value:
+        Ref: FailedBatchesQueue

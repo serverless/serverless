@@ -1,4 +1,15 @@
-import { jest, describe, beforeEach, it, expect } from '@jest/globals'
+import {
+  jest,
+  describe,
+  beforeEach,
+  beforeAll,
+  afterAll,
+  it,
+  expect,
+} from '@jest/globals'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 
 // Mock @serverless/util
 jest.unstable_mockModule('@serverless/util', () => ({
@@ -722,5 +733,505 @@ describe('AwsCompileKafkaEvents', () => {
         compileWithKafkaEvent({ provisionedPollers: { min: 100, max: 5 } }),
       ).toThrow(/greater than "max"/)
     })
+  })
+
+  describe('consumptionMode', () => {
+    const baseKafkaEvent = {
+      accessConfigurations: {
+        saslScram512Auth: [
+          'arn:aws:secretsmanager:us-east-1:111111111111:secret:name',
+        ],
+      },
+      bootstrapServers: ['broker1.example.com:9092'],
+      topic: 'orders',
+    }
+
+    const compileFunctions = (functions) => {
+      awsCompileKafkaEvents.serverless.service.functions = functions
+      awsCompileKafkaEvents.compileKafkaEvents()
+      return Object.values(
+        awsCompileKafkaEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources,
+      ).filter((r) => r.Type === 'AWS::Lambda::EventSourceMapping')
+    }
+
+    const compileWithKafkaEvent = (extra) =>
+      compileFunctions({
+        worker: { events: [{ kafka: { ...baseKafkaEvent, ...extra } }] },
+      })[0]
+
+    const compileError = (fn) => {
+      try {
+        fn()
+      } catch (error) {
+        return error
+      }
+      throw new Error('expected the compile to throw')
+    }
+
+    it('compiles queue to ConsumptionMode Queue without a starting position', () => {
+      const esm = compileWithKafkaEvent({ consumptionMode: 'queue' })
+      expect(esm.Properties.SelfManagedKafkaEventSourceConfig).toEqual({
+        ConsumptionMode: 'Queue',
+      })
+      expect(esm.Properties).not.toHaveProperty('StartingPosition')
+      expect(esm.Properties).not.toHaveProperty('StartingPositionTimestamp')
+    })
+
+    it.each(['QUEUE', 'Queue', 'qUeUe'])('accepts %s in any case', (value) => {
+      const esm = compileWithKafkaEvent({ consumptionMode: value })
+      expect(
+        esm.Properties.SelfManagedKafkaEventSourceConfig.ConsumptionMode,
+      ).toBe('Queue')
+      expect(esm.Properties).not.toHaveProperty('StartingPosition')
+    })
+
+    it('compiles an explicit stream exactly like an unset mode', () => {
+      // Stream is Lambda's default, so writing it out must not change a
+      // deployed mapping, with or without a consumer group ID (Lambda refuses
+      // updates that carry ConsumerGroupId)
+      for (const extra of [{}, { consumerGroupId: 'orders-stream' }]) {
+        const unset = compileWithKafkaEvent({
+          startingPosition: 'LATEST',
+          ...extra,
+        })
+        const stream = compileWithKafkaEvent({
+          consumptionMode: 'Stream',
+          startingPosition: 'LATEST',
+          ...extra,
+        })
+        expect(stream).toEqual(unset)
+      }
+    })
+
+    it('leaves the mapping unchanged when consumptionMode is not set', () => {
+      const esm = compileWithKafkaEvent({})
+      expect(esm.Properties).toEqual({
+        FunctionName: { 'Fn::GetAtt': ['WorkerLambdaFunction', 'Arn'] },
+        StartingPosition: 'TRIM_HORIZON',
+        SelfManagedEventSource: {
+          Endpoints: { KafkaBootstrapServers: ['broker1.example.com:9092'] },
+        },
+        Topics: ['orders'],
+        SourceAccessConfigurations: [
+          {
+            Type: 'SASL_SCRAM_512_AUTH',
+            URI: 'arn:aws:secretsmanager:us-east-1:111111111111:secret:name',
+          },
+        ],
+      })
+    })
+
+    it('keeps consumerGroupId next to the mode, naming the share group', () => {
+      const esm = compileWithKafkaEvent({
+        consumptionMode: 'queue',
+        consumerGroupId: 'orders-queue',
+      })
+      expect(esm.Properties.SelfManagedKafkaEventSourceConfig).toEqual({
+        ConsumerGroupId: 'orders-queue',
+        ConsumptionMode: 'Queue',
+      })
+    })
+
+    it('does not change the logical ID', () => {
+      compileWithKafkaEvent({ consumptionMode: 'queue' })
+      expect(
+        Object.keys(
+          awsCompileKafkaEvents.serverless.service.provider
+            .compiledCloudFormationTemplate.Resources,
+        ),
+      ).toContain('WorkerEventSourceMappingKafkaOrders')
+    })
+
+    it.each([
+      [{ startingPosition: 'LATEST' }, '"startingPosition"', 'this key'],
+      [
+        { startingPosition: 'AT_TIMESTAMP', startingPositionTimestamp: 1 },
+        '"startingPosition", "startingPositionTimestamp"',
+        'these keys',
+      ],
+      [{ maximumBatchingWindow: 0 }, '"maximumBatchingWindow"', 'this key'],
+      [{ maximumBatchingWindow: 5 }, '"maximumBatchingWindow"', 'this key'],
+    ])('rejects queue mode with %j', (extra, keys, which) => {
+      const error = compileError(() =>
+        compileWithKafkaEvent({ consumptionMode: 'queue', ...extra }),
+      )
+      expect(error.code).toBe('FUNCTION_KAFKA_QUEUE_MODE_UNSUPPORTED_OPTION')
+      expect(error.message).toBe(
+        `The "kafka" event of function "worker" sets consumptionMode "queue" with ${keys}. Lambda reads a topic in queue mode from the share group's position, with no batching window, so remove ${which} from the event.`,
+      )
+    })
+
+    it.each([
+      ['queues', '"queues"'],
+      [{ Ref: 'Mode' }, '{"Ref":"Mode"}'],
+    ])('rejects consumptionMode %j', (value, shown) => {
+      const error = compileError(() =>
+        compileWithKafkaEvent({ consumptionMode: value }),
+      )
+      expect(error.code).toBe('FUNCTION_KAFKA_CONSUMPTION_MODE_INVALID')
+      expect(error.message).toBe(
+        `The "kafka" event of function "worker" has consumptionMode ${shown}. Use "stream" or "queue".`,
+      )
+    })
+
+    it('rejects one poller group shared by queue and stream events', () => {
+      const error = compileError(() =>
+        compileFunctions({
+          a: {
+            events: [
+              {
+                kafka: {
+                  ...baseKafkaEvent,
+                  consumptionMode: 'queue',
+                  provisionedPollers: { min: 1, group: 'orders' },
+                },
+              },
+            ],
+          },
+          b: {
+            events: [
+              {
+                kafka: {
+                  ...baseKafkaEvent,
+                  topic: 'payments',
+                  provisionedPollers: { min: 1, group: 'orders' },
+                },
+              },
+            ],
+          },
+        }),
+      )
+      expect(error.code).toBe('FUNCTION_KAFKA_POLLER_GROUP_MODE_MISMATCH')
+      expect(error.message).toBe(
+        'The "kafka" events of functions "a" and "b" share provisionedPollers.group "orders" but use different consumption modes. Lambda keeps queue-mode and stream-mode event source mappings in separate poller groups, so give each mode its own group name.',
+      )
+    })
+
+    it('names one function once when its own events mix modes in a group', () => {
+      const error = compileError(() =>
+        compileFunctions({
+          a: {
+            events: [
+              {
+                kafka: {
+                  ...baseKafkaEvent,
+                  consumptionMode: 'queue',
+                  provisionedPollers: { min: 1, group: 'orders' },
+                },
+              },
+              {
+                kafka: {
+                  ...baseKafkaEvent,
+                  topic: 'payments',
+                  consumptionMode: 'stream',
+                  provisionedPollers: { min: 1, group: 'orders' },
+                },
+              },
+            ],
+          },
+        }),
+      )
+      expect(error.message).toMatch(
+        /^The "kafka" events of function "a" share provisionedPollers.group "orders"/,
+      )
+    })
+
+    it('reports an unknown mode before a poller group mismatch', () => {
+      const error = compileError(() =>
+        compileFunctions({
+          a: {
+            events: [
+              {
+                kafka: {
+                  ...baseKafkaEvent,
+                  consumptionMode: 'quue',
+                  provisionedPollers: { min: 1, group: 'orders' },
+                },
+              },
+              {
+                kafka: {
+                  ...baseKafkaEvent,
+                  topic: 'payments',
+                  consumptionMode: 'queue',
+                  provisionedPollers: { min: 1, group: 'orders' },
+                },
+              },
+            ],
+          },
+        }),
+      )
+      expect(error.code).toBe('FUNCTION_KAFKA_CONSUMPTION_MODE_INVALID')
+    })
+
+    it('accepts one poller group shared by events of the same mode', () => {
+      const mappings = compileFunctions({
+        a: {
+          events: [
+            {
+              kafka: {
+                ...baseKafkaEvent,
+                consumptionMode: 'queue',
+                provisionedPollers: { min: 1, group: 'orders' },
+              },
+            },
+          ],
+        },
+        b: {
+          events: [
+            {
+              kafka: {
+                ...baseKafkaEvent,
+                topic: 'payments',
+                consumptionMode: 'QUEUE',
+                provisionedPollers: { min: 1, group: 'orders' },
+              },
+            },
+          ],
+        },
+      })
+      expect(mappings).toHaveLength(2)
+    })
+  })
+
+  describe('destinations', () => {
+    const baseKafkaEvent = {
+      accessConfigurations: {
+        saslScram512Auth: [
+          'arn:aws:secretsmanager:us-east-1:111111111111:secret:name',
+        ],
+      },
+      bootstrapServers: ['broker1.example.com:9092'],
+      topic: 'orders',
+    }
+    const queueArn = 'arn:aws:sqs:us-east-1:111111111111:orders-failed'
+
+    const compile = (functionConfig) => {
+      awsCompileKafkaEvents.serverless.service.functions = {
+        worker: functionConfig,
+      }
+      awsCompileKafkaEvents.compileKafkaEvents()
+      const { Resources } =
+        awsCompileKafkaEvents.serverless.service.provider
+          .compiledCloudFormationTemplate
+      return {
+        esm: Object.values(Resources).find(
+          (r) => r.Type === 'AWS::Lambda::EventSourceMapping',
+        ),
+        statements:
+          Resources.IamRoleLambdaExecution.Properties.Policies[0].PolicyDocument
+            .Statement,
+      }
+    }
+
+    it('compiles an SQS ARN to DestinationConfig and grants sqs:SendMessage', () => {
+      const { esm, statements } = compile({
+        events: [
+          {
+            kafka: {
+              ...baseKafkaEvent,
+              consumptionMode: 'queue',
+              destinations: { onFailure: queueArn },
+            },
+          },
+        ],
+      })
+      expect(esm.Properties.DestinationConfig).toEqual({
+        OnFailure: { Destination: queueArn },
+      })
+      expect(statements).toContainEqual({
+        Effect: 'Allow',
+        Action: ['sqs:ListQueues', 'sqs:SendMessage'],
+        Resource: [queueArn],
+      })
+    })
+
+    it('compiles an intrinsic SNS destination and grants sns:Publish', () => {
+      const arn = { Ref: 'FailuresTopic' }
+      const { esm, statements } = compile({
+        events: [
+          {
+            kafka: {
+              ...baseKafkaEvent,
+              destinations: { onFailure: { arn, type: 'sns' } },
+            },
+          },
+        ],
+      })
+      expect(esm.Properties.DestinationConfig).toEqual({
+        OnFailure: { Destination: arn },
+      })
+      expect(statements).toContainEqual({
+        Effect: 'Allow',
+        Action: ['sns:Publish'],
+        Resource: [arn],
+      })
+    })
+
+    it('rejects a destination that is not an SQS queue or SNS topic', () => {
+      expect(() =>
+        compile({
+          events: [
+            {
+              kafka: {
+                ...baseKafkaEvent,
+                destinations: { onFailure: 'arn:aws:s3:::orders-failed' },
+              },
+            },
+          ],
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'FUNCTION_KAFKA_DESTINATION_TYPE_UNSUPPORTED',
+          message:
+            'The "kafka" event of function "worker" sends failed batches to "arn:aws:s3:::orders-failed", which is not an SQS queue or SNS topic. The kafka event\'s destinations.onFailure takes an SQS queue or SNS topic ARN.',
+        }),
+      )
+    })
+
+    it.each([
+      [
+        {},
+        'The "kafka" event of function "worker" sets destinations without an onFailure ARN. Set destinations.onFailure to an SQS queue or SNS topic ARN.',
+      ],
+      [
+        { onFailure: { arn: { 'Fn::GetAtt': ['Queue', 'Arn'] } } },
+        'The "kafka" event of function "worker" sets destinations.onFailure.arn to a CloudFormation reference without a type. Add "type: sqs" or "type: sns".',
+      ],
+      [
+        { onFailure: { type: 'sqs' } },
+        'The "kafka" event of function "worker" sets destinations without an onFailure ARN. Set destinations.onFailure to an SQS queue or SNS topic ARN.',
+      ],
+    ])('explains a malformed destinations %j', (destinations, message) => {
+      expect(() =>
+        compile({ events: [{ kafka: { ...baseKafkaEvent, destinations } }] }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_DESTINATION_INVALID',
+          message,
+        }),
+      )
+    })
+
+    it('leaves the shared role alone for a function with a dedicated role', () => {
+      const { esm, statements } = compile({
+        iam: { role: { statements: [] } },
+        events: [
+          {
+            kafka: { ...baseKafkaEvent, destinations: { onFailure: queueArn } },
+          },
+        ],
+      })
+      expect(esm.Properties.DestinationConfig).toBeDefined()
+      expect(JSON.stringify(statements)).not.toContain('sqs:SendMessage')
+    })
+  })
+})
+
+describe('kafka config validation through configSchemaHandler', () => {
+  let schemaCacheDir
+  let previousSchemaCacheBaseDir
+
+  beforeAll(() => {
+    schemaCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sls-schema-cache-'))
+    previousSchemaCacheBaseDir = process.env.SLS_SCHEMA_CACHE_BASE_DIR
+    process.env.SLS_SCHEMA_CACHE_BASE_DIR = schemaCacheDir
+  })
+
+  afterAll(() => {
+    if (previousSchemaCacheBaseDir === undefined) {
+      delete process.env.SLS_SCHEMA_CACHE_BASE_DIR
+    } else {
+      process.env.SLS_SCHEMA_CACHE_BASE_DIR = previousSchemaCacheBaseDir
+    }
+    fs.rmSync(schemaCacheDir, { recursive: true, force: true })
+  })
+
+  // The messages the handler reports; [] when the config is valid.
+  const validationMessages = async (extra) => {
+    const configurationInput = {
+      service: 'orders',
+      configValidationMode: 'error',
+      provider: { name: 'aws', region: 'us-east-1' },
+      functions: {
+        worker: {
+          handler: 'index.handler',
+          events: [
+            {
+              kafka: {
+                accessConfigurations: {
+                  saslScram512Auth:
+                    'arn:aws:secretsmanager:us-east-1:111111111111:secret:name',
+                },
+                bootstrapServers: ['broker1.example.com:9092'],
+                topic: 'orders',
+                ...extra,
+              },
+            },
+          ],
+        },
+      },
+    }
+    const serverless = new Serverless({
+      commands: [],
+      options: {},
+      servicePath: process.cwd(),
+      serviceConfigFileName: 'serverless.yml',
+      service: configurationInput,
+    })
+    serverless.credentialProviders = { aws: { getCredentials: jest.fn() } }
+    serverless.service.loadServiceFileParam()
+    serverless.setProvider(
+      'aws',
+      new AwsProvider(serverless, { stage: 'dev', region: 'us-east-1' }),
+    )
+    new AwsCompileKafkaEvents(serverless)
+    const handleErrorMessages = jest.spyOn(
+      serverless.configSchemaHandler,
+      'handleErrorMessages',
+    )
+    try {
+      await serverless.configSchemaHandler.validateConfig(configurationInput)
+    } catch (error) {
+      if (error.code !== 'INVALID_NON_SCHEMA_COMPLIANT_CONFIGURATION') {
+        throw error
+      }
+    }
+    return handleErrorMessages.mock.calls.flatMap(([messages]) => messages)
+  }
+
+  it.each(['queue', 'stream', 'QUEUE', 'Stream'])(
+    'accepts consumptionMode %s',
+    async (consumptionMode) => {
+      expect(await validationMessages({ consumptionMode })).toEqual([])
+    },
+  )
+
+  it('names the allowed modes for an unknown value', async () => {
+    expect(await validationMessages({ consumptionMode: 'queues' })).toEqual([
+      "at 'functions.worker.events.0.kafka.consumptionMode': must be equal to one of the allowed values [queue, stream]",
+    ])
+  })
+
+  it('accepts an SQS on-failure destination', async () => {
+    expect(
+      await validationMessages({
+        destinations: {
+          onFailure: 'arn:aws:sqs:us-east-1:111111111111:orders-failed',
+        },
+      }),
+    ).toEqual([])
+  })
+
+  it('rejects a destination type other than sns or sqs', async () => {
+    const messages = await validationMessages({
+      destinations: {
+        onFailure: {
+          arn: 'arn:aws:s3:::orders-failed',
+          type: 's3',
+        },
+      },
+    })
+    expect(messages.join('\n')).toMatch(/destinations\.onFailure/)
   })
 })

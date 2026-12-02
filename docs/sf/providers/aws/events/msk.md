@@ -22,6 +22,8 @@ keywords:
 
 The `msk` event triggers a Lambda function with records from a topic on an Amazon MSK (Amazon Managed Streaming for Apache Kafka) cluster. The Framework creates a Lambda event source mapping: Lambda polls the topic, invokes the function with batches of records, and commits the offsets. The `msk` event connects to an existing cluster and topic; for a Kafka cluster outside Amazon MSK, use the [`kafka` event](./kafka.md).
 
+Lambda's queue mode, which reads a topic with a Kafka share group so many pollers process one partition at once, is available for self-managed Kafka clusters through the `kafka` event: see [Kafka queue mode](./kafka.md#queue-mode).
+
 The `msk` event requires the cluster's `arn` and the `topic`. This `serverless.yml` consumes the `orders` topic:
 
 ```yaml
@@ -277,6 +279,10 @@ This happens when `startingPosition` is `AT_TIMESTAMP` without `startingPosition
 ### `The "msk" event of function "..." has "provisionedPollers.min" (...) greater than "max" (...).`
 
 This happens when `provisionedPollers.min` is larger than `provisionedPollers.max`. Lower `min` or raise `max`.
+
+### `An event source mapping with event source (...), function (...), topics (...) already exists. ...`
+
+This happens when a deploy changes a setting that Lambda fixes when it creates the mapping: `startingPosition`, `startingPositionTimestamp` or `arn` (the cluster). CloudFormation creates the new mapping before it deletes the old one, and Lambda keeps one mapping per function, cluster and topic, so the deploy stops and the stack rolls back with the existing mapping in place. Remove the event and deploy, then add it back with the new setting and deploy again. If the deploy changed none of those settings, a mapping created outside this service already reads the topic for this function: delete it or remove this event.
 
 ## Related
 
