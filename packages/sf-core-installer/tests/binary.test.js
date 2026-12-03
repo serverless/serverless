@@ -375,6 +375,38 @@ describe('Binary.install', () => {
     }
   })
 
+  test('drops trailing slashes from the url', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-binary-url-'))
+    try {
+      const url = (u) =>
+        new Binary('serverless-linux-amd64', u, 'v1', { installDirectory: dir })
+          .url
+      assert.equal(
+        url('https://example.com/builds'),
+        'https://example.com/builds',
+      )
+      assert.equal(
+        url('https://example.com/builds/'),
+        'https://example.com/builds',
+      )
+      // Long runs of slashes take linear time, also when they are not
+      // trailing.
+      const slashes = '/'.repeat(100000)
+      const started = Date.now()
+      assert.equal(
+        url(`https://example.com/builds${slashes}`),
+        'https://example.com/builds',
+      )
+      assert.equal(
+        url(`https://example.com${slashes}builds`),
+        `https://example.com${slashes}builds`,
+      )
+      assert.ok(Date.now() - started < 1000)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('constructor rejects invalid parameters by throwing', () => {
     assert.throws(() => new Binary('name', 42, '0.0.0'), /url must be a string/)
   })

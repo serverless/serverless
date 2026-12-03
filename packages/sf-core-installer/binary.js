@@ -116,7 +116,9 @@ class Binary {
     }
     // url is the installer-builds directory; the build for this platform
     // ("<os>-<arch>", from a name "serverless-<os>-<arch>") is chosen there.
-    this.url = url.replace(/\/+$/, '')
+    let end = url.length
+    while (end > 0 && url[end - 1] === '/') end--
+    this.url = url.slice(0, end)
     this.name = name
     this.platform = name.replace(/^serverless-/, '')
     this.version = version
