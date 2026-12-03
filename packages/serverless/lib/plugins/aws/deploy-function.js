@@ -4,7 +4,10 @@ import path from 'path'
 import fs from 'fs'
 import wait from 'timers-ext/promise/sleep.js'
 import validate from './lib/validate.js'
-import { assertStandardFunctionTimeout } from './package/lib/function-timeout.js'
+import {
+  assertStandardFunctionTimeout,
+  STANDARD_MAX_TIMEOUT,
+} from './package/lib/function-timeout.js'
 import filesize from '../../utils/filesize.js'
 import ServerlessError from '../../serverless-error.js'
 import {
@@ -82,11 +85,29 @@ class AwsDeployFunction {
   }
 
   checkFunctionTimeout() {
-    assertStandardFunctionTimeout({
+    const functionObject = this.options.functionObj
+    const provider = this.serverless.service.provider
+    const timeout = assertStandardFunctionTimeout({
       functionName: this.options.function,
-      functionObject: this.options.functionObj,
-      provider: this.serverless.service.provider,
+      functionObject,
+      provider,
     })
+    // deploy function doesn't move a function onto a capacity provider, so a
+    // timeout above 1800 also needs the deployed function to have one
+    const deployedOnCapacityProvider = Boolean(
+      provider.remoteFunctionData?.Configuration?.CapacityProviderConfig,
+    )
+    if (
+      functionObject.capacityProvider &&
+      !deployedOnCapacityProvider &&
+      typeof timeout === 'number' &&
+      timeout > STANDARD_MAX_TIMEOUT
+    ) {
+      throw new ServerlessError(
+        `Function "${this.options.function}" is deployed without a capacity provider, so its timeout of ${timeout} seconds exceeds the limit of ${STANDARD_MAX_TIMEOUT} seconds. Run "serverless deploy" to move it onto its capacity provider.`,
+        'LAMBDA_INVALID_TIMEOUT',
+      )
+    }
   }
 
   async checkIfFunctionExists() {

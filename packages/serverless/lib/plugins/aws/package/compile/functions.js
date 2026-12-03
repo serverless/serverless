@@ -237,6 +237,13 @@ class AwsCompileFunctions {
       )
     }
 
+    // Before the image is resolved, which can build and push it to ECR
+    functionObject.timeout = assertStandardFunctionTimeout({
+      functionName,
+      functionObject,
+      provider: this.serverless.service.provider,
+    })
+
     let functionImageUri
     let functionImageSha
 
@@ -326,11 +333,6 @@ class AwsCompileFunctions {
     }
 
     functionObject.memory = effectiveMemory
-    functionObject.timeout = assertStandardFunctionTimeout({
-      functionName,
-      functionObject,
-      provider: this.serverless.service.provider,
-    })
 
     let artifactFilePath
 

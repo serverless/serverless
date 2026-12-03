@@ -753,6 +753,16 @@ describe('AwsCompileFunctions', () => {
         })
       })
 
+      it('should reject the timeout before resolving the image', async () => {
+        awsCompileFunctions.provider.resolveImageUriAndSha.mockClear()
+        await expect(
+          compileTimeout({ image: 'uri', handler: undefined, timeout: 3600 }),
+        ).rejects.toMatchObject({ code: 'LAMBDA_INVALID_TIMEOUT' })
+        expect(
+          awsCompileFunctions.provider.resolveImageUriAndSha,
+        ).not.toHaveBeenCalled()
+      })
+
       it('should name provider.timeout when the timeout is inherited', async () => {
         await expect(compileTimeout({}, 1801)).rejects.toMatchObject({
           code: 'LAMBDA_INVALID_TIMEOUT',

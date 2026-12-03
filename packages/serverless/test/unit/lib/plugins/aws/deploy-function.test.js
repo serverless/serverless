@@ -238,9 +238,30 @@ describe('AwsDeployFunction', () => {
       )
     })
 
-    it('allows 5400 seconds with a capacity provider', () => {
+    it('allows 5400 seconds on a function deployed with a capacity provider', () => {
       prepare({ timeout: 5400, capacityProvider: 'default' })
+      serverless.service.provider.remoteFunctionData = {
+        Configuration: {
+          CapacityProviderConfig: {
+            LambdaManagedInstancesCapacityProviderConfig: {
+              CapacityProviderArn: 'arn',
+            },
+          },
+        },
+      }
       expect(() => awsDeployFunction.checkFunctionTimeout()).not.toThrow()
+    })
+
+    it('refuses 5400 seconds when the deployed function has no capacity provider yet', () => {
+      prepare({ timeout: 5400, capacityProvider: 'default' })
+      serverless.service.provider.remoteFunctionData = { Configuration: {} }
+      expect(() => awsDeployFunction.checkFunctionTimeout()).toThrow(
+        expect.objectContaining({
+          code: 'LAMBDA_INVALID_TIMEOUT',
+          message:
+            'Function "first" is deployed without a capacity provider, so its timeout of 5400 seconds exceeds the limit of 1800 seconds. Run "serverless deploy" to move it onto its capacity provider.',
+        }),
+      )
     })
 
     it('runs in the initialize step, before any code is uploaded', async () => {
