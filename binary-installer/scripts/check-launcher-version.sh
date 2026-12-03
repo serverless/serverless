@@ -8,14 +8,18 @@
 # cannot be read, so that answer stops the release unless <first> is "true":
 # the person releasing states that no launcher is published yet. That covers
 # the first launcher, and a release after one whose run stopped before it
-# published latest.txt.
+# published latest.txt. The publish job runs it again right before it writes
+# anything, with <republish> "true": there <version> may also equal the
+# published one, so a re-run can finish a publication that stopped partway,
+# while a re-run of an older release after a newer one stops.
 #
-#   check-launcher-version.sh <version> <base url> [first]
+#   check-launcher-version.sh <version> <base url> [first] [republish]
 set -euo pipefail
 
 version=$1
 base=${2%/}
 first=${3:-false}
+republish=${4:-false}
 
 fail() {
   echo "Launcher release stopped: $1" >&2
@@ -38,13 +42,21 @@ case "$status" in
     ;;
   *) fail "$base/installer-builds/latest.txt returned HTTP $status." ;;
 esac
-published=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$body" | tr -d '\n')
+# Trim surrounding whitespace only, as the launcher does (strings.TrimSpace),
+# so a value split across lines does not pass as a version.
+published=$(cat "$body")
+published=${published#"${published%%[![:space:]]*}"}
+published=${published%"${published##*[![:space:]]}"}
 [[ "$published" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "$base/installer-builds/latest.txt does not name a launcher version."
 
 IFS=. read -r a1 a2 a3 <<< "$version"
 IFS=. read -r b1 b2 b3 <<< "$published"
 if ((10#$a1 > 10#$b1 || (10#$a1 == 10#$b1 && (10#$a2 > 10#$b2 || (10#$a2 == 10#$b2 && 10#$a3 > 10#$b3))))); then
   echo "Releasing launcher $version after $published." >&2
+  exit 0
+fi
+if [ "$republish" = true ] && [ "$version" = "$published" ]; then
+  echo "Launcher $version is already named in latest.txt: completing its publication." >&2
   exit 0
 fi
 fail "binary-installer/VERSION is $version, but launcher $published is already published: raise VERSION above $published."

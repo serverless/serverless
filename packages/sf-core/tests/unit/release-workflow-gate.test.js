@@ -480,6 +480,28 @@ describe('launcher release signing', () => {
 
   // A second release waits for the first to publish, so its version check
   // runs against the launcher the first one released.
+  // A re-run of an older release's publish job, after a newer launcher was
+  // published, must not move latest.txt or the current files back.
+  test('checks the launcher version again before publishing anything', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const steps = jobs['publish-installer-binary'].steps
+    const check = steps.findIndex(
+      ({ name }) => name === 'Check: Launcher Version',
+    )
+    const firstCredentials = steps.findIndex(({ uses }) =>
+      uses?.startsWith('aws-actions/configure-aws-credentials'),
+    )
+    expect(check).toBeGreaterThan(-1)
+    expect(check).toBeLessThan(firstCredentials)
+    expect(steps[check].run).toBe(
+      'bash scripts/check-launcher-version.sh "$VERSION" https://install.serverless.com "$FIRST_LAUNCHER" true',
+    )
+    expect(steps[check].env).toEqual({
+      VERSION: '${{ needs.release-installer-binary.outputs.version }}',
+      FIRST_LAUNCHER: '${{ inputs.first_launcher }}',
+    })
+  })
+
   test('runs one launcher release at a time without cancelling one', async () => {
     const workflow = await load('release-binary-installer.yml')
     expect(workflow.concurrency).toEqual({

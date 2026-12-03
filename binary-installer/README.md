@@ -55,7 +55,7 @@ The release runs when someone starts the "Release: Binary Installer" workflow fr
 2. **Sign Windows build**: in the `windows-signing` environment, Authenticode-signs the Windows build and hands back only that build. This job holds only the Windows signing credential and builds nothing.
 3. **Upload**: checks that the Windows build came back signed, then uploads each build as `installer-builds/serverless-<version>-<os>-<arch>`. An upload never replaces a file: when `VERSION` was not raised, the release stops here and nothing is published.
 4. **Sign**: in the `stable-signing` environment, which only `main` may use and which waits for a maintainer's approval, signs each build's checksum and reads every file back from the install host to verify it. This job installs and builds nothing.
-5. **Publish**: uploads the unversioned copies and `install.sh`, filled in with this release's version and the SHA-256 of each Linux and macOS build, then `installer-builds/latest.txt` last. From then on `serverless update`, the npm package and `install.sh` install this version.
+5. **Publish**: checks `installer-builds/latest.txt` again, and stops if it names a launcher newer than `VERSION` (published since this release was built); it may name this one, when a re-run completes a publication that stopped partway. It then uploads the unversioned copies and `install.sh`, filled in with this release's version and the SHA-256 of each Linux and macOS build, then `installer-builds/latest.txt` last. From then on `serverless update`, the npm package and `install.sh` install this version.
 
 ### Before approving the signing job
 

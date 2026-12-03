@@ -247,6 +247,15 @@ jobs:
     steps:
       - name: 'Checkout Code'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Checked again right before anything is written: a re-run of this job
+      # may finish publishing this version, but after a newer launcher was
+      # published it stops, so latest.txt, install.sh and the unversioned
+      # builds never go back to an older launcher.
+      - name: 'Check: Launcher Version'
+        env:
+          VERSION: ${{ needs.release-installer-binary.outputs.version }}
+          FIRST_LAUNCHER: ${{ inputs.first_launcher }}
+        run: bash scripts/check-launcher-version.sh "$VERSION" https://install.serverless.com "$FIRST_LAUNCHER" true
       - name: 'Release: Get Builds'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
