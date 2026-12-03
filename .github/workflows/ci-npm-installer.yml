@@ -13,6 +13,8 @@ on:
     paths:
       - '.github/workflows/ci-npm-installer.yml'
       - 'packages/sf-core-installer/**'
+      # tests/trusted-keys.test.js compares the package's keys with these.
+      - 'binary-installer/src/verify/keys/**'
   # The installer runs in the postinstall of every `npm install serverless`,
   # on whatever Node.js version the user has. New Node.js releases can change
   # its behaviour without any change in this repository, so it is also tested
@@ -38,7 +40,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         # Oldest supported, current development version, newest release
-        node: ['18.x', '24.x', 'latest']
+        node: ['18.x', '24.x', '26.x', 'latest']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -76,7 +78,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node: ['18.x', '24.x', 'latest']
+        node: ['18.x', '24.x', '26.x', 'latest']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

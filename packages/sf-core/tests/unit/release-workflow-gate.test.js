@@ -372,6 +372,26 @@ describe('release signing', () => {
   })
 })
 
+// The npm package installs only a verified launcher from 1.0.0 on, so it is
+// published only once it has trusted keys and that launcher is out.
+describe('npm package release', () => {
+  test('checks the trusted keys and the published launcher before publishing', async () => {
+    const { jobs } = await load('release-framework.yml')
+    const steps = jobs['release-npm'].steps.map(({ name }) => name)
+    const check = steps.indexOf('Check: Launcher Verification Ready')
+    expect(check).toBeGreaterThan(-1)
+    expect(check).toBeLessThan(steps.indexOf('Release: NPM Publish'))
+    const { run } = jobs['release-npm'].steps[check]
+    expect(run).toMatch(/node scripts\/check-launcher-ready\.js/)
+    const parity = steps.indexOf('Check: Trusted Keys Match the Launcher')
+    expect(parity).toBeGreaterThan(-1)
+    expect(parity).toBeLessThan(steps.indexOf('Release: NPM Publish'))
+    expect(jobs['release-npm'].steps[parity].run).toMatch(
+      /node --test tests\/trusted-keys\.test\.js/,
+    )
+  })
+})
+
 // The launcher release follows the same rules: the build job uploads the
 // versioned builds write-once, a signing job that holds only the signing role
 // and installs nothing signs them, and only then are the unversioned copies

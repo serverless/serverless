@@ -10,6 +10,8 @@ on:
     paths:
       - '.github/workflows/ci-binary-installer.yml'
       - 'binary-installer/**'
+      # The e2e tests run the npm wrapper and expect its launcher file name.
+      - 'packages/sf-core-installer/binary.js'
 
 defaults:
   run:

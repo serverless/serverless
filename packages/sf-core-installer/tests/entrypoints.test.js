@@ -101,9 +101,13 @@ describe(
     // expected, so spawnSync's result handling is exercised for real.
     const runWithFakeBinary = (script) => {
       const dir = fs.mkdtempSync(path.join(workDir, 'fake-'))
-      fs.writeFileSync(path.join(dir, 'fake-0.0.0'), `#!/bin/sh\n${script}\n`, {
-        mode: 0o755,
-      })
+      fs.writeFileSync(
+        path.join(dir, 'sls-fake-0.0.0'),
+        `#!/bin/sh\n${script}\n`,
+        {
+          mode: 0o755,
+        },
+      )
       const runner = path.join(dir, 'runner.js')
       fs.writeFileSync(
         runner,

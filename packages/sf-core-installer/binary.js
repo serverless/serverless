@@ -1,11 +1,14 @@
 const os = require('os')
 
-const { existsSync, mkdirSync, rmSync, writeFileSync } = require('fs')
-const { join } = require('path')
+const fs = require('fs')
+const { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } =
+  fs
+const { basename, join } = require('path')
 const { spawnSync } = require('child_process')
 
 const { download } = require('./download')
 const { getProxyUrl } = require('./proxy')
+const { fetchVerifiedLauncher, isVerificationError } = require('./verify')
 
 const error = (msg) => {
   console.error(msg)
@@ -43,6 +46,21 @@ const describeError = (err) => {
 const signalExitCode = (signal) => {
   const signalNumber = os.constants.signals[signal]
   return signalNumber ? 128 + signalNumber : 1
+}
+
+// On Windows, antivirus or indexers can hold a file that was just written for
+// a moment, so the rename into place is retried briefly, as rmSync is above.
+const renameRetrying = (from, to) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return fs.renameSync(from, to)
+    } catch (e) {
+      if (attempt >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) {
+        throw e
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+    }
+  }
 }
 
 // spawnSync reports a signal-terminated child as `status: null`; passing
@@ -96,9 +114,13 @@ class Binary {
         '\n\nCorrect usage: new Binary("my-binary", "https://example.com/binary/download.tar.gz", "v1.0.0")'
       throw new Error(errorMsg)
     }
-    this.url = url
+    // url is the installer-builds directory; the build for this platform
+    // ("<os>-<arch>", from a name "serverless-<os>-<arch>") is chosen there.
+    this.url = url.replace(/\/+$/, '')
     this.name = name
+    this.platform = name.replace(/^serverless-/, '')
     this.version = version
+    this.keys = config?.keys
     this.installDirectory =
       config?.installDirectory || join(__dirname, 'node_modules', '.bin')
 
@@ -106,9 +128,17 @@ class Binary {
       mkdirSync(this.installDirectory, { recursive: true })
     }
 
+    // The name carries the platform, so a node_modules shared between
+    // platforms (a bind mount, a restored CI cache) never runs another
+    // platform's build. Windows starts a file whose name has no extension
+    // only by appending .com or .exe to it, so the Windows build is an .exe.
+    // The name is short because Windows cannot start a program whose full
+    // path is 260 characters or longer, and package managers such as pnpm
+    // install packages under deep store paths.
+    const extension = this.platform.startsWith('windows-') ? '.exe' : ''
     this.binaryPath = join(
       this.installDirectory,
-      `${this.name}-${this.version}`,
+      `sls-${this.platform}-${this.version}${extension}`,
     )
   }
 
@@ -116,11 +146,32 @@ class Binary {
     return existsSync(this.binaryPath)
   }
 
-  removeBinary() {
-    try {
-      rmSync(this.binaryPath)
-    } catch (err) {
-      /** Empty **/
+  // Removes binaries of other versions and downloads abandoned for an hour.
+  // Never the directory itself, the current binary or a recent download:
+  // another command may be installing at the same time. A file that cannot
+  // be removed (Windows keeps a running binary locked) is left for later.
+  removeLeftovers() {
+    mkdirSync(this.installDirectory, { recursive: true })
+    const current = basename(this.binaryPath)
+    const abandoned = Date.now() - 60 * 60 * 1000
+    for (const name of readdirSync(this.installDirectory)) {
+      if (name === current) continue
+      const file = join(this.installDirectory, name)
+      try {
+        if (name.endsWith('.partial') && statSync(file).mtimeMs > abandoned) {
+          continue
+        }
+        // maxRetries/retryDelay cover transient EBUSY/EPERM on Windows, where
+        // antivirus or indexers can briefly hold locks on the old binaries
+        rmSync(file, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        })
+      } catch {
+        // Left for a later install.
+      }
     }
   }
 
@@ -137,23 +188,12 @@ class Binary {
       return
     }
 
-    // maxRetries/retryDelay cover transient EBUSY/EPERM on Windows, where
-    // antivirus or indexers can briefly hold locks on the old binaries
-    rmSync(this.installDirectory, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    })
+    this.removeLeftovers()
 
-    mkdirSync(this.installDirectory, { recursive: true })
-
-    if (!suppressLogs) {
-      console.error(`Downloading release from ${this.url}`)
-    }
-
+    // Nothing is written before the launcher verifies, and the write is a
+    // rename, so an interrupted download leaves no binary behind; a binary
+    // already there was installed by another process and stays.
     const abort = (signal) => {
-      this.removeBinary()
       console.error('Serverless Framework binary download was interrupted')
       process.exit(signalExitCode(signal))
     }
@@ -161,17 +201,37 @@ class Binary {
     process.on('SIGTERM', abort)
 
     try {
-      const res = await download(this.url, getProxyUrl(this.url))
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${res.statusText}`)
+      // Only a verified build is written; see verify.js.
+      const { body } = await fetchVerifiedLauncher({
+        baseUrl: this.url,
+        platform: this.platform,
+        fetchFile: (url, maxBytes) =>
+          download(url, getProxyUrl(url), undefined, maxBytes),
+        ...(this.keys && { keys: this.keys }),
+        onDownload: (buildUrl, version) => {
+          if (!suppressLogs) {
+            console.error(
+              `Downloading the launcher ${version} from ${buildUrl}`,
+            )
+          }
+        },
+      })
+      // Written next to its final name and renamed into place, so a process
+      // killed mid-write never leaves a partial binary that later runs.
+      const partial = `${this.binaryPath}.${process.pid}.partial`
+      try {
+        mkdirSync(this.installDirectory, { recursive: true })
+        writeFileSync(partial, body, { mode: 0o755 })
+        renameRetrying(partial, this.binaryPath)
+      } catch (e) {
+        rmSync(partial, { force: true })
+        // Another process installed the same verified build first (on
+        // Windows it may already be running it, so it cannot be replaced).
+        if (!this.exists()) throw e
       }
-      writeFileSync(this.binaryPath, res.body, { mode: 0o755 })
       if (!suppressLogs) {
         console.error(`${this.name} has been installed!`)
       }
-    } catch (e) {
-      this.removeBinary()
-      throw e
     } finally {
       process.removeListener('SIGINT', abort)
       process.removeListener('SIGTERM', abort)
@@ -202,7 +262,9 @@ class Binary {
       })
       .catch((e) => {
         error(
-          `Could not download the Serverless Framework binary: ${describeError(e)}`,
+          isVerificationError(e)
+            ? e.message
+            : `Could not download the Serverless Framework binary: ${describeError(e)}`,
         )
       })
   }
@@ -240,8 +302,10 @@ const getBinaryName = () => {
 
 const getBinary = () => {
   const binaryName = getBinaryName()
-  const url = `https://install.serverless.com/installer-builds/${binaryName}`
-  const binary = new Binary(binaryName, url, '0.0.2')
+  const url = 'https://install.serverless.com/installer-builds'
+  // The cache name changes with the install scheme, so a binary an earlier
+  // package version left in this directory, without the check, is never used.
+  const binary = new Binary(binaryName, url, 'v1')
   return binary
 }
 

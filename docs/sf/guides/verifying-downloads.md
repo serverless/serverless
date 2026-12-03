@@ -29,11 +29,11 @@ The check needs no configuration. It covers each release archive, the list of re
 
 The launcher checks three kinds of download, each against a signature made by a key compiled into the launcher:
 
-| Download                                                                | When the launcher fetches it                            | What it must pass                                                                                                                                                               |
-| ----------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Release archive, such as `archives/serverless-4.47.0.tgz`               | The first time a service needs that Framework version   | Its `.sha256` file is signed by a trusted key, and the archive matches that checksum.                                                                                           |
-| List of releases, `versions-<number>.json`                              | At most once every 24 hours, and on `serverless update` | The list is signed by a trusted key, and its number is not lower than the newest list this machine has verified.                                                                |
-| Launcher build, such as `installer-builds/serverless-1.0.0-linux-amd64` | On `serverless update`                                  | Its `.sha256` file is signed by a trusted key, the build matches that checksum, and its version is newer than the running launcher's (otherwise the launcher is kept as it is). |
+| Download                                                                | When the launcher fetches it                                                        | What it must pass                                                                                                                                                                                                        |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Release archive, such as `archives/serverless-4.47.0.tgz`               | The first time a service needs that Framework version                               | Its `.sha256` file is signed by a trusted key, and the archive matches that checksum.                                                                                                                                    |
+| List of releases, `versions-<number>.json`                              | At most once every 24 hours, and on `serverless update`                             | The list is signed by a trusted key, and its number is not lower than the newest list this machine has verified.                                                                                                         |
+| Launcher build, such as `installer-builds/serverless-1.0.0-linux-amd64` | On `serverless update`, and when the `serverless` npm package installs the launcher | Its `.sha256` file is signed by a trusted key, the build matches that checksum, and its version is newer than the running launcher's (otherwise the launcher is kept as it is), or, for the npm package, 1.0.0 or later. |
 
 The list of releases is numbered so that an older list served again can't hide newer releases or releases that were withdrawn. The launcher keeps the last list it verified in `~/.serverless/binaries/versions-verified.json`. When `install.serverless.com` can't be reached or doesn't serve the list (an outage, or a proxy that blocks those files), the launcher uses that list, or, on a machine that has none yet, the list an older launcher cached in `~/.serverless/binaries/versions.json`; with neither, it stops with [`RELEASE_INDEX_INVALID`](#release-index-invalid). Each release archive is still checked against its own signature.
 
@@ -200,31 +200,35 @@ When the first number is lower than the second, the launcher refuses the list un
 
 ### Launcher signature unavailable
 
-`LAUNCHER_SIGNATURE_UNAVAILABLE`: `serverless update` couldn't download `installer-builds/latest.txt`, or the checksum or signature of the launcher build it names, so the launcher was not replaced.
+`LAUNCHER_SIGNATURE_UNAVAILABLE`: `serverless update` or the `serverless` npm package couldn't download `installer-builds/latest.txt`, or the checksum or signature of the launcher build it names, so no launcher was installed or replaced.
 
 ```text
 Warning: the Serverless Framework launcher was not updated: https://install.serverless.com/installer-builds/latest.txt returned HTTP 403. Keeping the current launcher (...) and updating the Serverless Framework (LAUNCHER_SIGNATURE_UNAVAILABLE). See https://www.serverless.com/framework/docs/guides/verifying-downloads#launcher-signature-unavailable
 ```
 
-This happens when a proxy, firewall or mirror blocks `installer-builds/` files, or doesn't serve the `.sha256` and `.sig` files next to the launcher builds. The launcher you have keeps working, and `serverless update` goes on to update the Framework with it.
+```text
+Serverless Framework was not installed: https://install.serverless.com/installer-builds/latest.txt returned HTTP 403. Nothing was installed (LAUNCHER_SIGNATURE_UNAVAILABLE). See https://www.serverless.com/framework/docs/guides/verifying-downloads#launcher-signature-unavailable
+```
 
-To fix it, allow the `installer-builds/` files from `install.serverless.com`, with their `.sha256` and `.sig` files, in the proxy or mirror, then run `serverless update` again. `SLS_DISABLE_DOWNLOAD_VERIFICATION` doesn't apply to this check.
+This happens when a proxy, firewall or mirror blocks `installer-builds/` files, or doesn't serve the `.sha256` and `.sig` files next to the launcher builds. A launcher you already have keeps working, and `serverless update` goes on to update the Framework with it. During `npm install`, the npm package prints the error and continues; the next `serverless` command tries the download again.
+
+To fix it, allow the `installer-builds/` files from `install.serverless.com`, with their `.sha256` and `.sig` files, in the proxy or mirror, then run the command again. `SLS_DISABLE_DOWNLOAD_VERIFICATION` doesn't apply to this check.
 
 ### Launcher signature invalid
 
-`LAUNCHER_SIGNATURE_INVALID`: the launcher build downloaded by `serverless update` or `install.sh` didn't pass its check, so the launcher was not replaced or installed.
+`LAUNCHER_SIGNATURE_INVALID`: the launcher build downloaded by `serverless update`, `install.sh` or the `serverless` npm package didn't pass its check, so it was not installed and an existing launcher was not replaced.
 
 ```text
 Warning: the Serverless Framework launcher was not updated: the checksum file for serverless-...-... does not verify with key .... Keeping the current launcher (...) and updating the Serverless Framework (LAUNCHER_SIGNATURE_INVALID). See https://www.serverless.com/framework/docs/guides/verifying-downloads#launcher-signature-invalid
 ```
 
 ```text
-Serverless Framework was not installed: ... has SHA-256 ..., not the ... this installer expects. Nothing was installed (LAUNCHER_SIGNATURE_INVALID). See https://www.serverless.com/framework/docs/guides/verifying-downloads#launcher-signature-invalid
+Serverless Framework was not installed: .... Nothing was installed (LAUNCHER_SIGNATURE_INVALID). See https://www.serverless.com/framework/docs/guides/verifying-downloads#launcher-signature-invalid
 ```
 
-This happens for the same reasons as the release errors above: a proxy, firewall or mirror that changes `installer-builds/` files, or serves a page in place of `installer-builds/latest.txt`. When `installer-builds/latest.txt` names a version that isn't newer than the running launcher's, `serverless update` keeps the launcher it has and prints `Installer is up to date`.
+This happens for the same reasons as the release errors above: a proxy, firewall or mirror that changes `installer-builds/` files, or serves a page in place of `installer-builds/latest.txt`. When `installer-builds/latest.txt` names a version that isn't newer than the running launcher's, `serverless update` keeps the launcher it has and prints `Installer is up to date`. The npm package refuses a version lower than 1.0.0. During `npm install`, the npm package prints the error and continues; the next `serverless` command tries the download again and stops with the same error until the cause is fixed.
 
-To fix it, run the command again. If it keeps happening, serve the `installer-builds/` files from `install.serverless.com`, with their `.sha256` and `.sig` files, unchanged in the proxy or mirror. `SLS_DISABLE_DOWNLOAD_VERIFICATION` doesn't apply to this check. The launcher you already have keeps working, and `serverless update` still updates the Framework with it.
+To fix it, run the command again. If it keeps happening, serve the `installer-builds/` files from `install.serverless.com`, with their `.sha256` and `.sig` files, unchanged in the proxy or mirror. `SLS_DISABLE_DOWNLOAD_VERIFICATION` doesn't apply to this check. A launcher you already have keeps working, and `serverless update` still updates the Framework with it.
 
 ## Report a verification problem
 

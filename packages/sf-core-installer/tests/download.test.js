@@ -35,6 +35,11 @@ const originHandler = (seen) => (req, res) => {
     res.writeHead(200, { 'content-length': payload.length })
     return res.end(payload)
   }
+  if (pathname === '/bin-chunked') {
+    res.writeHead(200)
+    res.write(payload.subarray(0, 1024))
+    return res.end(payload.subarray(1024))
+  }
   if (pathname === '/gzip') {
     const body = zlib.gzipSync(payload)
     res.writeHead(200, {
@@ -173,6 +178,18 @@ describe('download', () => {
     proxySeen.length = 0
     authProxySeen.length = 0
   }
+
+  test('reads a body up to maxBytes and refuses a longer one', async () => {
+    const res = await download(origin('/bin'), null, undefined, payload.length)
+    assert.deepEqual(res.body, payload)
+    // Declared too long by content-length, or found too long while reading
+    for (const pathname of ['/bin', '/bin-chunked']) {
+      await assert.rejects(
+        download(origin(pathname), null, undefined, payload.length - 1),
+        { code: 'ERR_TOO_LARGE' },
+      )
+    }
+  })
 
   test('sends the same request headers as fetch() did', async () => {
     reset()
@@ -485,6 +502,35 @@ describe(
         { encoding: 'utf8' },
       )
       assert.equal(result.status, 0, result.stderr)
+      // A second certificate issued to the loopback addresses, for a proxy
+      // given by IP address. Both certificates are trusted.
+      const ipResult = spawnSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-days',
+          '1',
+          '-subj',
+          '/CN=127.0.0.1',
+          '-addext',
+          'subjectAltName=IP:127.0.0.1,IP:::1',
+          '-keyout',
+          path.join(dir, 'ip-key.pem'),
+          '-out',
+          path.join(dir, 'ip-cert.pem'),
+        ],
+        { encoding: 'utf8' },
+      )
+      assert.equal(ipResult.status, 0, ipResult.stderr)
+      fs.writeFileSync(
+        path.join(dir, 'trusted.pem'),
+        fs.readFileSync(path.join(dir, 'cert.pem'), 'utf8') +
+          fs.readFileSync(path.join(dir, 'ip-cert.pem'), 'utf8'),
+      )
     })
 
     after(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -531,7 +577,7 @@ describe(
         timeout: 20000,
         env: {
           ...process.env,
-          NODE_EXTRA_CA_CERTS: path.join(dir, 'cert.pem'),
+          NODE_EXTRA_CA_CERTS: path.join(dir, 'trusted.pem'),
         },
       })
       assert.equal(result.status, 0, result.stderr + result.stdout)
@@ -557,6 +603,43 @@ describe(
       }
       const tunnels = out.seen.filter((entry) => entry.method === 'CONNECT')
       assert.equal(tunnels.length, 2)
+    })
+
+    // undici sends the proxy's host as the TLS server name, which Node.js 26
+    // rejects when it is an IP address. The IPv6 case runs where the host has
+    // an IPv6 loopback.
+    test('downloads through a TLS proxy given by IP address', () => {
+      const out = runChild(`
+        const ipTls = {
+          key: fs.readFileSync(${JSON.stringify(path.join(dir, 'ip-key.pem'))}),
+          cert: fs.readFileSync(${JSON.stringify(path.join(dir, 'ip-cert.pem'))}),
+        }
+        const url = 'https://localhost:' + ports.origin + '/bin'
+        const results = {}
+        for (const [name, address] of [['ipv4', '127.0.0.1'], ['ipv6', '::1']]) {
+          const proxy = https.createServer(ipTls).on('connect', tunnel)
+          const port = await new Promise((resolve) => {
+            proxy.once('error', () => resolve(undefined))
+            proxy.listen(0, address, () => resolve(proxy.address().port))
+          })
+          if (port === undefined) {
+            results[name] = 'no loopback'
+            continue
+          }
+          const host = address.includes(':') ? '[' + address + ']' : address
+          try {
+            results[name] = (await download(url, 'https://' + host + ':' + port)).body.toString()
+          } catch (e) {
+            results[name] = codesOf(e).join(',') || String(e)
+          } finally {
+            proxy.closeAllConnections?.()
+            proxy.close()
+          }
+        }
+        console.log(JSON.stringify(results))
+      `)
+      assert.equal(out.ipv4, 'payload')
+      assert.ok(['payload', 'no loopback'].includes(out.ipv6), out.ipv6)
     })
 
     test('rejects a certificate that does not match the host', () => {

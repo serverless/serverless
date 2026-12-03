@@ -26,7 +26,7 @@ const path = require('node:path')
 
 const packageDir = path.join(__dirname, '..', '..')
 const isWindows = process.platform === 'win32'
-const binaryName = `serverless-${{ darwin: 'darwin', linux: 'linux' }[process.platform] || 'windows'}-${os.arch() === 'x64' ? 'amd64' : os.arch()}-0.0.2`
+const binaryName = `sls-${{ darwin: 'darwin', linux: 'linux' }[process.platform] || 'windows'}-${os.arch() === 'x64' ? 'amd64' : os.arch()}-v1`
 const TIMEOUT = 240000
 const directInternet = process.env.E2E_DIRECT !== 'false'
 const specs = (process.env.E2E_PACKAGE_MANAGERS || 'npm')
