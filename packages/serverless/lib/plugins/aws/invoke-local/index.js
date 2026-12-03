@@ -541,7 +541,8 @@ class AwsInvokeLocal {
         '--format',
         `{{.${component}.Arch}}`,
       ])
-      const arch = stdoutBuffer.toString().trim()
+      // a client under Rosetta reports `amd64 (rosetta)`
+      const arch = stdoutBuffer.toString().trim().split(' ')[0]
       if (arch) return hostArchitecture(arch)
     } catch {
       // the daemon check reports an unreachable daemon

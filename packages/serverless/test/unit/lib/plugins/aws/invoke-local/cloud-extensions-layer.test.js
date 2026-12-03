@@ -144,6 +144,7 @@ describe('invoke local --docker and the Cloud Extensions runtime layer', () => {
   it.each([
     ['amd64', 'arm64', 'x86_64', 'arm64'],
     ['arm64', 'amd64', 'arm64', 'x86_64'],
+    ['amd64 (rosetta)', 'arm64', 'x86_64', 'arm64'],
   ])(
     'mounts the runtime layer for the Docker client (%s), not the daemon (%s), when DOCKER_DEFAULT_PLATFORM names only the OS',
     async (clientArch, daemonArch, expected, functionArchitecture) => {
