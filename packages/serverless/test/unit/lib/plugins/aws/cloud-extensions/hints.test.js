@@ -187,6 +187,51 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/hints.test.js', () => {
       )
     })
 
+    it('does not suggest removing a function approve list that would bring back the provider list', () => {
+      const serverless = serverlessFor({
+        cloudExtensions: { 'aws:parameterstore': { approve: [] } },
+        functions: {
+          api: { handler: 'api.handler' },
+          billing: {
+            handler: 'billing.handler',
+            cloudExtensions: { 'aws:parameterstore': { approve: ['other'] } },
+          },
+        },
+        resources: {
+          CloudExtensionsProfile: profileResource('myapp-dev'),
+          [PARAMETER_STORE_ENTRY]: entryResource('aws:parameterstore'),
+          CloudExtensionsBillingProfile: profileResource('myapp-dev-billing'),
+          [BILLING_PARAMETER_STORE_ENTRY]: entryResource('aws:parameterstore'),
+        },
+      })
+      expect(
+        getCloudExtensionsFailureContext(
+          serverless,
+          entryFailure(BILLING_PARAMETER_STORE_ENTRY, unknownCapabilityReason),
+        ),
+      ).toBe(
+        "notACapability is not a capability of aws:parameterstore. Remove it from functions.billing.cloudExtensions['aws:parameterstore'].approve.",
+      )
+      expect(
+        getCloudExtensionsFailureContext(
+          serverless,
+          entryFailure(BILLING_PARAMETER_STORE_ENTRY, missingApprovalReason),
+        ),
+      ).toBe(
+        "Add parameterStoreRead to functions.billing.cloudExtensions['aws:parameterstore'].approve.",
+      )
+      // The provider's own entry: removing its list leaves the approvals to
+      // the Framework
+      expect(
+        getCloudExtensionsFailureContext(
+          serverless,
+          entryFailure(PARAMETER_STORE_ENTRY, missingApprovalReason),
+        ),
+      ).toBe(
+        "Add parameterStoreRead to provider.cloudExtensions['aws:parameterstore'].approve, or remove approve to have the Framework approve required capabilities.",
+      )
+    })
+
     it('names a number setting CloudFormation sent as a string', () => {
       expect(
         getCloudExtensionsFailureContext(
@@ -351,7 +396,7 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/hints.test.js', () => {
           ),
         ),
       ).toBe(
-        'A Cloud Extensions profile named myapp-dev already exists in this account and Region, perhaps made by hand. Delete it, or attach it with cloudExtensions.profile: myapp-dev.',
+        'A Cloud Extensions profile named myapp-dev already exists in this account and Region, made by hand or by another service. Deploy under another service or stage name, attach it with cloudExtensions.profile: myapp-dev if it is meant to be shared, or delete it once nothing uses it.',
       )
     })
 
@@ -373,7 +418,7 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/hints.test.js', () => {
           ),
         ),
       ).toBe(
-        'A Cloud Extensions profile named my-app-dev already exists in this account and Region, perhaps made by hand. Delete it, or attach it with cloudExtensions.profile: my-app-dev.',
+        'A Cloud Extensions profile named my-app-dev already exists in this account and Region, made by hand or by another service. Deploy under another service or stage name, attach it with cloudExtensions.profile: my-app-dev if it is meant to be shared, or delete it once nothing uses it.',
       )
     })
 

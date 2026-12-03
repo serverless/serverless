@@ -239,26 +239,83 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/index.test.js', () => {
       template().Resources.IamRoleLambdaExecution.Properties.Policies[0]
         .PolicyDocument.Statement
 
+    const parameterStore = { 'aws:parameterstore': { approve: ['read'] } }
+    const ownRole = { 'Fn::GetAtt': ['ApiIamRoleLambdaExecution', 'Arn'] }
+    const lambdaId = (name) => provider.naming.getLambdaLogicalId(name)
+
+    // Compiles, applies resources.extensions and runs the final step, as the
+    // package lifecycle does
+    const packageService = async (plugin, extensions = {}) => {
+      await compile(plugin)
+      serverless.service.resources = { extensions }
+      mergeCustomProviderResourcesMixin.mergeCustomProviderResources.call({
+        serverless,
+      })
+      await plugin.hooks[
+        'after:aws:package:finalize:mergeCustomProviderResources'
+      ]()
+    }
+
     it('is not added when the only attached function gets its own role from iam.role.statements', async () => {
       const plugin = createPlugin({
-        cloudExtensions: { 'aws:parameterstore': { approve: ['read'] } },
+        cloudExtensions: parameterStore,
         functions: { api: { ...ownStatements } },
       })
-
       await compile(plugin)
+      // roles-per-function points the function to its own role before the
+      // package finalizes
+      template().Resources[lambdaId('api')].Properties.Role = ownRole
+
+      await packageService(plugin)
 
       expect(sharedStatements()).not.toContainEqual(SYNC_STATE)
     })
 
     it('is added when another attached function runs with the shared role', async () => {
       const plugin = createPlugin({
-        cloudExtensions: { 'aws:parameterstore': { approve: ['read'] } },
+        cloudExtensions: parameterStore,
         functions: { api: { ...ownStatements }, worker: {} },
       })
-
       await compile(plugin)
+      template().Resources[lambdaId('api')].Properties.Role = ownRole
+
+      await packageService(plugin)
 
       expect(sharedStatements()).toContainEqual(SYNC_STATE)
+    })
+
+    it('is added when resources.extensions moves an attached function to the shared role', async () => {
+      const plugin = createPlugin({
+        cloudExtensions: parameterStore,
+        functions: { api: {}, plain: { cloudExtensions: false } },
+      })
+      template().Resources[lambdaId('api')].Properties.Role =
+        'arn:aws:iam::123456789012:role/own-role'
+
+      await packageService(plugin, {
+        [lambdaId('api')]: {
+          Properties: {
+            Role: { 'Fn::GetAtt': ['IamRoleLambdaExecution', 'Arn'] },
+          },
+        },
+      })
+
+      expect(sharedStatements()).toContainEqual(SYNC_STATE)
+    })
+
+    it('is not added when resources.extensions moves the attached function off the shared role', async () => {
+      const plugin = createPlugin({
+        cloudExtensions: parameterStore,
+        functions: { api: {}, plain: { cloudExtensions: false } },
+      })
+
+      await packageService(plugin, {
+        [lambdaId('api')]: {
+          Properties: { Role: 'arn:aws:iam::123456789012:role/own-role' },
+        },
+      })
+
+      expect(sharedStatements()).not.toContainEqual(SYNC_STATE)
     })
   })
 
@@ -786,6 +843,224 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/index.test.js', () => {
         AWS_CLOUDEXTENSIONS_PROFILE: 'myapp-dev-api',
       })
       expect(template()).toEqual(before)
+    })
+
+    // The deployed function, as `deploy function` reads it before this hook
+    const deployed = (configuration) => {
+      serverless.service.provider.remoteFunctionData = {
+        Configuration: { PackageType: 'Zip', ...configuration },
+      }
+    }
+    const attachedBefore = {
+      Environment: { Variables: { AWS_CLOUDEXTENSIONS_PROFILE: 'myapp-dev' } },
+    }
+    const customRole = 'arn:aws:iam::123456789012:role/own-role'
+
+    it('adds the layer of the deployed architecture, which "deploy function" keeps', async () => {
+      const plugin = createPlugin({
+        cloudExtensions: parameterStore,
+        functions: {
+          api: {
+            architecture: 'arm64',
+            environment: { TABLE: 'items' },
+          },
+        },
+        options: { function: 'api' },
+      })
+      deployed({ Architectures: ['x86_64'], ...attachedBefore })
+
+      await deployFunction(plugin)
+
+      expect(requests()).toEqual([
+        [
+          'SSM',
+          'getParameter',
+          { Name: '/aws/service/aws-cloudextensions/lambda-layer-x86_64' },
+        ],
+        profileCheck('myapp-dev'),
+      ])
+      expect(functionConfig('api')).toEqual({
+        architecture: 'arm64',
+        layers: [LAYER_X86],
+        environment: {
+          TABLE: 'items',
+          AWS_CLOUDEXTENSIONS_PROFILE: 'myapp-dev',
+        },
+      })
+    })
+
+    it('adds the layer of the configured architecture when the deployed one is not reported', async () => {
+      const plugin = createPlugin({
+        cloudExtensions: parameterStore,
+        functions: { api: { architecture: 'arm64' } },
+        options: { function: 'api' },
+      })
+      deployed(attachedBefore)
+
+      await deployFunction(plugin)
+
+      expect(functionConfig('api').layers).toEqual([LAYER_ARM])
+    })
+
+    describe('a function that does not use Cloud Extensions yet', () => {
+      it.each([
+        ['the shared role', {}, {}],
+        [
+          'a role of its own from iam.role.statements',
+          { iam: { role: { statements: [] } } },
+          {},
+        ],
+        [
+          'an image function on the shared role',
+          { image: 'repo@sha256:abc' },
+          {},
+        ],
+      ])(
+        'stops before the function changes when it runs with %s',
+        async (_, functionObject, providerConfig) => {
+          Object.assign(serverless.service.provider, providerConfig)
+          const plugin = createPlugin({
+            cloudExtensions: { profile: 'platform-shared' },
+            functions: { api: functionObject },
+            options: { function: 'api' },
+          })
+          deployed({ Environment: { Variables: { TABLE: 'items' } } })
+
+          await expect(deployFunction(plugin)).rejects.toThrow(
+            expect.objectContaining({
+              code: 'CLOUD_EXTENSIONS_FIRST_ATTACHMENT',
+              message:
+                'functions.api.cloudExtensions attaches the function to profile platform-shared for the first time. Run "serverless deploy", with which the function\'s role gets cloudextensions:SyncState.',
+            }),
+          )
+        },
+      )
+
+      it('stops when the provider names a role the Framework creates', async () => {
+        serverless.service.provider.iam = {
+          role: { statements: [], name: 'own-name' },
+        }
+        const plugin = createPlugin({
+          cloudExtensions: { profile: 'platform-shared' },
+          functions: { api: {} },
+          options: { function: 'api' },
+        })
+        deployed({})
+
+        await expect(deployFunction(plugin)).rejects.toThrow(
+          expect.objectContaining({
+            code: 'CLOUD_EXTENSIONS_FIRST_ATTACHMENT',
+          }),
+        )
+      })
+
+      it.each([
+        ['the provider', { iam: { role: customRole } }, {}],
+        ['the function', {}, { role: customRole }],
+        [
+          'the function, as an intrinsic',
+          {},
+          { role: { 'Fn::ImportValue': 'own-role' } },
+        ],
+      ])(
+        'deploys when %s names an existing role',
+        async (_, providerConfig, functionObject) => {
+          Object.assign(serverless.service.provider, providerConfig)
+          const plugin = createPlugin({
+            cloudExtensions: { profile: 'platform-shared' },
+            functions: { api: functionObject },
+            options: { function: 'api' },
+          })
+          provider.request = jest.fn(withProfiles(['platform-shared']))
+          deployed({})
+
+          await deployFunction(plugin)
+
+          expect(functionConfig('api').layers).toEqual([LAYER_X86])
+          expect(functionConfig('api').environment).toEqual({
+            AWS_CLOUDEXTENSIONS_PROFILE: 'platform-shared',
+          })
+        },
+      )
+
+      it.each([
+        [
+          'the profile is',
+          { profile: { 'Fn::ImportValue': 'shared-profile' } },
+          {},
+          'its profile',
+        ],
+        [
+          'another variable is',
+          { profile: 'platform-shared' },
+          { QUEUE: { Ref: 'Queue' } },
+          'profile platform-shared',
+        ],
+      ])(
+        'stops on an existing role when %s a CloudFormation intrinsic, which "deploy function" leaves out with the whole environment',
+        async (_, cloudExtensions, environment, profile) => {
+          serverless.service.provider.iam = { role: customRole }
+          serverless.service.provider.environment = environment
+          const plugin = createPlugin({
+            cloudExtensions,
+            functions: { api: {} },
+            options: { function: 'api' },
+          })
+          provider.request = jest.fn(withProfiles(['platform-shared']))
+          deployed({})
+
+          await expect(deployFunction(plugin)).rejects.toThrow(
+            expect.objectContaining({
+              code: 'CLOUD_EXTENSIONS_FIRST_ATTACHMENT',
+              message: `functions.api.cloudExtensions attaches the function to ${profile} for the first time. Run "serverless deploy", with which the function gets AWS_CLOUDEXTENSIONS_PROFILE along with the runtime layer: its environment holds a CloudFormation intrinsic, which "deploy function" doesn't apply.`,
+            }),
+          )
+        },
+      )
+
+      it('deploys an image function on an existing role with an intrinsic in its environment', async () => {
+        serverless.service.provider.iam = { role: customRole }
+        const plugin = createPlugin({
+          cloudExtensions: { profile: 'platform-shared' },
+          functions: {
+            api: {
+              image: 'repo@sha256:abc',
+              environment: { QUEUE: { Ref: 'Queue' } },
+            },
+          },
+          options: { function: 'api' },
+        })
+        provider.request = jest.fn(withProfiles(['platform-shared']))
+        deployed({ PackageType: 'Image' })
+
+        await deployFunction(plugin)
+
+        expect(functionConfig('api').environment).toEqual({
+          QUEUE: { Ref: 'Queue' },
+          AWS_CLOUDEXTENSIONS_PROFILE: 'platform-shared',
+        })
+      })
+    })
+
+    it('deploys a function that already uses Cloud Extensions on the shared role', async () => {
+      const plugin = createPlugin({
+        cloudExtensions: { profile: 'platform-shared' },
+        functions: { api: { environment: { QUEUE: { Ref: 'Queue' } } } },
+        options: { function: 'api' },
+      })
+      provider.request = jest.fn(withProfiles(['platform-shared']))
+      deployed({
+        Environment: {
+          Variables: { AWS_CLOUDEXTENSIONS_PROFILE: 'platform-old' },
+        },
+      })
+
+      await deployFunction(plugin)
+
+      expect(functionConfig('api').environment).toEqual({
+        QUEUE: { Ref: 'Queue' },
+        AWS_CLOUDEXTENSIONS_PROFILE: 'platform-shared',
+      })
     })
 
     it('stops at five layers before reading the layer', async () => {

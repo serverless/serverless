@@ -519,6 +519,8 @@ In every form, a caller outside Lambda, such as an administrator's session, can'
 
 **Note:** The role pattern of form 3 also matches roles of another service or stage whose `<service>-<stage>` starts with this one's followed by `-`: stage `dev-eu` next to stage `dev`, or a service named `api-dev` next to service `api` at stage `dev`. Lambda functions in the same account and Region running with such a role can then use the extension role. Creating such a role takes `iam:CreateRole` or `iam:PassRole`. To avoid the overlap, use service and stage names that don't extend each other, or put fewer functions with their own roles on one profile.
 
+A function whose `FunctionName`, set in `resources.extensions`, refers to another resource of the template, such as a `Ref` to a parameter-free resource, isn't listed in form 1, so the role uses form 2 or 3 and never waits for the function. Names built from parameters and pseudo parameters are listed.
+
 When even form 3 doesn't fit, because the profile's functions use many different custom roles, the deploy stops before CloudFormation with an error that names the functions.
 
 ### Use an existing role
@@ -565,7 +567,7 @@ resources:
 
 ### The SyncState permission on function roles
 
-The runtime reads its profile with the function's role, which needs `cloudextensions:SyncState` on `*`. The Framework adds it to the default role when at least one attached function runs with that role, and to the role it creates for each attached function that gets a role of its own, through `iam.role` settings on the function or `provider.iam.role.mode: perFunction`. A custom role, an imported role or a role made by a plugin needs it added by you:
+The runtime reads its profile with the function's role, which needs `cloudextensions:SyncState` on `*`. The Framework adds it to the default role when at least one attached function runs with that role in the final template, after `resources.extensions`, and to the role it creates for each attached function that gets a role of its own, through `iam.role` settings on the function or `provider.iam.role.mode: perFunction`. A custom role, an imported role or a role made by a plugin needs it added by you:
 
 ```yaml
 resources:
@@ -637,7 +639,7 @@ Functions with a `capacityProvider` ([Managed Instances](./managed-instances.md)
 
 `serverless dev` and `serverless invoke local` run your handler on your machine, where no runtime listens on port 5333. With `--docker`, `serverless invoke local` packages the service first, so the container gets the runtime layer and the variable, with your local AWS credentials instead of the function's role:
 
-- The container runs the Docker daemon's architecture, so it gets the runtime layer for that architecture, whatever the function's `architecture`: an arm64 function runs with the x86_64 runtime on an x86_64 daemon. The daemon is usually your machine; with a remote `DOCKER_HOST`, it is that host. If the daemon doesn't report its architecture, the Framework uses your machine's.
+- The container runs the Docker daemon's architecture, so it gets the runtime layer for that architecture, whatever the function's `architecture`: an arm64 function runs with the x86_64 runtime on an x86_64 daemon. The daemon is usually your machine; with a remote `DOCKER_HOST`, it is that host. If the daemon doesn't report its architecture, the Framework uses your machine's. When `DOCKER_DEFAULT_PLATFORM` is set, for example to `linux/arm64`, Docker runs the container for that platform, and the container gets the runtime layer for it.
 - An extension role the Framework creates trusts only calls from the service's Lambda functions, so reads through an extension with `iam` can't assume it there, and the code gets `InternalFailure: Error connecting to the service` ([Troubleshooting Cloud Extensions](./cloud-extensions-troubleshooting.md#error-connecting-to-the-service)).
 - Behind a proxy that inspects TLS traffic, the runtime in the container can't reach AWS until it trusts the proxy's certificate authority ([Troubleshooting Cloud Extensions](./cloud-extensions-troubleshooting.md#the-runtime-couldnt-retrieve-its-profile)).
 
@@ -701,6 +703,8 @@ Called directly, the services see the credentials of the local run: in Dev Mode 
 ## Deploy a single function
 
 `serverless deploy function` sets the runtime layer and `AWS_CLOUDEXTENSIONS_PROFILE` on the function it deploys, as a full deploy computes them. It never creates or changes profiles, entries or roles, so a change to a function's `cloudExtensions` that changes its set needs `serverless deploy`. Before it changes the function, `deploy function` checks that the function's profile exists, and stops when it doesn't, naming the recovery: `serverless deploy` for a profile the stack doesn't hold yet ([Troubleshooting Cloud Extensions](./cloud-extensions-troubleshooting.md#-now-uses-profile--which-isnt-deployed-yet)), two deploys for a profile deleted outside the stack ([Troubleshooting Cloud Extensions](./cloud-extensions-troubleshooting.md#-uses-profile--which-the-stack-created-but-which-no-longer-exists)). The check takes `cloudextensions:ListProfileEntries`; when the deploying identity lacks it, `deploy function` skips the check. When the function's layers, its own or `provider.layers`, include a CloudFormation intrinsic, such as `Ref`, `deploy function` keeps the layers the last full deploy set.
+
+`deploy function` adds the runtime layer for the architecture of the deployed function, which it doesn't change. For a function that doesn't use Cloud Extensions yet, it stops before the update when the function runs with a role the Framework manages, which first needs `cloudextensions:SyncState`, or when its environment holds a CloudFormation intrinsic, which `deploy function` doesn't apply, so the profile variable wouldn't reach the function. Run `serverless deploy` for that first attachment ([Troubleshooting Cloud Extensions](./cloud-extensions-troubleshooting.md#-attaches-the-function-to--for-the-first-time-run-serverless-deploy-)).
 
 ## View extension versions with serverless info
 

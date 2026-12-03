@@ -499,11 +499,19 @@ class AwsInvokeLocal {
     return spawnExt('docker', ['pull', imageUri])
   }
 
-  // The container runs the Docker daemon's architecture, which can differ
-  // from this machine's (a remote DOCKER_HOST or a VM of another
-  // architecture), as for sandboxes in `serverless dev`. Falls back to this
-  // machine's when the daemon doesn't say.
+  // The container runs the platform DOCKER_DEFAULT_PLATFORM names, which the
+  // docker commands below honour, else the Docker daemon's architecture,
+  // which can differ from this machine's (a remote DOCKER_HOST or a VM of
+  // another architecture), as for sandboxes in `serverless dev`. Falls back
+  // to this machine's when the daemon doesn't say.
   async getDockerArchitecture() {
+    const defaultPlatform = process.env.DOCKER_DEFAULT_PLATFORM
+    if (defaultPlatform) {
+      // `os/arch[/variant]`, the first of a comma-separated list
+      return hostArchitecture(
+        defaultPlatform.split(',')[0].trim().split('/')[1] ?? '',
+      )
+    }
     try {
       const { stdoutBuffer } = await spawnExt('docker', [
         'version',

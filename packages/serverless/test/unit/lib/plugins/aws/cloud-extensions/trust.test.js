@@ -182,22 +182,31 @@ const longNamedFunctions = (count, length = 40, properties = () => ({})) =>
     }),
   )
 
-// Function names that make the functions shape exactly `length`
-// characters long
+// 20 functions whose names, each within Lambda's limit of 64 characters,
+// make the functions shape exactly `length` characters long
 const functionsOfLength = (length) => {
-  const functions = longNamedFunctions(20)
-  const measure = (lastName) => {
-    const arns = Object.values(functions).map(
-      ({ FunctionName }) => `${LAMBDA}${FunctionName}`,
-    )
-    arns[arns.length - 1] = `${LAMBDA}${lastName}`
-    return JSON.stringify(statement({ 'lambda:SourceFunctionArn': arns }))
-      .length
-  }
-  const lastLength = length - measure('')
-  expect(lastLength).toBeGreaterThan(0)
-  functions.f20.FunctionName = 'z'.repeat(lastLength)
-  expect(measure(functions.f20.FunctionName)).toBe(length)
+  const count = 20
+  const measure = (names) =>
+    JSON.stringify(
+      statement({
+        'lambda:SourceFunctionArn': names.map((name) => `${LAMBDA}${name}`),
+      }),
+    ).length
+  const budget = length - measure(Array(count).fill(''))
+  const functions = Object.fromEntries(
+    Array.from({ length: count }, (_, i) => {
+      const name = `f${pad(i + 1)}`
+      const nameLength =
+        Math.floor(budget / count) + (i < budget % count ? 1 : 0)
+      return [
+        name,
+        { FunctionName: `myapp-dev-${name}-`.padEnd(nameLength, 'x') },
+      ]
+    }),
+  )
+  const names = Object.values(functions).map(({ FunctionName }) => FunctionName)
+  for (const name of names) expect(name.length).toBeLessThanOrEqual(64)
+  expect(measure(names)).toBe(length)
   return functions
 }
 
@@ -462,6 +471,94 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/trust.test.js', () => {
       )
       const [{ shape }] = applyTrust(many.template, many.roles, context(naming))
       expect(shape).toBe('roles')
+    })
+
+    it('trusts the roles when a function name refers to a resource of the template', () => {
+      // Listing such a name would make the extension role depend on that
+      // resource, here a function that depends on the profile's entries and,
+      // through them, on the extension role
+      const names = [
+        { 'Fn::Sub': '${WorkerLambdaFunction}-reader' },
+        { 'Fn::Sub': '${WorkerLambdaFunction.Arn}-reader' },
+        {
+          'Fn::Sub': [
+            '${Prefix}-reader',
+            { Prefix: { Ref: 'WorkerLambdaFunction' } },
+          ],
+        },
+        { 'Fn::Join': ['-', [{ Ref: 'WorkerLambdaFunction' }, 'reader']] },
+        { 'Fn::GetAtt': ['WorkerLambdaFunction', 'Arn'] },
+      ]
+      for (const name of names) {
+        const { template, roles, rawTrustOf } = scenario({
+          worker: {},
+          reader: { FunctionName: name },
+        })
+
+        const [{ shape }] = applyTrust(template, roles, context(naming))
+
+        expect(shape).toBe('roles')
+        expect(JSON.stringify(rawTrustOf())).not.toContain(
+          'WorkerLambdaFunction',
+        )
+      }
+    })
+
+    it('lists a function whose name refers only to parameters and pseudo parameters', () => {
+      const name = {
+        'Fn::Sub': [
+          '${AWS::StackName}-${Prefix}-${NameParameter}-${!Literal}',
+          { Prefix: { Ref: 'PrefixParameter' } },
+        ],
+      }
+      const { template, roles, rawTrustOf } = scenario({
+        worker: {},
+        reader: { FunctionName: name },
+      })
+
+      const [{ shape }] = applyTrust(template, roles, context(naming))
+
+      expect(shape).toBe('functions')
+      expect(
+        rawTrustOf().Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'],
+      ).toContainEqual({
+        'Fn::Sub': [
+          'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Name}',
+          { Name: name },
+        ],
+      })
+    })
+
+    it('counts a role ARN written as a Sub of text and pseudo parameters as it deploys', () => {
+      const withSubRoles = (count, path) =>
+        scenario(
+          longNamedFunctions(40, 40, (name, i) =>
+            i < count
+              ? {
+                  Role: {
+                    'Fn::Sub': `arn:\${AWS::Partition}:iam::\${AWS::AccountId}:role${path}r${i}`,
+                  },
+                }
+              : {},
+          ),
+        )
+
+      // Short ARNs, counted as written: 20 of them fit
+      const short = withSubRoles(20, '/')
+      const [{ shape }] = applyTrust(
+        short.template,
+        short.roles,
+        context(naming),
+      )
+      expect(shape).toBe('roles')
+
+      // A long path is counted: five such roles pass the limit
+      const long = withSubRoles(5, `/${'p'.repeat(400)}/`)
+      expect(() =>
+        applyTrust(long.template, long.roles, context(naming)),
+      ).toThrow(
+        expect.objectContaining({ code: 'CLOUD_EXTENSIONS_TOO_MANY_ROLES' }),
+      )
     })
 
     it('counts an imported role at 64 characters', () => {

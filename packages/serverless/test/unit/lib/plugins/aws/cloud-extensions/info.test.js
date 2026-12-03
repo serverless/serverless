@@ -577,4 +577,42 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/info.test.js', () => {
       'deniedid01: not readable (AccessDeniedException)',
     ])
   })
+
+  it('names a stack profile by its deployed name when the plan has renamed it', async () => {
+    // a-b sorts first and takes myapp-dev-a-b, so the plan renames a_b's
+    // profile, which the stack still holds under that name
+    const lines = await runInfo({
+      functions: {
+        a_b: { cloudExtensions: { 'aws:secretsmanager': {} } },
+        'a-b': { cloudExtensions: { 'aws:parameterstore': {} } },
+      },
+      answer: answerWith({
+        stackPages: [
+          {
+            StackResourceSummaries: [
+              profileResource(
+                provider.naming.getCloudExtensionsProfileLogicalId('a_b'),
+                'abid000001',
+              ),
+            ],
+          },
+        ],
+        entries: {
+          abid000001: [
+            {
+              items: [
+                entry({
+                  profileName: 'myapp-dev-a-b',
+                  extensionId: 'aws:secretsmanager',
+                  resolvedVersion: '1.2.0',
+                }),
+              ],
+            },
+          ],
+        },
+      }),
+    })
+
+    expect(lines).toEqual(['myapp-dev-a-b: aws:secretsmanager 1.2.0'])
+  })
 })

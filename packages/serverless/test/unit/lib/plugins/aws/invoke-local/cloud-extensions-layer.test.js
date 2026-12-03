@@ -1,11 +1,19 @@
 /**
- * `invoke local --docker` runs the function in a container of the Docker
- * daemon's architecture, so the Cloud Extensions runtime layer it mounts is
- * the one for the daemon, whatever the function's architecture. The daemon
- * can run another architecture than this machine (a remote DOCKER_HOST, a VM).
+ * `invoke local --docker` runs the function in a container of the platform
+ * DOCKER_DEFAULT_PLATFORM names, else of the Docker daemon's architecture, so
+ * the Cloud Extensions runtime layer it mounts is the one for the container,
+ * whatever the function's architecture. The daemon can run another
+ * architecture than this machine (a remote DOCKER_HOST, a VM).
  */
 
-import { beforeEach, describe, expect, it, jest } from '@jest/globals'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals'
 
 const spawnExt = jest.fn()
 jest.unstable_mockModule('child-process-ext/spawn.js', () => ({
@@ -50,8 +58,17 @@ const getDockerLayers = (context) =>
 describe('invoke local --docker and the Cloud Extensions runtime layer', () => {
   const host = hostArchitecture()
 
+  const defaultPlatform = process.env.DOCKER_DEFAULT_PLATFORM
+
   beforeEach(() => {
     spawnExt.mockReset()
+    delete process.env.DOCKER_DEFAULT_PLATFORM
+  })
+
+  afterEach(() => {
+    if (defaultPlatform === undefined)
+      delete process.env.DOCKER_DEFAULT_PLATFORM
+    else process.env.DOCKER_DEFAULT_PLATFORM = defaultPlatform
   })
 
   it.each([
@@ -98,6 +115,37 @@ describe('invoke local --docker and the Cloud Extensions runtime layer', () => {
       ])
     },
   )
+
+  it.each([
+    ['linux/arm64', 'amd64', 'arm64', 'x86_64'],
+    ['linux/arm64/v8', 'amd64', 'arm64', 'x86_64'],
+    ['linux/amd64', 'arm64', 'x86_64', 'arm64'],
+  ])(
+    'mounts the runtime layer for DOCKER_DEFAULT_PLATFORM=%s over the daemon (%s)',
+    async (platform, daemonArch, expected, functionArchitecture) => {
+      process.env.DOCKER_DEFAULT_PLATFORM = platform
+      daemonReports(daemonArch)
+      const context = contextFor({
+        functionLayers: [ownLayer, layerArn(functionArchitecture, 3)],
+      })
+
+      await expect(getDockerLayers(context)).resolves.toEqual([
+        ownLayer,
+        layerArn(expected, 12),
+      ])
+      expect(spawnExt).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps the configured runtime layer for a DOCKER_DEFAULT_PLATFORM Lambda does not run', async () => {
+    process.env.DOCKER_DEFAULT_PLATFORM = 'linux/386'
+    daemonReports('amd64')
+    const layers = [ownLayer, layerArn('arm64', 3)]
+
+    await expect(
+      getDockerLayers(contextFor({ functionLayers: layers })),
+    ).resolves.toEqual(layers)
+  })
 
   it("reads the provider's layers when the function lists none", async () => {
     daemonReports('arm64')

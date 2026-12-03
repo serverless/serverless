@@ -4,8 +4,11 @@
 
 import { ServerlessError } from '@serverless/util'
 import {
+  allowSharedRoleSync,
   approvalsKey,
   compileCloudExtensions,
+  isExistingRole,
+  PROFILE_VARIABLE,
   runtimeLayerArchitecture,
   wireFunctionConfig,
 } from './compile.js'
@@ -14,7 +17,6 @@ import { readCloudExtensionsInfo } from './info.js'
 import { createLayerResolver } from './layer.js'
 import { entryConfigPath, getResolvedCloudExtensions } from './resolve.js'
 import { applyTrust } from './trust.js'
-import usesDedicatedPerFunctionRole from '../package/lib/uses-dedicated-per-function-role.js'
 
 const isPlainObject = (value) =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -40,6 +42,14 @@ const isResourceNotFound = (error) =>
 
 const PROFILE_TYPE = 'AWS::CloudExtensions::Profile'
 
+// The architectures Lambda reports, and the runtime layer each one takes
+const LAYER_ARCHITECTURES = new Set(['x86_64', 'arm64'])
+
+// A function's configuration as a function of the given architecture: the
+// layer read for it is the one `wireFunctionConfig` adds
+const withArchitecture = (functionObject, architecture) =>
+  architecture ? { ...functionObject, architecture } : functionObject
+
 class AwsCloudExtensions {
   constructor(serverless, options) {
     this.serverless = serverless
@@ -55,7 +65,7 @@ class AwsCloudExtensions {
       // After resource overrides, so a function's FunctionName or Role set
       // in resources.extensions counts, and a trust policy set there is kept
       'after:aws:package:finalize:mergeCustomProviderResources': async () =>
-        this.trust(),
+        this.finalize(),
       // `deploy function` compiles no functions: wire the one it deploys
       // before it updates that function's configuration
       'before:deploy:function:deploy': async () => this.deployFunction(),
@@ -80,8 +90,10 @@ class AwsCloudExtensions {
   // Writes the runtime layer and AWS_CLOUDEXTENSIONS_PROFILE into the
   // configuration of each attached function, or of those of the given
   // functions that are attached. Layer counts are checked before the layer
-  // is read, and the layer is read only for the wired functions.
-  async wireFunctions(functionNames) {
+  // is read, and the layer is read only for the wired functions. A function
+  // in `architectures` gets the layer of that architecture, not of its
+  // configuration's.
+  async wireFunctions(functionNames, { architectures: deployed = {} } = {}) {
     // A new package or deploy function run starts a new plan
     const { attachments } = this.resolve({ refresh: true })
     const wired = [...attachments].filter(
@@ -96,7 +108,10 @@ class AwsCloudExtensions {
     for (const [functionName] of wired) {
       const architecture = runtimeLayerArchitecture({
         functionName,
-        functionObject: service.functions[functionName],
+        functionObject: withArchitecture(
+          service.functions[functionName],
+          deployed[functionName],
+        ),
         providerConfig,
       })
       if (architecture) architectures.add(architecture)
@@ -104,23 +119,83 @@ class AwsCloudExtensions {
     const layerArns = await this.readLayerArns(architectures)
 
     for (const [functionName, attachment] of wired) {
+      const functionObject = service.functions[functionName]
+      const wiredObject = withArchitecture(
+        functionObject,
+        deployed[functionName],
+      )
       wireFunctionConfig({
         functionName,
-        functionObject: service.functions[functionName],
+        functionObject: wiredObject,
         providerConfig,
         profileName: profileNameOf(attachment),
         layerArns,
       })
+      if (wiredObject !== functionObject) {
+        if (wiredObject.layers !== undefined) {
+          functionObject.layers = wiredObject.layers
+        }
+        functionObject.environment = wiredObject.environment
+      }
     }
   }
 
   // `deploy function` updates one function and creates no profile: it stops
-  // before the function points at a profile that doesn't exist
+  // before the function points at a profile that doesn't exist. It keeps the
+  // deployed architecture, so the function gets the layer of that one.
   async deployFunction() {
     const functionName = this.options.function
-    await this.wireFunctions([functionName])
+    const deployedConfig =
+      this.serverless.service.provider.remoteFunctionData?.Configuration
+    const architecture = deployedConfig?.Architectures?.[0]
+    await this.wireFunctions([functionName], {
+      architectures: LAYER_ARCHITECTURES.has(architecture)
+        ? { [functionName]: architecture }
+        : {},
+    })
     const attachment = this.compiled.attachments.get(functionName)
-    if (attachment) await this.checkProfileExists(functionName, attachment)
+    if (!attachment) return
+    await this.checkProfileExists(functionName, attachment)
+    this.checkFirstAttachment(functionName, attachment, deployedConfig)
+  }
+
+  // A function that doesn't use Cloud Extensions yet needs what only
+  // `serverless deploy` sets up: cloudextensions:SyncState on a role the
+  // Framework manages, and the profile variable when the environment holds a
+  // CloudFormation intrinsic, which `deploy function` doesn't apply
+  checkFirstAttachment(functionName, attachment, deployedConfig) {
+    if (!deployedConfig) return
+    if (deployedConfig.Environment?.Variables?.[PROFILE_VARIABLE] != null) {
+      return
+    }
+    const { service } = this.serverless
+    const providerConfig = service.provider
+    const functionObject = service.functions[functionName]
+    const role =
+      functionObject.role ?? providerConfig.iam?.role ?? providerConfig.role
+    // `deploy function` sends the layers unless one is an intrinsic, and
+    // skips the whole environment when a value is one
+    const sendsLayers =
+      !functionObject.image &&
+      !(functionObject.layers ?? []).some(isPlainObject)
+    const skipsEnvironment = Object.values({
+      ...providerConfig.environment,
+      ...functionObject.environment,
+    }).some(isPlainObject)
+    let reason
+    if (role == null || !isExistingRole(role)) {
+      reason = "the function's role gets cloudextensions:SyncState"
+    } else if (sendsLayers && skipsEnvironment) {
+      reason = `the function gets ${PROFILE_VARIABLE} along with the runtime layer: its environment holds a CloudFormation intrinsic, which "deploy function" doesn't apply`
+    } else {
+      return
+    }
+    const profile = profileNameOf(attachment)
+    throw new ServerlessError(
+      `functions.${functionName}.cloudExtensions attaches the function to ${typeof profile === 'string' ? `profile ${profile}` : 'its profile'} for the first time. Run "serverless deploy", with which ${reason}.`,
+      'CLOUD_EXTENSIONS_FIRST_ATTACHMENT',
+      { stack: false },
+    )
   }
 
   // Reads one entry of the function's profile. Only AWS's answer that the
@@ -220,16 +295,21 @@ class AwsCloudExtensions {
       attachments,
       naming: this.provider.naming,
       approvals,
-      // A function with a role of its own from roles-per-function gets
-      // SyncState on that role, not on the shared one
-      usesDedicatedRole: (functionName) =>
-        usesDedicatedPerFunctionRole({
-          functionObject: service.getFunction(functionName),
-          serverless: this.serverless,
-          awsProvider: this.provider,
-        }),
     })
     this.compiled.roles = roles
+  }
+
+  // On the final template: the shared role's permission, then the trust
+  // policies
+  async finalize() {
+    const attachments = this.compiled?.attachments
+    if (!attachments || attachments.size === 0) return
+    allowSharedRoleSync({
+      template: this.template(),
+      functionNames: attachments.keys(),
+      naming: this.provider.naming,
+    })
+    await this.trust()
   }
 
   // Writes the trust policy of each extension role still holding its

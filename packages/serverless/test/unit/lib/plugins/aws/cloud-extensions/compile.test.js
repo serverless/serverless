@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals'
 import { ServerlessError } from '@serverless/util'
 import {
+  allowSharedRoleSync,
   approvalsKey,
   attachLayer,
   compileCloudExtensions,
@@ -169,6 +170,12 @@ const compile = (
     attachments,
     naming,
     approvals,
+  })
+  // As the plugin does on the final template
+  allowSharedRoleSync({
+    template,
+    functionNames: attachments.keys(),
+    naming,
   })
   return { template, result, profiles, attachments }
 }
@@ -679,6 +686,71 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/compile.test.js', () => {
       ).toBe(null)
     })
 
+    it('keeps an arm64 runtime layer an arm64 function already lists', () => {
+      const own = [
+        'arn:aws:lambda:us-east-1:123456789012:layer:CloudExtensions-arm64:1',
+      ]
+      const { functions } = wire(
+        withProvider(parameterStore, {
+          api: { architecture: 'arm64', layers: own },
+        }),
+      )
+
+      expect(functions.api.layers).toBe(own)
+    })
+
+    it.each([
+      [
+        'its own',
+        (config, layers) => (config.functions.api.layers = layers),
+        'functions.api.layers',
+      ],
+      [
+        "the provider's",
+        (config, layers) => (config.provider.layers = layers),
+        'provider.layers',
+      ],
+    ])(
+      'stops at a runtime layer for another architecture in %s layers',
+      (_, set, path) => {
+        const config = withProvider(parameterStore, {
+          api: { architecture: 'arm64' },
+        })
+        set(config, [
+          'arn:aws:lambda:us-east-1:123456789012:layer:CloudExtensions-x86_64:1',
+        ])
+
+        const error = catchError(() =>
+          runtimeLayerArchitecture({
+            functionName: 'api',
+            functionObject: config.functions.api,
+            providerConfig: config.provider,
+          }),
+        )
+
+        expect(error).toBeInstanceOf(ServerlessError)
+        expect(error.code).toBe('CLOUD_EXTENSIONS_RUNTIME_LAYER_ARCHITECTURE')
+        expect(error.message).toBe(
+          `functions.api runs on arm64, but ${path} lists the Cloud Extensions runtime layer for x86_64. List the arm64 runtime layer in functions.api.layers, or remove the x86_64 one to have the Framework add the layer for arm64.`,
+        )
+        expect(catchError(() => wire(config))).toEqual(error)
+      },
+    )
+
+    it("stops at an x86_64 function under the provider's arm64 runtime layer", () => {
+      const config = withProvider(parameterStore, {
+        api: {},
+        intel: { architecture: 'x86_64' },
+      })
+      config.provider.architecture = 'arm64'
+      config.provider.layers = [LAYER_ARM]
+
+      const error = catchError(() => wire(config))
+
+      expect(error.code).toBe('CLOUD_EXTENSIONS_RUNTIME_LAYER_ARCHITECTURE')
+      expect(error.message).toMatch(/^functions\.intel runs on x86_64, /)
+    })
+
     it.each([
       ['its own', (config, layers) => (config.functions.api.layers = layers)],
       ["the provider's", (config, layers) => (config.provider.layers = layers)],
@@ -899,6 +971,48 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/compile.test.js', () => {
           code: 'CLOUD_EXTENSIONS_DUPLICATE_LOGICAL_ID',
           message:
             'Extensions acme:my-ext and acme:my_ext of profile myapp-dev both get the CloudFormation logical ID CloudExtensionsAcmeMyExtEntry, so one would replace the other. Use only one of them in the same profile.',
+        }),
+      )
+    })
+
+    it('stop across profiles, naming both IDs and both profiles', () => {
+      const config = withProvider(
+        { 'team:acme-reader': { approve: ['read'] } },
+        {
+          api: {},
+          team: {
+            cloudExtensions: {
+              'team:acme-reader': false,
+              'acme:reader': {
+                approve: ['read'],
+                iam: { role: { statements: parameterStoreStatements } },
+              },
+            },
+          },
+        },
+      )
+
+      expect(() => compile(config)).toThrow(
+        expect.objectContaining({
+          code: 'CLOUD_EXTENSIONS_DUPLICATE_LOGICAL_ID',
+          message:
+            'Extension team:acme-reader of profile myapp-dev and extension acme:reader of profile myapp-dev-team both get the CloudFormation logical ID CloudExtensionsTeamAcmeReaderEntry, so one would replace the other. Rename function team, or use only one of the two extensions.',
+        }),
+      )
+    })
+
+    it('stop across two function profiles', () => {
+      const config = withProvider(
+        {},
+        {
+          a: { cloudExtensions: { 'bC:d': { approve: ['read'] } } },
+          aB: { cloudExtensions: { 'c:d': { approve: ['read'] } } },
+        },
+      )
+
+      expect(() => compile(config)).toThrow(
+        expect.objectContaining({
+          code: 'CLOUD_EXTENSIONS_DUPLICATE_LOGICAL_ID',
         }),
       )
     })

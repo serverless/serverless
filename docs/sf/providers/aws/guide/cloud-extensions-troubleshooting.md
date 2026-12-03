@@ -31,7 +31,7 @@ Resource handler returned message: "Invalid request Response body: {"errors":[{"
 Add parameterStoreRead to provider.cloudExtensions['aws:parameterstore'].approve, or remove approve to have the Framework approve required capabilities.
 ```
 
-An `approve` list misses a capability the extension requires, or names one it doesn't have (`UNKNOWN_CAPABILITY`). Add or remove the named capability, or remove `approve`. The hint names the key that sets `approve`: `provider.cloudExtensions['…']` or `functions.<name>.cloudExtensions['…']`.
+An `approve` list misses a capability the extension requires, or names one it doesn't have (`UNKNOWN_CAPABILITY`). Add or remove the named capability, or remove `approve`. The hint names the key that sets `approve`: `provider.cloudExtensions['…']` or `functions.<name>.cloudExtensions['…']`. When a function's list replaces one that `provider` also sets for the extension, removing the function's list brings back the provider's, so the hint only asks to correct the function's list.
 
 Without `approve`, the Framework approved the capabilities it read for the entry's version at package time, and the hint asks for a list of your own instead:
 
@@ -114,10 +114,10 @@ The Secrets Manager extension requires `settings.security.ssrfToken`. Set the to
 
 ```text
 Resource handler returned message: "Conflicting request Response body: {"conflict":{"duplicateValue":{"conflictsWith":"...","field":"name","value":"myapp-dev"}}} ...
-A Cloud Extensions profile named myapp-dev already exists in this account and Region, perhaps made by hand. Delete it, or attach it with cloudExtensions.profile: myapp-dev.
+A Cloud Extensions profile named myapp-dev already exists in this account and Region, made by hand or by another service. Deploy under another service or stage name, attach it with cloudExtensions.profile: myapp-dev if it is meant to be shared, or delete it once nothing uses it.
 ```
 
-Profile names are unique per account and Region. Delete the other profile, attach it with `profile`, or deploy under another service or stage name.
+Profile names are unique per account and Region, and another service whose name and stage normalize alike gets the same profile name. Functions can be using the other profile, so deploy under another service or stage name, attach it with `profile` when it is meant to be shared, or delete it only once no function uses it.
 
 ## `ServiceQuotaExceededException`: `Service limit reached`
 
@@ -176,6 +176,14 @@ functions.report.cloudExtensions.profile names platform-shared, which doesn't ex
 
 The profile named in `profile` doesn't exist in the deployment account and Region. The Framework doesn't create a profile it attaches: create the profile, or attach one that exists. See [Attach an existing profile](./cloud-extensions.md#attach-an-existing-profile).
 
+## `... attaches the function to ... for the first time. Run "serverless deploy" ...`
+
+```text
+functions.api.cloudExtensions attaches the function to profile myapp-dev for the first time. Run "serverless deploy", with which the function's role gets cloudextensions:SyncState.
+```
+
+`serverless deploy function` changes only the function's code and configuration. For a function that doesn't use Cloud Extensions yet, it stops before the update when the attachment needs more than that: a role the Framework manages, which needs `cloudextensions:SyncState` added, or an environment that holds a CloudFormation intrinsic, which `deploy function` doesn't apply, so the function would get the runtime layer without `AWS_CLOUDEXTENSIONS_PROFILE`. Run `serverless deploy` once; afterwards `deploy function` updates the function as usual. See [Deploy a single function](./cloud-extensions.md#deploy-a-single-function).
+
 ## `functions.<name> has 5 layers, the Lambda limit, ...`
 
 ```text
@@ -191,6 +199,14 @@ Cloud Extensions has no runtime layer for arm64 in eu-south-2: the public parame
 ```
 
 Deploy to a Region where Cloud Extensions is available.
+
+## `... runs on ..., but ... lists the Cloud Extensions runtime layer for ...`
+
+```text
+functions.api runs on arm64, but functions.api.layers lists the Cloud Extensions runtime layer for x86_64. List the arm64 runtime layer in functions.api.layers, or remove the x86_64 one to have the Framework add the layer for arm64.
+```
+
+A function's layers, its own or `provider.layers`, list the runtime layer only for the other architecture. Runtime layer versions are numbered separately per architecture, so the Framework doesn't replace a listed version. List the runtime layer for the function's `architecture`, or remove the listed one and let the Framework add the current layer.
 
 ## `... sets profile and extensions together` or `... lists extensions, but provider.cloudExtensions attaches the existing profile ...`
 
@@ -215,6 +231,14 @@ Extensions acme:my-ext and acme:my_ext of profile myapp-dev both get the CloudFo
 ```
 
 The Framework names each entry's CloudFormation resource after its extension ID without punctuation, so two IDs that differ only in `-`, `_` or `:` get the same name. Keep one of the two extensions in the set, or move one to a function with its own `cloudExtensions`, which makes another profile.
+
+Across profiles, the name also starts with the function that owns the profile, so an extension of one profile and an extension of a function's profile can get the same name:
+
+```text
+Extension team:acme-reader of profile myapp-dev and extension acme:reader of profile myapp-dev-team both get the CloudFormation logical ID CloudExtensionsTeamAcmeReaderEntry, so one would replace the other. Rename function team, or use only one of the two extensions.
+```
+
+Rename the function, or keep only one of the two extensions.
 
 ## `functions.<name> runs on Lambda@Edge, which takes no layers or environment variables`
 

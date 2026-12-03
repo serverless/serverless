@@ -75,20 +75,23 @@ const byExtensionId = (a, b) =>
 
 /**
  * The lines of one profile, its entries sorted by extension ID, and the
- * names and id it is known by. A profile without a label is named by its
- * entries' profile name, else by its identifier.
+ * names and id it is known by. A profile is named by its entries' profile
+ * name, the name it has in AWS; else by its label, else by its identifier.
+ * The label is the name the plan gives it, which a profile deployed before
+ * a rename still lacks.
  *
  * @returns {Promise<{ lines: string[], names: string[] }>}
  */
 const readProfileLines = async (provider, { label, identifier }) => {
   try {
     const entries = await listProfileEntries(provider, identifier)
-    const shownLabel = label ?? entries[0]?.profileName ?? identifier
+    const deployedName = entries[0]?.profileName
+    const shownLabel = deployedName ?? label ?? identifier
     return {
       lines: [...entries]
         .sort(byExtensionId)
         .map((entry) => formatEntry(shownLabel, entry)),
-      names: [label, identifier, entries[0]?.profileName],
+      names: [deployedName ?? label, identifier],
     }
   } catch (error) {
     return {

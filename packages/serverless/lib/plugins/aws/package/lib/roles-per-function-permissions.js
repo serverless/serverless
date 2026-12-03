@@ -2,6 +2,7 @@ import _ from 'lodash'
 import resolveFileSystemType from '../../utils/resolve-file-system-type.js'
 import getStreamNameFromArn from '../../utils/get-stream-name-from-arn.js'
 import { grantWebAppLogGroups } from '../../web-apps/iam.js'
+import { SYNC_STATE_STATEMENT } from '../../cloud-extensions/compile.js'
 import { getResolvedCloudExtensions } from '../../cloud-extensions/resolve.js'
 import {
   resolveOnFailureDestination,
@@ -555,15 +556,11 @@ function applyCloudExtensionsPermissions({
   const { attachments } = getResolvedCloudExtensions(serverless)
   if (!attachments.has(functionName)) return
 
-  const stmt = {
-    Effect: 'Allow',
-    Action: ['cloudextensions:SyncState'],
-    Resource: ['*'],
-  }
-
-  const hasExisting = policyStatements.some((s) => _.isEqual(s, stmt))
+  const hasExisting = policyStatements.some((s) =>
+    _.isEqual(s, SYNC_STATE_STATEMENT),
+  )
   if (!hasExisting) {
-    policyStatements.push(stmt)
+    policyStatements.push(_.cloneDeep(SYNC_STATE_STATEMENT))
   }
 }
 

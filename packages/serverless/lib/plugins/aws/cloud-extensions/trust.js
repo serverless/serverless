@@ -101,13 +101,49 @@ const namePieces = (name, context) => {
   return parts.flatMap((part, i) => (i === 0 ? [part] : [text(join[0]), part]))
 }
 
-const functionArn = (resource, context) => {
+const SUB_VARIABLE = /\$\{(!?)([^}]*)\}/g
+
+// The names an intrinsic refers to, logical IDs and parameters alike: Ref,
+// Fn::GetAtt and the variables of Fn::Sub
+const references = (value, found = new Set()) => {
+  if (Array.isArray(value)) {
+    for (const item of value) references(item, found)
+    return found
+  }
+  if (!isPlainObject(value)) return found
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'Ref' && typeof item === 'string') found.add(item)
+    else if (key === 'Fn::GetAtt') found.add(getAttTarget(value))
+    else if (key === 'Fn::Sub') {
+      const [string, variables] = Array.isArray(item) ? item : [item, {}]
+      if (typeof string === 'string') {
+        for (const [, literal, name] of string.matchAll(SUB_VARIABLE)) {
+          if (literal) continue
+          if (isPlainObject(variables) && Object.hasOwn(variables, name)) {
+            continue
+          }
+          found.add(name.split('.')[0])
+        }
+      }
+      references(variables, found)
+    } else references(item, found)
+  }
+  return found
+}
+
+const functionArn = (resource, { template, context }) => {
   const name = resource.Properties?.FunctionName
   if (typeof name === 'string') {
     return substituted([...lambdaArnPieces(context), text(name)])
   }
   // Named by CloudFormation: its ARN can't be listed
   if (name === undefined || name === null) return null
+  // A name from another resource isn't listed either: the extension role
+  // would depend on that resource, which may itself depend on the role, as
+  // an attached function does through the profile's entries
+  for (const id of references(name)) {
+    if (template.Resources[id]) return null
+  }
   return {
     value: { 'Fn::Sub': [FUNCTION_ARN_SUB, { Name: name }] },
     measure: `${concrete(lambdaArnPieces(context))}${UNKNOWN_NAME}`,
@@ -119,6 +155,23 @@ const getAttTarget = (role) => {
   if (Array.isArray(getAtt)) return getAtt[0]
   if (typeof getAtt === 'string') return getAtt.split('.')[0]
   return null
+}
+
+// The text an Fn::Sub string of text and pseudo parameters deploys as; null
+// when it has other variables
+const subMeasure = (value, context) => {
+  const string = isPlainObject(value) ? value['Fn::Sub'] : undefined
+  if (typeof string !== 'string' || Object.keys(value).length !== 1) {
+    return null
+  }
+  let known = true
+  const measure = string.replace(SUB_VARIABLE, (match, literal, name) => {
+    if (literal) return `\${${name}}`
+    if (PSEUDO_PARAMETERS[name]) return context[PSEUDO_PARAMETERS[name]]
+    known = false
+    return match
+  })
+  return known ? measure : null
 }
 
 /**
@@ -146,8 +199,11 @@ const roleArn = (role, { template, generatedRoles, context }) => {
         : null
   const unknown = (path) =>
     `${concrete(roleArnPieces(context))}${path}${UNKNOWN_NAME}`
-  // Fn::ImportValue, Fn::Sub and other intrinsics, as written
-  if (!logicalId) return { value: role, measure: unknown('/') }
+  // Fn::ImportValue, Fn::Sub and other intrinsics, as written; a Sub of text
+  // and pseudo parameters counted as it deploys
+  if (!logicalId) {
+    return { value: role, measure: subMeasure(role, context) ?? unknown('/') }
+  }
 
   const resource = template.Resources[logicalId]
   const properties =
@@ -330,7 +386,7 @@ export const applyTrust = (template, roles, context) => {
       if (!resource) continue
       functions.push({
         name,
-        arn: functionArn(resource, context),
+        arn: functionArn(resource, { template, context }),
         role: roleArn(resource.Properties?.Role, {
           template,
           generatedRoles,

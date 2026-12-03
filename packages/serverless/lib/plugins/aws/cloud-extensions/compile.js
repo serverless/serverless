@@ -64,10 +64,15 @@ export const versionPolicy = (version) =>
       }
     : undefined
 
-const hasRuntimeLayer = (layers) =>
-  layers.some(
-    (layer) => typeof layer === 'string' && RUNTIME_LAYER_PATTERN.test(layer),
-  )
+// The architectures of the runtime layers `layers` lists
+const runtimeLayersIn = (layers) =>
+  layers.flatMap((layer) => {
+    const match =
+      typeof layer === 'string' ? RUNTIME_LAYER_PATTERN.exec(layer) : null
+    return match ? [match[1]] : []
+  })
+
+const hasRuntimeLayer = (layers) => runtimeLayersIn(layers).length > 0
 
 const checkLayerRoom = (layers, functionName) => {
   if (layers.length >= LAYER_LIMIT) {
@@ -100,6 +105,11 @@ export const attachLayer = (layers, arn, functionName) => {
 const configuredLayers = (functionObject, providerConfig) =>
   functionObject.layers ?? providerConfig.layers ?? []
 
+const layersPath = (functionObject, functionName) =>
+  isSet(functionObject.layers)
+    ? `functions.${functionName}.layers`
+    : 'provider.layers'
+
 /**
  * The runtime layer a function's configuration needs, checked before the
  * layer is read.
@@ -109,8 +119,10 @@ const configuredLayers = (functionObject, providerConfig) =>
  * @param {object} options.functionObject - `functions.<name>`
  * @param {object} options.providerConfig - `provider`
  * @returns {'x86_64' | 'arm64' | null} its architecture, x86_64 unless
- *   arm64; null for an image function or one that lists a runtime layer
- * @throws at five layers
+ *   arm64; null for an image function or one that lists the runtime layer
+ *   for its architecture
+ * @throws at five layers, and when the layers list the runtime layer for the
+ *   other architecture
  */
 export const runtimeLayerArchitecture = ({
   functionName,
@@ -119,11 +131,21 @@ export const runtimeLayerArchitecture = ({
 }) => {
   if (isSet(functionObject.image)) return null
   const layers = configuredLayers(functionObject, providerConfig)
-  if (hasRuntimeLayer(layers)) return null
-  checkLayerRoom(layers, functionName)
   const architecture =
-    functionObject.architecture ?? providerConfig.architecture
-  return architecture === 'arm64' ? 'arm64' : 'x86_64'
+    (functionObject.architecture ?? providerConfig.architecture) === 'arm64'
+      ? 'arm64'
+      : 'x86_64'
+  const listed = runtimeLayersIn(layers)
+  if (listed.includes(architecture)) return null
+  if (listed.length > 0) {
+    throw new ServerlessError(
+      `functions.${functionName} runs on ${architecture}, but ${layersPath(functionObject, functionName)} lists the Cloud Extensions runtime layer for ${listed[0]}. List the ${architecture} runtime layer in functions.${functionName}.layers, or remove the ${listed[0]} one to have the Framework add the layer for ${architecture}.`,
+      'CLOUD_EXTENSIONS_RUNTIME_LAYER_ARCHITECTURE',
+      { stack: false },
+    )
+  }
+  checkLayerRoom(layers, functionName)
+  return architecture
 }
 
 /**
@@ -221,6 +243,29 @@ const requiredApprovals = (approvals, extensionId, version) => {
   return approvals.get(key)
 }
 
+// Logical IDs join the owner function's name and the extension ID without
+// punctuation, so two extensions, in one profile or in two, can map to the
+// same entry and role. The role's logical ID differs from the entry's only
+// in its suffix, so checking entries covers both.
+const claimLogicalId = (claimed, logicalId, { extensionId, profile }) => {
+  const other = claimed.get(logicalId)
+  claimed.set(logicalId, { extensionId, profile })
+  if (other === undefined) return
+  if (other.profile === profile) {
+    throw new ServerlessError(
+      `Extensions ${other.extensionId} and ${extensionId} of profile ${profile.name} both get the CloudFormation logical ID ${logicalId}, so one would replace the other. Use only one of them in the same profile.`,
+      'CLOUD_EXTENSIONS_DUPLICATE_LOGICAL_ID',
+      { stack: false },
+    )
+  }
+  const owner = profile.ownerFunction ?? other.profile.ownerFunction
+  throw new ServerlessError(
+    `Extension ${other.extensionId} of profile ${other.profile.name} and extension ${extensionId} of profile ${profile.name} both get the CloudFormation logical ID ${logicalId}, so one would replace the other. Rename function ${owner}, or use only one of the two extensions.`,
+    'CLOUD_EXTENSIONS_DUPLICATE_LOGICAL_ID',
+    { stack: false },
+  )
+}
+
 /**
  * Writes one profile, its entries and their roles.
  *
@@ -233,6 +278,7 @@ const compileProfile = ({
   profile,
   naming,
   approvals,
+  claimed,
 }) => {
   const profileLogicalId = naming.getCloudExtensionsProfileLogicalId(
     profile.ownerFunction,
@@ -247,23 +293,12 @@ const compileProfile = ({
 
   const entryLogicalIds = []
   const roles = []
-  // Extension IDs normalize to logical IDs: two that differ only in
-  // punctuation would write the same entry and role
-  const extensionByLogicalId = new Map()
   for (const [extensionId, extension] of Object.entries(profile.extensions)) {
     const entryLogicalId = naming.getCloudExtensionsEntryLogicalId(
       extensionId,
       profile.ownerFunction,
     )
-    const sameLogicalId = extensionByLogicalId.get(entryLogicalId)
-    if (sameLogicalId !== undefined) {
-      throw new ServerlessError(
-        `Extensions ${sameLogicalId} and ${extensionId} of profile ${profile.name} both get the CloudFormation logical ID ${entryLogicalId}, so one would replace the other. Use only one of them in the same profile.`,
-        'CLOUD_EXTENSIONS_DUPLICATE_LOGICAL_ID',
-        { stack: false },
-      )
-    }
-    extensionByLogicalId.set(entryLogicalId, extensionId)
+    claimLogicalId(claimed, entryLogicalId, { extensionId, profile })
     const policy = versionPolicy(extension.version)
     const properties = {
       ProfileId: { 'Fn::GetAtt': [profileLogicalId, 'Id'] },
@@ -330,23 +365,38 @@ const usesSharedRole = (resource) => {
   return target === SHARED_ROLE_LOGICAL_ID
 }
 
-// As the X-Ray permission in compile/functions.js
-const allowSharedRoleSync = (resources) => {
+/**
+ * Lets the shared role sync profiles when an attached function runs with it,
+ * as the X-Ray permission in compile/functions.js. Runs on the final
+ * template, so a role set by roles-per-function or `resources.extensions`
+ * counts; changes `template` in place.
+ *
+ * @param {object} options
+ * @param {object} options.template - the final CloudFormation template
+ * @param {Iterable<string>} options.functionNames - the attached functions
+ * @param {object} options.naming - the provider's naming
+ */
+export const allowSharedRoleSync = ({ template, functionNames, naming }) => {
+  const resources = template.Resources
   const statements =
     resources[SHARED_ROLE_LOGICAL_ID]?.Properties?.Policies?.[0]?.PolicyDocument
   if (!statements) return
+  const attachedUsesSharedRole = [...functionNames].some((functionName) =>
+    usesSharedRole(resources[naming.getLambdaLogicalId(functionName)]),
+  )
+  if (!attachedUsesSharedRole) return
   statements.Statement = _.unionWith(
     statements.Statement ?? [],
-    [SYNC_STATE_STATEMENT],
+    [_.cloneDeep(SYNC_STATE_STATEMENT)],
     _.isEqual,
   )
 }
 
 /**
- * Compiles the Cloud Extensions resources, makes each function of a created
- * profile depend on its entries and lets the shared role sync profiles,
- * changing `template` in place. The layer and the variable are written
- * before, by `wireFunctionConfig`.
+ * Compiles the Cloud Extensions resources and makes each function of a
+ * created profile depend on its entries, changing `template` in place. The
+ * layer and the variable are written before, by `wireFunctionConfig`, and
+ * the shared role's permission after, by `allowSharedRoleSync`.
  *
  * @param {object} options
  * @param {object} options.template - the compiled CloudFormation template
@@ -358,10 +408,6 @@ const allowSharedRoleSync = (resources) => {
  * @param {object} options.naming - the provider's naming
  * @param {Map<string, string[]>} options.approvals - by `approvalsKey`, the
  *   required approvals of each entry without `approve`
- * @param {(functionName: string) => boolean} [options.usesDedicatedRole] -
- *   whether a function gets a role of its own after the functions compile,
- *   such as one with iam.role.statements; its compiled Role still names the
- *   shared role here
  * @returns {{ roles: Array<{ logicalId: string, profile: object, extensionId: string, placeholder: object }> }}
  *   the roles created, each with the trust placeholder written into it
  */
@@ -373,11 +419,12 @@ export const compileCloudExtensions = ({
   attachments,
   naming,
   approvals,
-  usesDedicatedRole = () => false,
 }) => {
   const resources = template.Resources
   const roles = []
   const entriesByProfile = new Map()
+  // Entry logical IDs across every profile in the stack
+  const claimed = new Map()
   for (const profile of plan) {
     const compiled = compileProfile({
       resources,
@@ -386,24 +433,17 @@ export const compileCloudExtensions = ({
       profile,
       naming,
       approvals,
+      claimed,
     })
     entriesByProfile.set(profile, compiled.entryLogicalIds)
     roles.push(...compiled.roles)
   }
 
-  let sharedRoleAttached = false
   for (const [functionName, attachment] of attachments) {
     const resource = resources[naming.getLambdaLogicalId(functionName)]
-    if (!resource) continue
-    if (usesSharedRole(resource) && !usesDedicatedRole(functionName)) {
-      sharedRoleAttached = true
-    }
-    if (attachment.mode !== 'created') continue
+    if (!resource || attachment.mode !== 'created') continue
     dependOnEntries(resource, entriesByProfile.get(attachment.profile))
   }
-
-  // Only functions on the shared role need it to sync their profile
-  if (sharedRoleAttached) allowSharedRoleSync(resources)
 
   return { roles }
 }

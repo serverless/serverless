@@ -56,22 +56,24 @@ const responseBody = (reason) => {
 }
 
 // The approvals hints. With approve set, the user lists the approvals and can
-// also leave them to the Framework; without it, the Framework sent the
-// approvals it read, so only a list of the user's own changes them.
+// also leave them to the Framework, unless removing the list would bring back
+// the provider's; without it, the Framework sent the approvals it read, so
+// only a list of the user's own changes them.
 const approveHint = (
   problem,
   capability,
-  { extensionId, pathOf, approveSet },
+  { extensionId, pathOf, approveSet, approveInherited },
 ) => {
   const path = `${pathOf('approve')}.approve`
+  const fallback = approveInherited ? '.' : `, ${APPROVE_FALLBACK}`
   if (problem === 'REQUIRED_CAPABILITY_REQUIRES_APPROVAL') {
     return approveSet
-      ? `Add ${capability} to ${path}, ${APPROVE_FALLBACK}`
+      ? `Add ${capability} to ${path}${fallback}`
       : `Set ${path} to the capabilities ${extensionId} requires, including ${capability}.`
   }
   if (problem === 'UNKNOWN_CAPABILITY') {
     return approveSet
-      ? `${capability} is not a capability of ${extensionId}. Remove it from ${path}, ${APPROVE_FALLBACK}`
+      ? `${capability} is not a capability of ${extensionId}. Remove it from ${path}${fallback}`
       : `${capability} is not a capability of ${extensionId}. Set ${path} to the capabilities ${extensionId} requires.`
   }
   return undefined
@@ -128,7 +130,7 @@ const profileHint = (resource, reason, profileCount) => {
   if (/AlreadyExists|ConflictException/.test(reason)) {
     const name = resource.Properties?.Name
     if (typeof name !== 'string') return undefined
-    return `A Cloud Extensions profile named ${name} already exists in this account and Region, perhaps made by hand. Delete it, or attach it with cloudExtensions.profile: ${name}.`
+    return `A Cloud Extensions profile named ${name} already exists in this account and Region, made by hand or by another service. Deploy under another service or stage name, attach it with cloudExtensions.profile: ${name} if it is meant to be shared, or delete it once nothing uses it.`
   }
   if (/ServiceLimitExceeded|ServiceQuotaExceededException/.test(reason)) {
     return `AWS allows 25 Cloud Extensions profiles per account and Region, and this service adds ${profileCount}. Functions with the same cloudExtensions share a profile: give more functions the same set, attach an existing profile with cloudExtensions.profile, or deploy to another account or Region.`
@@ -167,21 +169,30 @@ const frameworkResources = (profiles, naming) =>
   )
 
 // What the entry hints name: where serverless.yml sets each field of the
-// entry, and whether it lists approve
+// entry, whether it lists approve, and whether a function's list replaces
+// one the provider sets, which removing the function's list brings back
 const entryContext = (serverless, { profile, extensionId }) => {
   const { provider, functions } = serverless.service
   const extension = profile.extensions[extensionId]
+  const pathOf = (field) =>
+    entryConfigPath({
+      profile,
+      extensionId,
+      providerConfig: provider,
+      functions,
+      field,
+    })
+  const providerExtension = isPlainObject(provider?.cloudExtensions)
+    ? provider.cloudExtensions[extensionId]
+    : undefined
   return {
     extensionId,
     approveSet: isPlainObject(extension) && extension.approve != null,
-    pathOf: (field) =>
-      entryConfigPath({
-        profile,
-        extensionId,
-        providerConfig: provider,
-        functions,
-        field,
-      }),
+    approveInherited:
+      pathOf('approve').startsWith('functions.') &&
+      isPlainObject(providerExtension) &&
+      providerExtension.approve != null,
+    pathOf,
   }
 }
 
