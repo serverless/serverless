@@ -47,8 +47,10 @@ const LAYER_ARCHITECTURES = new Set(['x86_64', 'arm64'])
 
 // A function's configuration as a function of the given architecture: the
 // layer read for it is the one `wireFunctionConfig` adds
-const withArchitecture = (functionObject, architecture) =>
-  architecture ? { ...functionObject, architecture } : functionObject
+const withArchitecture = (functionObject, architectures, functionName) =>
+  Object.hasOwn(architectures, functionName)
+    ? { ...functionObject, architecture: architectures[functionName] }
+    : functionObject
 
 class AwsCloudExtensions {
   constructor(serverless, options) {
@@ -110,7 +112,8 @@ class AwsCloudExtensions {
         functionName,
         functionObject: withArchitecture(
           service.functions[functionName],
-          deployed[functionName],
+          deployed,
+          functionName,
         ),
         providerConfig,
       })
@@ -122,7 +125,8 @@ class AwsCloudExtensions {
       const functionObject = service.functions[functionName]
       const wiredObject = withArchitecture(
         functionObject,
-        deployed[functionName],
+        deployed,
+        functionName,
       )
       wireFunctionConfig({
         functionName,
@@ -173,11 +177,8 @@ class AwsCloudExtensions {
     const functionObject = service.functions[functionName]
     const role =
       functionObject.role ?? providerConfig.iam?.role ?? providerConfig.role
-    // `deploy function` sends the layers unless one is an intrinsic, and
-    // skips the whole environment when a value is one
-    const sendsLayers =
-      !functionObject.image &&
-      !(functionObject.layers ?? []).some(isPlainObject)
+    // `deploy function` skips the whole environment when a value is an
+    // intrinsic, so the variable wouldn't reach the function
     const skipsEnvironment = Object.values({
       ...providerConfig.environment,
       ...functionObject.environment,
@@ -185,8 +186,8 @@ class AwsCloudExtensions {
     let reason
     if (role == null || !isExistingRole(role)) {
       reason = "the function's role gets cloudextensions:SyncState"
-    } else if (sendsLayers && skipsEnvironment) {
-      reason = `the function gets ${PROFILE_VARIABLE} along with the runtime layer: its environment holds a CloudFormation intrinsic, which "deploy function" doesn't apply`
+    } else if (skipsEnvironment) {
+      reason = `the function gets ${PROFILE_VARIABLE}: its environment holds a CloudFormation intrinsic, which "deploy function" doesn't apply`
     } else {
       return
     }

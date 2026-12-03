@@ -508,9 +508,9 @@ class AwsInvokeLocal {
     const defaultPlatform = process.env.DOCKER_DEFAULT_PLATFORM
     if (defaultPlatform) {
       // `os/arch[/variant]`, the first of a comma-separated list
-      return hostArchitecture(
-        defaultPlatform.split(',')[0].trim().split('/')[1] ?? '',
-      )
+      const arch = defaultPlatform.split(',')[0].trim().split('/')[1] ?? ''
+      // Docker reads aarch64 as arm64
+      return hostArchitecture(arch === 'aarch64' ? 'arm64' : arch)
     }
     try {
       const { stdoutBuffer } = await spawnExt('docker', [

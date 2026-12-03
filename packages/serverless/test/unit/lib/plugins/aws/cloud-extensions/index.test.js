@@ -856,6 +856,19 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/index.test.js', () => {
     }
     const customRole = 'arn:aws:iam::123456789012:role/own-role'
 
+    it('keeps the configured architecture of a function named like an object member', async () => {
+      const plugin = createPlugin({
+        cloudExtensions: parameterStore,
+        functions: { toString: { architecture: 'arm64' } },
+        options: { function: 'toString' },
+      })
+      deployed({ ...attachedBefore })
+
+      await deployFunction(plugin)
+
+      expect(functionConfig('toString').layers).toEqual([LAYER_ARM])
+    })
+
     it('adds the layer of the deployed architecture, which "deploy function" keeps', async () => {
       const plugin = createPlugin({
         cloudExtensions: parameterStore,
@@ -1012,13 +1025,13 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/index.test.js', () => {
           await expect(deployFunction(plugin)).rejects.toThrow(
             expect.objectContaining({
               code: 'CLOUD_EXTENSIONS_FIRST_ATTACHMENT',
-              message: `functions.api.cloudExtensions attaches the function to ${profile} for the first time. Run "serverless deploy", with which the function gets AWS_CLOUDEXTENSIONS_PROFILE along with the runtime layer: its environment holds a CloudFormation intrinsic, which "deploy function" doesn't apply.`,
+              message: `functions.api.cloudExtensions attaches the function to ${profile} for the first time. Run "serverless deploy", with which the function gets AWS_CLOUDEXTENSIONS_PROFILE: its environment holds a CloudFormation intrinsic, which "deploy function" doesn't apply.`,
             }),
           )
         },
       )
 
-      it('deploys an image function on an existing role with an intrinsic in its environment', async () => {
+      it('stops an image function on an existing role with an intrinsic in its environment', async () => {
         serverless.service.provider.iam = { role: customRole }
         const plugin = createPlugin({
           cloudExtensions: { profile: 'platform-shared' },
@@ -1033,12 +1046,11 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/index.test.js', () => {
         provider.request = jest.fn(withProfiles(['platform-shared']))
         deployed({ PackageType: 'Image' })
 
-        await deployFunction(plugin)
-
-        expect(functionConfig('api').environment).toEqual({
-          QUEUE: { Ref: 'Queue' },
-          AWS_CLOUDEXTENSIONS_PROFILE: 'platform-shared',
-        })
+        await expect(deployFunction(plugin)).rejects.toThrow(
+          expect.objectContaining({
+            code: 'CLOUD_EXTENSIONS_FIRST_ATTACHMENT',
+          }),
+        )
       })
     })
 

@@ -24,7 +24,7 @@ keywords:
 
 A `${ssm:<parameter>}` variable reads a parameter from AWS Systems Manager Parameter Store, or a secret from AWS Secrets Manager through Parameter Store, while the Serverless Framework loads `serverless.yml`. Use it to keep secrets and per-environment settings out of `serverless.yml`.
 
-An `ssm` variable resolves once, when the Framework loads `serverless.yml`, and the value is written into the packaged templates and so into the deployed configuration. `serverless deploy --package` deploys artifacts packaged earlier without resolving the variable again, so the function gets the value from the `serverless package` run ([Deploying a package](../../../providers/aws/guide/deploying.md#deploying-a-package)). To read the current value inside the function at run time, with a local cache, use [Cloud Extensions](../../../providers/aws/guide/cloud-extensions.md).
+An `ssm` variable resolves when the Framework loads `serverless.yml`, and the value is written into the packaged templates and so into the deployed configuration. `serverless deploy --package` resolves the variable again when it loads `serverless.yml`, but deploys the templates packaged earlier, so the function gets the value from the `serverless package` run ([Deploying a package](../../../providers/aws/guide/deploying.md#deploying-a-package)). To read the current value inside the function at run time, with a local cache, use [Cloud Extensions](../../../providers/aws/guide/cloud-extensions.md).
 
 The following `serverless.yml` reads the `/my-service/dev/db-host` parameter into an environment variable:
 

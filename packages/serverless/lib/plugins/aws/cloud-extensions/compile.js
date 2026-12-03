@@ -120,9 +120,9 @@ const layersPath = (functionObject, functionName) =>
  * @param {object} options.providerConfig - `provider`
  * @returns {'x86_64' | 'arm64' | null} its architecture, x86_64 unless
  *   arm64; null for an image function or one that lists the runtime layer
- *   for its architecture
+ *   for its architecture only
  * @throws at five layers, and when the layers list the runtime layer for the
- *   other architecture
+ *   other architecture, also next to the one for its own
  */
 export const runtimeLayerArchitecture = ({
   functionName,
@@ -136,14 +136,17 @@ export const runtimeLayerArchitecture = ({
       ? 'arm64'
       : 'x86_64'
   const listed = runtimeLayersIn(layers)
-  if (listed.includes(architecture)) return null
-  if (listed.length > 0) {
+  const other = listed.find(
+    (listedArchitecture) => listedArchitecture !== architecture,
+  )
+  if (other) {
     throw new ServerlessError(
-      `functions.${functionName} runs on ${architecture}, but ${layersPath(functionObject, functionName)} lists the Cloud Extensions runtime layer for ${listed[0]}. List the ${architecture} runtime layer in functions.${functionName}.layers, or remove the ${listed[0]} one to have the Framework add the layer for ${architecture}.`,
+      `functions.${functionName} runs on ${architecture}, but ${layersPath(functionObject, functionName)} lists the Cloud Extensions runtime layer for ${other}. List the ${architecture} runtime layer in functions.${functionName}.layers, or remove the ${other} one to have the Framework add the layer for ${architecture}.`,
       'CLOUD_EXTENSIONS_RUNTIME_LAYER_ARCHITECTURE',
       { stack: false },
     )
   }
+  if (listed.length > 0) return null
   checkLayerRoom(layers, functionName)
   return architecture
 }
@@ -356,6 +359,12 @@ const dependOnEntries = (resource, entryLogicalIds) => {
 const usesSharedRole = (resource) => {
   const role = resource?.Properties?.Role
   if (role === SHARED_ROLE_LOGICAL_ID) return true
+  if (
+    isPlainObject(role) &&
+    role['Fn::Sub'] === `\${${SHARED_ROLE_LOGICAL_ID}.Arn}`
+  ) {
+    return true
+  }
   const getAtt = isPlainObject(role) ? role['Fn::GetAtt'] : undefined
   const target = Array.isArray(getAtt)
     ? getAtt[0]

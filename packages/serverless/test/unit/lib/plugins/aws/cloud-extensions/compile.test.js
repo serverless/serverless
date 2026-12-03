@@ -751,6 +751,19 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/compile.test.js', () => {
       expect(error.message).toMatch(/^functions\.intel runs on x86_64, /)
     })
 
+    it('stops at runtime layers for both architectures', () => {
+      const config = withProvider(parameterStore, {
+        api: { architecture: 'arm64', layers: [LAYER_ARM, LAYER_X86] },
+      })
+
+      const error = catchError(() => wire(config))
+
+      expect(error.code).toBe('CLOUD_EXTENSIONS_RUNTIME_LAYER_ARCHITECTURE')
+      expect(error.message).toMatch(
+        /^functions\.api runs on arm64, but functions\.api\.layers lists the Cloud Extensions runtime layer for x86_64\./,
+      )
+    })
+
     it.each([
       ['its own', (config, layers) => (config.functions.api.layers = layers)],
       ["the provider's", (config, layers) => (config.provider.layers = layers)],
@@ -899,6 +912,22 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/compile.test.js', () => {
     it('lets the shared role sync an attached profile', () => {
       const config = withProvider({ profile: 'platform-shared' })
       const { template } = compile(config)
+
+      expect(
+        template.Resources.IamRoleLambdaExecution.Properties.Policies[0]
+          .PolicyDocument.Statement,
+      ).toContainEqual(SYNC_STATE)
+    })
+
+    it('lets the shared role sync for a function that names its ARN with Fn::Sub', () => {
+      const config = withProvider(parameterStore)
+      const template = templateFor(config, {
+        api: {
+          properties: { Role: { 'Fn::Sub': '${IamRoleLambdaExecution.Arn}' } },
+        },
+      })
+
+      compile(config, { template })
 
       expect(
         template.Resources.IamRoleLambdaExecution.Properties.Policies[0]

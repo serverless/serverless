@@ -182,7 +182,7 @@ The profile named in `profile` doesn't exist in the deployment account and Regio
 functions.api.cloudExtensions attaches the function to profile myapp-dev for the first time. Run "serverless deploy", with which the function's role gets cloudextensions:SyncState.
 ```
 
-`serverless deploy function` changes only the function's code and configuration. For a function that doesn't use Cloud Extensions yet, it stops before the update when the attachment needs more than that: a role the Framework manages, which needs `cloudextensions:SyncState` added, or an environment that holds a CloudFormation intrinsic, which `deploy function` doesn't apply, so the function would get the runtime layer without `AWS_CLOUDEXTENSIONS_PROFILE`. Run `serverless deploy` once; afterwards `deploy function` updates the function as usual. See [Deploy a single function](./cloud-extensions.md#deploy-a-single-function).
+`serverless deploy function` changes only the function's code and configuration. For a function that doesn't use Cloud Extensions yet, it stops before the update when the attachment needs more than that: a role the Framework manages, which needs `cloudextensions:SyncState` added, or an environment that holds a CloudFormation intrinsic, which `deploy function` doesn't apply, so the function wouldn't get `AWS_CLOUDEXTENSIONS_PROFILE`. Run `serverless deploy` once; afterwards `deploy function` updates the function as usual. See [Deploy a single function](./cloud-extensions.md#deploy-a-single-function).
 
 ## `functions.<name> has 5 layers, the Lambda limit, ...`
 
