@@ -113,6 +113,9 @@ const DOCKER_ARCHITECTURE_ALIASES = {
   'x86-64': 'amd64',
 }
 
+// Operating systems Docker accepts as a platform without an architecture
+const DOCKER_OPERATING_SYSTEMS = new Set(['linux', 'windows', 'darwin'])
+
 /**
  * @param {string} runtime
  */
@@ -514,16 +517,19 @@ class AwsInvokeLocal {
   async getDockerArchitecture() {
     const defaultPlatform = process.env.DOCKER_DEFAULT_PLATFORM
     if (defaultPlatform) {
-      // `os/arch[/variant]` or a bare `arch`, the first of a comma-separated
-      // list
+      // `os/arch[/variant]`, a bare `arch` or a bare `os`, the first of a
+      // comma-separated list
       const parts = defaultPlatform
         .split(',')[0]
         .trim()
         .toLowerCase()
         .split('/')
-      const arch = parts.length === 1 ? parts[0] : parts[1]
-      // Docker reads aarch64 as arm64 and x86_64 or x86-64 as amd64
-      return hostArchitecture(DOCKER_ARCHITECTURE_ALIASES[arch] ?? arch)
+      // an OS alone, such as `linux`, leaves the architecture to the daemon
+      if (parts.length > 1 || !DOCKER_OPERATING_SYSTEMS.has(parts[0])) {
+        const arch = parts.length === 1 ? parts[0] : parts[1]
+        // Docker reads aarch64 as arm64 and x86_64 or x86-64 as amd64
+        return hostArchitecture(DOCKER_ARCHITECTURE_ALIASES[arch] ?? arch)
+      }
     }
     try {
       const { stdoutBuffer } = await spawnExt('docker', [

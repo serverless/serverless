@@ -141,6 +141,25 @@ describe('invoke local --docker and the Cloud Extensions runtime layer', () => {
     },
   )
 
+  it.each([
+    ['arm64', 'arm64', 'x86_64'],
+    ['amd64', 'x86_64', 'arm64'],
+  ])(
+    'mounts the runtime layer for the daemon (%s) when DOCKER_DEFAULT_PLATFORM names only the OS',
+    async (daemonArch, expected, functionArchitecture) => {
+      process.env.DOCKER_DEFAULT_PLATFORM = 'linux'
+      daemonReports(daemonArch)
+      const context = contextFor({
+        functionLayers: [ownLayer, layerArn(functionArchitecture, 3)],
+      })
+
+      await expect(getDockerLayers(context)).resolves.toEqual([
+        ownLayer,
+        layerArn(expected, 12),
+      ])
+    },
+  )
+
   it('keeps the configured runtime layer for a DOCKER_DEFAULT_PLATFORM Lambda does not run', async () => {
     process.env.DOCKER_DEFAULT_PLATFORM = 'linux/386'
     daemonReports('amd64')
