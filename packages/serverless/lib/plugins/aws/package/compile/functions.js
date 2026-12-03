@@ -237,7 +237,6 @@ class AwsCompileFunctions {
       )
     }
 
-    // Before the image is resolved, which can build and push it to ECR
     functionObject.timeout = assertStandardFunctionTimeout({
       functionName,
       functionObject,
@@ -1540,6 +1539,15 @@ class AwsCompileFunctions {
       serverless: this.serverless,
       provider: this.provider,
     })
+    // Every function's timeout is checked before any function compiles, as
+    // compiling one function can build and push its image to ECR
+    for (const functionName of allFunctions) {
+      assertStandardFunctionTimeout({
+        functionName,
+        functionObject: this.serverless.service.getFunction(functionName),
+        provider: this.serverless.service.provider,
+      })
+    }
     return Promise.all(
       allFunctions.map((functionName) => this.compileFunction(functionName)),
     )

@@ -125,7 +125,11 @@ class AwsDeployFunction {
 
     const result = await (async () => {
       try {
-        return await this.provider.request('Lambda', 'getFunction', params)
+        // The v3 SDK keeps Configuration.CapacityProviderConfig, which the
+        // frozen v2 Lambda model drops; checkFunctionTimeout reads it
+        return await this.provider.request('Lambda', 'getFunction', params, {
+          sdkVersion: 3,
+        })
       } catch (error) {
         if (
           _.get(error, 'providerError.code') === 'ResourceNotFoundException'

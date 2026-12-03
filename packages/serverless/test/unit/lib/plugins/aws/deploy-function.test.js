@@ -146,9 +146,12 @@ describe('AwsDeployFunction', () => {
       await awsDeployFunction.checkIfFunctionExists()
 
       expect(getFunctionStub).toHaveBeenCalledTimes(1)
-      expect(getFunctionStub).toHaveBeenCalledWith('Lambda', 'getFunction', {
-        FunctionName: 'first',
-      })
+      expect(getFunctionStub).toHaveBeenCalledWith(
+        'Lambda',
+        'getFunction',
+        { FunctionName: 'first' },
+        { sdkVersion: 3 },
+      )
       expect(serverless.service.provider.remoteFunctionData).toEqual({
         func: {
           name: 'first',
