@@ -6,6 +6,14 @@ permissions:
 
 on:
   workflow_dispatch:
+    inputs:
+      # Select only when installer-builds/latest.txt was never published: for
+      # the first launcher, or after a release that stopped before it
+      # published. Otherwise an unreadable latest.txt stops the release.
+      first_launcher:
+        description: 'No launcher is published yet (installer-builds/latest.txt does not exist)'
+        type: boolean
+        default: false
 
 # One launcher release at a time: a second run waits until the first has
 # published, so its version check sees the launcher the first one released.
@@ -49,7 +57,9 @@ jobs:
       # to a lower version, so VERSION must be higher than the launcher
       # published now.
       - name: 'Check: Launcher Version'
-        run: bash scripts/check-launcher-version.sh "${{ steps.version.outputs.version }}" https://install.serverless.com
+        env:
+          FIRST_LAUNCHER: ${{ inputs.first_launcher }}
+        run: bash scripts/check-launcher-version.sh "${{ steps.version.outputs.version }}" https://install.serverless.com "$FIRST_LAUNCHER"
       # A launcher built without its trusted keys refuses every install, and
       # its versioned builds are written once, so stop before anything is
       # built or uploaded.

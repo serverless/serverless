@@ -457,7 +457,8 @@ describe('launcher release signing', () => {
   // update to a lower version, so the build stops unless VERSION is higher
   // than the launcher published now.
   test('checks the launcher version is higher than the published one before building', async () => {
-    const { jobs } = await load('release-binary-installer.yml')
+    const workflow = await load('release-binary-installer.yml')
+    const { jobs } = workflow
     const steps = jobs['build-installer-binary'].steps
     const names = steps.map(({ name }) => name)
     const check = names.indexOf('Check: Launcher Version')
@@ -465,6 +466,16 @@ describe('launcher release signing', () => {
     expect(check).toBeLessThan(names.indexOf('Build: Production'))
     expect(steps[check].run).toContain('scripts/check-launcher-version.sh')
     expect(steps[check].run).toContain('steps.version.outputs.version')
+    // A missing latest.txt passes only when the release was started as the
+    // first one, and that choice defaults to off.
+    expect(steps[check].env).toEqual({
+      FIRST_LAUNCHER: '${{ inputs.first_launcher }}',
+    })
+    expect(steps[check].run).toContain('"$FIRST_LAUNCHER"')
+    expect(workflow.on.workflow_dispatch.inputs.first_launcher).toMatchObject({
+      type: 'boolean',
+      default: false,
+    })
   })
 
   // A second release waits for the first to publish, so its version check

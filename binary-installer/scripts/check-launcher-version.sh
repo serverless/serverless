@@ -5,15 +5,17 @@
 # stops a lower one, which npm and install.sh would otherwise hand out as the
 # latest launcher while existing launchers refuse to update to it. The install
 # host answers 403 or 404 for a file it does not have, and also when a file
-# cannot be read, so that answer passes only for the first launcher, 1.0.0;
-# any later release needs latest.txt to name the launcher it follows.
+# cannot be read, so that answer stops the release unless <first> is "true":
+# the person releasing states that no launcher is published yet. That covers
+# the first launcher, and a release after one whose run stopped before it
+# published latest.txt.
 #
-#   check-launcher-version.sh <version> <base url>
+#   check-launcher-version.sh <version> <base url> [first]
 set -euo pipefail
 
 version=$1
 base=${2%/}
-first_launcher=1.0.0
+first=${3:-false}
 
 fail() {
   echo "Launcher release stopped: $1" >&2
@@ -29,9 +31,9 @@ status=$(curl -sS --retry 3 -o "$body" -w '%{http_code}' "$base/installer-builds
 case "$status" in
   200) ;;
   403 | 404)
-    [ "$version" = "$first_launcher" ] ||
-      fail "$base/installer-builds/latest.txt returned HTTP $status, so the published launcher is unknown. Only the first launcher, $first_launcher, is released without it."
-    echo "No launcher is published yet ($base/installer-builds/latest.txt returned HTTP $status): releasing the first one, $version." >&2
+    [ "$first" = true ] ||
+      fail "$base/installer-builds/latest.txt returned HTTP $status, so the published launcher is unknown. If no launcher is published yet, run the release again with 'No launcher is published yet' selected."
+    echo "No launcher is published yet ($base/installer-builds/latest.txt returned HTTP $status, and the release was started as the first one): releasing $version." >&2
     exit 0
     ;;
   *) fail "$base/installer-builds/latest.txt returned HTTP $status." ;;
