@@ -121,6 +121,9 @@ describe('invoke local --docker and the Cloud Extensions runtime layer', () => {
     ['linux/arm64/v8', 'amd64', 'arm64', 'x86_64'],
     ['linux/aarch64', 'amd64', 'arm64', 'x86_64'],
     ['linux/amd64', 'arm64', 'x86_64', 'arm64'],
+    ['arm64', 'amd64', 'arm64', 'x86_64'],
+    ['amd64', 'arm64', 'x86_64', 'arm64'],
+    ['linux/x86_64', 'arm64', 'x86_64', 'arm64'],
   ])(
     'mounts the runtime layer for DOCKER_DEFAULT_PLATFORM=%s over the daemon (%s)',
     async (platform, daemonArch, expected, functionArchitecture) => {

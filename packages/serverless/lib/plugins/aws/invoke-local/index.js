@@ -106,6 +106,13 @@ const dockerProgress = progress.get('invokeLocalDocker')
 
 const ensureRuntimeWrappers = () => __dirname
 
+// Docker's names for the architectures a platform string may use
+const DOCKER_ARCHITECTURE_ALIASES = {
+  aarch64: 'arm64',
+  x86_64: 'amd64',
+  'x86-64': 'amd64',
+}
+
 /**
  * @param {string} runtime
  */
@@ -507,10 +514,16 @@ class AwsInvokeLocal {
   async getDockerArchitecture() {
     const defaultPlatform = process.env.DOCKER_DEFAULT_PLATFORM
     if (defaultPlatform) {
-      // `os/arch[/variant]`, the first of a comma-separated list
-      const arch = defaultPlatform.split(',')[0].trim().split('/')[1] ?? ''
-      // Docker reads aarch64 as arm64
-      return hostArchitecture(arch === 'aarch64' ? 'arm64' : arch)
+      // `os/arch[/variant]` or a bare `arch`, the first of a comma-separated
+      // list
+      const parts = defaultPlatform
+        .split(',')[0]
+        .trim()
+        .toLowerCase()
+        .split('/')
+      const arch = parts.length === 1 ? parts[0] : parts[1]
+      // Docker reads aarch64 as arm64 and x86_64 or x86-64 as amd64
+      return hostArchitecture(DOCKER_ARCHITECTURE_ALIASES[arch] ?? arch)
     }
     try {
       const { stdoutBuffer } = await spawnExt('docker', [
