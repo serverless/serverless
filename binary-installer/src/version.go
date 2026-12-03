@@ -128,7 +128,7 @@ func getVersionsFileWithURL(url string, force bool) (*metadata.VersionsFile, err
 }
 
 func getVersionsFile(force bool) (*metadata.VersionsFile, error) {
-	return getVersionsFileWithURL(versionsFileURL, force)
+	return loadVersionsFile(force)
 }
 
 func IsCIEnvironment() bool {
@@ -489,25 +489,22 @@ func downloadFrameworkVersion(releaseRecord *ReleaseRecord, shouldPrintAutoUpdat
 
 		client := http.Client{Timeout: 5 * time.Minute}
 
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveUrl, nil)
+		// The archive is downloaded to a file and verified before anything is
+		// extracted from it.
+		archiveFile := stagingPath + ".tgz"
+		defer os.Remove(archiveFile)
+		verification, err := fetchArchive(ctx, &client, archiveUrl, archiveFile, string(releaseRecord.Version))
 		if err != nil {
-			return "", fmt.Errorf("creating request for %s: %w", archiveUrl, err)
+			stopSpinner()
+			return "", err
 		}
-
-		response, err := client.Do(request)
+		archive, err := os.Open(archiveFile)
 		if err != nil {
-			return "", fmt.Errorf("downloading archive from %s: %w", archiveUrl, err)
+			return "", fmt.Errorf("opening downloaded archive: %w", err)
 		}
-		defer response.Body.Close()
+		defer archive.Close()
 
-		if response.StatusCode != http.StatusOK {
-			// Read a small snippet of the response body for context
-			limited := io.LimitReader(response.Body, 2048)
-			b, _ := io.ReadAll(limited)
-			return "", fmt.Errorf("download failed: GET %s returned %s; body: %s", archiveUrl, response.Status, strings.TrimSpace(string(b)))
-		}
-
-		gzipStream, err := gzip.NewReader(response.Body)
+		gzipStream, err := gzip.NewReader(archive)
 		if err != nil {
 			return "", fmt.Errorf("decompressing archive from %s: %w", archiveUrl, err)
 		}
@@ -580,7 +577,11 @@ func downloadFrameworkVersion(releaseRecord *ReleaseRecord, shouldPrintAutoUpdat
 		}
 
 		if needsNpmInstall {
-			cmd := exec.CommandContext(ctx, "npm", "install", "--no-audit", "--no-fund", "--no-progress")
+			npmArgs, err := npmInstallArgs(string(releaseRecord.Version), filepath.Join(stagingPath, "package"))
+			if err != nil {
+				return "", err
+			}
+			cmd := exec.CommandContext(ctx, "npm", npmArgs...)
 			cmd.Env = os.Environ()
 			cmd.Dir = filepath.Join(stagingPath, "package")
 
@@ -625,7 +626,7 @@ func downloadFrameworkVersion(releaseRecord *ReleaseRecord, shouldPrintAutoUpdat
 					fmt.Fprintf(os.Stderr, "npm install failed\n")
 				}
 				fmt.Fprintf(os.Stderr, "dir: %s\n", cmd.Dir)
-				fmt.Fprintf(os.Stderr, "command: npm install --no-audit --no-fund --no-progress\n")
+				fmt.Fprintf(os.Stderr, "command: npm %s\n", strings.Join(npmArgs, " "))
 				fmt.Fprintf(os.Stderr, "error: %v\n", err)
 				if len(output) > 0 {
 					os.Stderr.Write(output)
@@ -638,6 +639,11 @@ func downloadFrameworkVersion(releaseRecord *ReleaseRecord, shouldPrintAutoUpdat
 			cleanupUnusedEsbuildBinaries(filepath.Join(stagingPath, "package", "dist", "node_modules", "@esbuild"))
 		}
 
+		// Recorded inside the release before it is published, so a release
+		// folder always says how its archive was checked.
+		if err := writeVerificationRecord(stagingPath, verification); err != nil {
+			return "", err
+		}
 		if err := publishRelease(stagingPath, releasePath); err != nil {
 			return "", err
 		}
@@ -799,7 +805,10 @@ func removeStaleTemporaryDirs(releasesDir string) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.IsDir() || !strings.HasPrefix(name, ".") || !strings.Contains(name, ".tmp-") {
+		// A release being built is a .<version>.tmp-* directory, with its
+		// archive downloaded next to it as the same name plus .tgz.
+		isArchive := !entry.IsDir() && strings.HasSuffix(name, ".tgz")
+		if (!entry.IsDir() && !isArchive) || !strings.HasPrefix(name, ".") || !strings.Contains(name, ".tmp-") {
 			continue
 		}
 		info, err := entry.Info()

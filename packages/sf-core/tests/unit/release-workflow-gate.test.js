@@ -258,7 +258,10 @@ describe('release signing', () => {
     }
     for (const [id, job] of Object.entries(jobs)) {
       if (SIGNING_JOBS[id]) continue
-      expect({ id, signing: /SIGNING_/.test(JSON.stringify(job)) }).toEqual({
+      expect({
+        id,
+        signing: /(STABLE|CANARY)_SIGNING_/.test(JSON.stringify(job)),
+      }).toEqual({
         id,
         signing: false,
       })
@@ -345,7 +348,11 @@ describe('release signing', () => {
   test('only the signing jobs name a signing environment', async () => {
     const allowed = {
       'canary-signing': ['release-framework.yml#sign-canary'],
-      'stable-signing': ['release-framework.yml#sign-stable'],
+      'stable-signing': [
+        'release-binary-installer.yml#sign-installer-binary',
+        'release-framework.yml#sign-stable',
+      ],
+      'windows-signing': ['release-binary-installer.yml#sign-windows-binary'],
     }
     const found = {}
     const files = (await readdir(workflowPath(''))).filter((name) =>
@@ -362,6 +369,222 @@ describe('release signing', () => {
     }
     for (const list of Object.values(found)) list.sort()
     expect(found).toEqual(allowed)
+  })
+})
+
+// The launcher release follows the same rules: the build job uploads the
+// versioned builds write-once, a signing job that holds only the signing role
+// and installs nothing signs them, and only then are the unversioned copies
+// and the pointer published, the pointer last.
+describe('launcher release signing', () => {
+  test('signs between building and publishing, in the stable environment, installing nothing', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    expect(needsOf(jobs['sign-installer-binary'])).toEqual([
+      'release-installer-binary',
+    ])
+    expect(needsOf(jobs['publish-installer-binary'])).toEqual(
+      expect.arrayContaining(['sign-installer-binary']),
+    )
+    expect(jobs['sign-installer-binary'].environment).toBe('stable-signing')
+    for (const step of jobs['sign-installer-binary'].steps) {
+      if (step.uses) {
+        expect(
+          [
+            'actions/checkout',
+            'actions/download-artifact',
+            'aws-actions/configure-aws-credentials',
+          ].includes(step.uses.split('@')[0]),
+        ).toBe(true)
+      }
+      expect(step.run ?? '').not.toMatch(/\b(npm|npx|node|yarn|pnpm|make|go)\b/)
+    }
+    const credentials = jobs['sign-installer-binary'].steps.find((step) =>
+      step.uses?.startsWith('aws-actions/configure-aws-credentials'),
+    )
+    expect(credentials.with['role-to-assume']).toMatch(
+      /^\$\{\{ secrets\.[A-Z_]+ \}\}$/,
+    )
+    for (const id of [
+      'build-installer-binary',
+      'sign-windows-binary',
+      'release-installer-binary',
+      'publish-installer-binary',
+    ]) {
+      expect(JSON.stringify(jobs[id])).not.toMatch(/(STABLE|CANARY)_SIGNING_/)
+    }
+  })
+
+  test('checks the trusted keys before building or uploading', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const steps = jobs['build-installer-binary'].steps.map(({ name }) => name)
+    const check = steps.indexOf('Check: Trusted Keys')
+    expect(check).toBeGreaterThan(-1)
+    expect(check).toBeLessThan(steps.indexOf('Build: Production'))
+    // Every upload runs in a job after the build job.
+    expect(
+      ancestorsOf(jobs, 'release-installer-binary').has(
+        'build-installer-binary',
+      ),
+    ).toBe(true)
+    // Launchers trust only the keys they were built with: the stable standby
+    // key must be in the first launcher already.
+    const { run } = jobs['build-installer-binary'].steps[check]
+    for (const key of [
+      'stable/main.pem',
+      'stable/standby.pem',
+      'canary/main.pem',
+    ]) {
+      expect(run).toContain(`src/verify/keys/${key}`)
+    }
+  })
+
+  // A launcher refuses any release it cannot verify and any list older than
+  // the one it is built with, so it is built only once the current signed
+  // list verifies and every release that list names is signed.
+  test('checks every listed release is signed before building', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const steps = jobs['build-installer-binary'].steps
+    const names = steps.map(({ name }) => name)
+    const check = names.indexOf('Check: Signed Releases')
+    expect(check).toBeGreaterThan(-1)
+    expect(check).toBeLessThan(names.indexOf('Build: Production'))
+    expect(steps[check].run).toContain('scripts/check-signed-releases.sh')
+    expect(steps[check].run).toContain('src/verify/keys/stable')
+    expect(steps[check].run).toContain('INDEX_FLOOR=')
+  })
+
+  // Versioned launcher builds are written once and existing launchers never
+  // update to a lower version, so the build stops unless VERSION is higher
+  // than the launcher published now.
+  test('checks the launcher version is higher than the published one before building', async () => {
+    const workflow = await load('release-binary-installer.yml')
+    const { jobs } = workflow
+    const steps = jobs['build-installer-binary'].steps
+    const names = steps.map(({ name }) => name)
+    const check = names.indexOf('Check: Launcher Version')
+    expect(check).toBeGreaterThan(names.indexOf('Setup: Version'))
+    expect(check).toBeLessThan(names.indexOf('Build: Production'))
+    expect(steps[check].run).toContain('scripts/check-launcher-version.sh')
+    expect(steps[check].run).toContain('steps.version.outputs.version')
+    // A missing latest.txt passes only when the release was started as the
+    // first one, and that choice defaults to off.
+    expect(steps[check].env).toEqual({
+      FIRST_LAUNCHER: '${{ inputs.first_launcher }}',
+    })
+    expect(steps[check].run).toContain('"$FIRST_LAUNCHER"')
+    expect(workflow.on.workflow_dispatch.inputs.first_launcher).toMatchObject({
+      type: 'boolean',
+      default: false,
+    })
+  })
+
+  // A second release waits for the first to publish, so its version check
+  // runs against the launcher the first one released.
+  // A re-run of an older release's publish job, after a newer launcher was
+  // published, must not move latest.txt or the current files back.
+  test('checks the launcher version again before publishing anything', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const steps = jobs['publish-installer-binary'].steps
+    const check = steps.findIndex(
+      ({ name }) => name === 'Check: Launcher Version',
+    )
+    const firstCredentials = steps.findIndex(({ uses }) =>
+      uses?.startsWith('aws-actions/configure-aws-credentials'),
+    )
+    expect(check).toBeGreaterThan(-1)
+    expect(check).toBeLessThan(firstCredentials)
+    expect(steps[check].run).toBe(
+      'bash scripts/check-launcher-version.sh "$VERSION" https://install.serverless.com "$FIRST_LAUNCHER" true',
+    )
+    expect(steps[check].env).toEqual({
+      VERSION: '${{ needs.release-installer-binary.outputs.version }}',
+      FIRST_LAUNCHER: '${{ inputs.first_launcher }}',
+    })
+  })
+
+  // The version check reads latest.txt through the CDN, so the CDN must not
+  // serve an earlier copy of it.
+  test('publishes latest.txt so the CDN checks it on every read', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const pointer = jobs['publish-installer-binary'].steps.find(
+      ({ name }) => name === 'Release: Latest Version Pointer',
+    )
+    expect(pointer.run).toContain(
+      's3://install.serverless.com/installer-builds/latest.txt --content-type text/plain --cache-control no-cache',
+    )
+  })
+
+  test('runs one launcher release at a time without cancelling one', async () => {
+    const workflow = await load('release-binary-installer.yml')
+    expect(workflow.concurrency).toEqual({
+      group: 'release-binary-installer',
+      'cancel-in-progress': false,
+    })
+  })
+
+  // The Windows signing credential trusts the windows-signing environment,
+  // and the upload role trusts main outside any environment, so each
+  // credential is reachable from one job only.
+  test('signs the Windows build alone in its environment, apart from every other credential', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const usesIn = (id) =>
+      jobs[id].steps
+        .filter((step) => step.uses)
+        .map((step) => step.uses.split('@')[0])
+    const azureJobs = Object.keys(jobs).filter((id) =>
+      usesIn(id).includes('azure/login'),
+    )
+    expect(azureJobs).toEqual(['sign-windows-binary'])
+    const sign = jobs['sign-windows-binary']
+    expect(sign.environment).toBe('windows-signing')
+    expect(needsOf(sign)).toEqual(['build-installer-binary'])
+    expect(sign.permissions).toEqual({ 'id-token': 'write' })
+    expect(usesIn('sign-windows-binary')).not.toContain(
+      'aws-actions/configure-aws-credentials',
+    )
+    // It hands back only the Windows build.
+    const kept = sign.steps.filter((step) =>
+      step.uses?.startsWith('actions/upload-artifact'),
+    )
+    expect(kept.map((step) => step.with.path)).toEqual([
+      'binary-installer/dist/prod/serverless-windows-amd64',
+    ])
+    // The build runs tests and dependencies with no cloud credentials.
+    expect(jobs['build-installer-binary'].permissions).toEqual({
+      contents: 'read',
+    })
+    expect(usesIn('build-installer-binary')).not.toEqual(
+      expect.arrayContaining(['aws-actions/configure-aws-credentials']),
+    )
+    // The upload uses the signed Windows build and checks that it changed.
+    const release = jobs['release-installer-binary']
+    expect(release.environment).toBeUndefined()
+    expect(needsOf(release)).toEqual(
+      expect.arrayContaining(['build-installer-binary', 'sign-windows-binary']),
+    )
+    const names = release.steps.map(({ name }) => name)
+    expect(names.indexOf('Check: Windows Build Signed')).toBeLessThan(
+      names.indexOf('Release: Versioned Binaries'),
+    )
+    expect(names.indexOf('Check: Windows Build Signed')).toBeGreaterThan(-1)
+  })
+
+  test('uploads versioned builds write-once and the pointer last', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const versioned = jobs['release-installer-binary'].steps.find(
+      ({ name }) => name === 'Release: Versioned Binaries',
+    )
+    expect(versioned.run).toMatch(/--if-none-match '\*'/)
+    const installScript = jobs['publish-installer-binary'].steps.find(
+      ({ name }) => name === 'Release: Install Script',
+    )
+    expect(installScript.run).toMatch(/fill-install-script\.sh/)
+    const publish = jobs['publish-installer-binary'].steps.map(
+      ({ name }) => name,
+    )
+    expect(publish.indexOf('Release: Latest Version Pointer')).toBeGreaterThan(
+      publish.indexOf('Release: Binaries'),
+    )
   })
 })
 

@@ -2,7 +2,13 @@ BINARY_NAME=serverless
 VERSION=$(shell git describe --tags --always --dirty)
 PLATFORMS=darwin linux windows
 ARCHITECTURES=amd64 arm64
-LDFLAGS=-ldflags="-s -w"
+# The launcher's own version (semver), reviewed in VERSION; every launcher
+# release needs a new one, because its versioned files are written once.
+LAUNCHER_VERSION=$(shell cat VERSION)
+# The lowest signed versions list this build accepts: the release sets it to
+# the list current on the install host (versions-latest.txt).
+INDEX_FLOOR?=0
+LDFLAGS=-ldflags="-s -w -X sf-core/src.LauncherVersion=$(LAUNCHER_VERSION) -X sf-core/src.indexFloor=$(INDEX_FLOOR)"
 BUILD_FLAGS=-trimpath $(LDFLAGS)
 
 .PHONY: all clean build-all build-prod build-canary test test-e2e

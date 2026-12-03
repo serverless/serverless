@@ -426,6 +426,26 @@ const createUsageEvent = ({
  *   event's `agent` property (a known agent name or "other") is present only when an AI coding
  *   agent was detected.
  */
+const LAUNCHER_VERIFICATION_STATES = new Set(['verified', 'skipped', 'unknown'])
+
+/**
+ * What the serverless launcher reports about itself in SLS_LAUNCHER_VERSION
+ * and SLS_LAUNCHER_VERIFICATION (whether this release's archive was verified
+ * when it was installed), for the event's `launcher` object. Informative
+ * only: a value in another shape is not sent, so the event never carries free
+ * text from the environment. Returns undefined when neither is reported.
+ */
+export const getLauncherDetails = (env = process.env) => {
+  const launcher = {}
+  if (/^\d+\.\d+\.\d+$/.test(env.SLS_LAUNCHER_VERSION ?? '')) {
+    launcher.version = env.SLS_LAUNCHER_VERSION
+  }
+  if (LAUNCHER_VERIFICATION_STATES.has(env.SLS_LAUNCHER_VERIFICATION)) {
+    launcher.verification = env.SLS_LAUNCHER_VERIFICATION
+  }
+  return Object.keys(launcher).length ? launcher : undefined
+}
+
 export const createAnalysisEvent = ({
   licenseKey,
   orgId,
@@ -470,6 +490,9 @@ export const createAnalysisEvent = ({
   // Closed vocabulary (known agent names or "other"); the raw AI_AGENT value is never sent
   const { isAgent, name: agentName } = getDetectedAgent()
   if (isAgent) analysisEvent.agent = agentName
+
+  const launcher = getLauncherDetails()
+  if (launcher) analysisEvent.launcher = launcher
 
   if (typeof commandStartTime === 'number') {
     analysisEvent.commandDurationMs = Date.now() - commandStartTime

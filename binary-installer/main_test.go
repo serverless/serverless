@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	version "sf-core/src"
 )
 
 func normalizePath(path string) string {
@@ -209,5 +212,20 @@ func TestResolveConfigFilePathDirectory(t *testing.T) {
 	want := filepath.Join(tmpDir, "serverless.yml")
 	if normalizePath(got) != normalizePath(want) {
 		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+// A launcher that cannot be updated is kept, and `serverless update` goes on
+// to update the Framework: the warning names the reason code and the docs.
+func TestLauncherUpdateWarning(t *testing.T) {
+	err := &version.LauncherError{Code: version.CodeLauncherSignatureUnavailable, Detail: "https://install.serverless.com/installer-builds/latest.txt returned HTTP 403"}
+	got := launcherUpdateWarning(err, "1.0.0")
+	want := "Warning: the Serverless Framework launcher was not updated: https://install.serverless.com/installer-builds/latest.txt returned HTTP 403. Keeping the current launcher (1.0.0) and updating the Serverless Framework (LAUNCHER_SIGNATURE_UNAVAILABLE). See https://www.serverless.com/framework/docs/guides/verifying-downloads#launcher-signature-unavailable"
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	got = launcherUpdateWarning(errors.New("fetching x: connection refused"), "1.0.0")
+	if got != "Warning: the Serverless Framework launcher was not updated: fetching x: connection refused. Keeping the current launcher (1.0.0) and updating the Serverless Framework." {
+		t.Fatalf("got %s", got)
 	}
 }
