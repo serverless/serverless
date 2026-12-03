@@ -256,6 +256,14 @@ The role for cloudExtensions['aws:parameterstore'] on profile myapp-dev must tru
 
 See [Who can assume an extension role](./cloud-extensions.md#who-can-assume-an-extension-role).
 
+## `The role for cloudExtensions['...'] on profile ... must trust role ... of functions ..., but ... depends on that profile, ...`
+
+```text
+The role for cloudExtensions['aws:parameterstore'] on profile myapp-dev must trust role ReaderRole of functions reader, but ReaderRole depends on that profile, a dependency cycle CloudFormation doesn't deploy. Set RoleName on ReaderRole, so the trust policy names the role without depending on it.
+```
+
+The extension role trusts the functions' roles (form 2 or 3), and one of them is a role in `resources` without `RoleName`, so the trust policy names it through `Fn::GetAtt`. That role depends on the profile, usually through a policy that names one of the profile's functions, and each of those functions waits for the profile. Set `RoleName` on the role named in the message. See [Who can assume an extension role](./cloud-extensions.md#who-can-assume-an-extension-role).
+
 ## The runtime's credentials aren't allowed to retrieve its profile
 
 ```text

@@ -338,6 +338,52 @@ export const buildTrustPolicy = ({
   )
 }
 
+// Whether resource `fromId` depends on resource `targetId` in the template,
+// through Ref, Fn::GetAtt, Fn::Sub or DependsOn
+const dependsOn = (template, fromId, targetId) => {
+  const seen = new Set()
+  const pending = [fromId]
+  while (pending.length > 0) {
+    const id = pending.pop()
+    if (id === targetId) return true
+    if (seen.has(id)) continue
+    seen.add(id)
+    const resource = template.Resources[id]
+    if (!resource) continue
+    const next = references(resource.Properties)
+    if (resource.DependsOn)
+      for (const d of [].concat(resource.DependsOn)) next.add(d)
+    pending.push(...next)
+  }
+  return false
+}
+
+/**
+ * Stops when a role shape names a role by Fn::GetAtt and that role depends
+ * on the extension role, for example through a policy that names an
+ * attached function: the extension role would then depend on itself.
+ */
+const checkRoleCycle = (
+  template,
+  logicalId,
+  functions,
+  { extensionId, profileName },
+) => {
+  const cyclic = new Map()
+  for (const { name, role } of functions) {
+    const roleId = isPlainObject(role.value) ? getAttTarget(role.value) : null
+    if (!roleId || !dependsOn(template, roleId, logicalId)) continue
+    cyclic.set(roleId, [...(cyclic.get(roleId) ?? []), name])
+  }
+  if (cyclic.size === 0) return
+  const [[roleId, names]] = cyclic
+  throw new ServerlessError(
+    `The role for cloudExtensions['${extensionId}'] on profile ${profileName} must trust role ${roleId} of functions ${names.join(', ')}, but ${roleId} depends on that profile, a dependency cycle CloudFormation doesn't deploy. Set RoleName on ${roleId}, so the trust policy names the role without depending on it.`,
+    'CLOUD_EXTENSIONS_TRUST_CYCLE',
+    { stack: false },
+  )
+}
+
 const isPlaceholder = (document, placeholder) =>
   document === placeholder &&
   document.Version === '2012-10-17' &&
@@ -410,6 +456,12 @@ export const applyTrust = (template, roles, context) => {
       extensionId,
       profileName: profile.name,
     })
+    if (shape !== 'functions') {
+      checkRoleCycle(template, logicalId, functions, {
+        extensionId,
+        profileName: profile.name,
+      })
+    }
     properties.AssumeRolePolicyDocument = document
     written.push({ logicalId, shape })
   }

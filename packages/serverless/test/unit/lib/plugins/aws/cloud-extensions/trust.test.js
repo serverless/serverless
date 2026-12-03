@@ -420,6 +420,102 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/trust.test.js', () => {
     })
   })
 
+  describe('dependency cycles', () => {
+    // reader runs with UserRole and gets a name from CloudFormation, so the
+    // trust names roles; writer depends on the profile through its entry
+    const cycleScenario = (roleProperties) => {
+      const functions = {
+        reader: {
+          FunctionName: undefined,
+          Role: { 'Fn::GetAtt': ['UserRole', 'Arn'] },
+        },
+        writer: {},
+      }
+      const resources = {
+        UserRole: {
+          Type: 'AWS::IAM::Role',
+          Properties: {
+            Policies: [
+              {
+                PolicyDocument: {
+                  Statement: [
+                    {
+                      Effect: 'Allow',
+                      Action: 'lambda:InvokeFunction',
+                      Resource: {
+                        'Fn::GetAtt': [
+                          naming.getLambdaLogicalId('writer'),
+                          'Arn',
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            ...roleProperties,
+          },
+        },
+        Profile: {
+          Type: 'AWS::CloudExtensions::Profile',
+          Properties: {
+            RoleArn: {
+              'Fn::GetAtt': ['CloudExtensionsAwsParameterstoreRole', 'Arn'],
+            },
+          },
+        },
+        Entry: {
+          Type: 'AWS::CloudExtensions::ProfileEntry',
+          Properties: { ProfileId: { Ref: 'Profile' } },
+        },
+      }
+      const built = scenario(functions, resources)
+      built.template.Resources[naming.getLambdaLogicalId('writer')].DependsOn =
+        ['Entry']
+      return built
+    }
+
+    it('stops when a trusted role depends on the extension role', () => {
+      const { template, roles } = cycleScenario({})
+
+      expect(() => applyTrust(template, roles, context(naming))).toThrow(
+        expect.objectContaining({
+          code: 'CLOUD_EXTENSIONS_TRUST_CYCLE',
+          message: `The role for cloudExtensions['aws:parameterstore'] on profile myapp-dev must trust role UserRole of functions reader, but UserRole depends on that profile, a dependency cycle CloudFormation doesn't deploy. Set RoleName on UserRole, so the trust policy names the role without depending on it.`,
+        }),
+      )
+    })
+
+    it('names a role with a RoleName without depending on it', () => {
+      const { template, roles, trustOf } = cycleScenario({
+        RoleName: 'team-reader',
+      })
+
+      const [{ shape }] = applyTrust(template, roles, context(naming))
+
+      expect(shape).toBe('roles')
+      expect(trustOf().Statement[0].Condition.ArnLike).toEqual({
+        'lambda:SourceFunctionArn': `${LAMBDA}*`,
+        'aws:PrincipalArn': [
+          roleArnOf('team-reader'),
+          roleArnOf('myapp-dev-us-east-1-lambdaRole'),
+        ],
+      })
+    })
+
+    it('trusts a role by Fn::GetAtt when it does not depend on the extension role', () => {
+      const { template, roles, trustOf } = cycleScenario({})
+      delete template.Resources[naming.getLambdaLogicalId('writer')].DependsOn
+
+      const [{ shape }] = applyTrust(template, roles, context(naming))
+
+      expect(shape).toBe('roles')
+      expect(
+        trustOf().Statement[0].Condition.ArnLike['aws:PrincipalArn'],
+      ).toContainEqual({ 'Fn::GetAtt': ['UserRole', 'Arn'] })
+    })
+  })
+
   describe('measuring', () => {
     it('keeps a policy of exactly the limit in its shape', () => {
       const { template, roles, trustOf } = scenario(
