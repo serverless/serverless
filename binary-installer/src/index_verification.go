@@ -259,31 +259,32 @@ var (
 
 // lockVerifiedCache waits until this launcher is the only one writing the
 // cached list and returns the function that ends that. Like lockRelease, it
-// never fails a command for want of a lock: when the lock file cannot be
-// opened or locked in time, it returns without the lock. The lock file is
-// never deleted.
-func lockVerifiedCache(path string) (unlock func()) {
+// never fails a command for want of a lock. When the file system cannot lock
+// the file, it returns without the lock. When another launcher still holds
+// the lock after the wait, it returns busy, and the caller does not write:
+// that launcher may be writing a newer list. The lock file is never deleted.
+func lockVerifiedCache(path string) (unlock func(), busy bool) {
 	noLock := func() {}
 	f, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
-		return noLock
+		return noLock, false
 	}
 	deadline := time.Now().Add(cacheLockWaitTimeout)
 	for {
 		ok, err := tryLockFile(f)
 		if err != nil {
 			_ = f.Close()
-			return noLock
+			return noLock, false
 		}
 		if ok {
 			return func() {
 				_ = unlockFile(f)
 				_ = f.Close()
-			}
+			}, false
 		}
 		if time.Now().After(deadline) {
 			_ = f.Close()
-			return noLock
+			return noLock, true
 		}
 		time.Sleep(cacheLockPollInterval)
 	}
@@ -292,14 +293,18 @@ func lockVerifiedCache(path string) (unlock func()) {
 // writeVerifiedCache caches index, verified with keyID, and returns the list
 // to use: index, or the newer list another launcher cached meanwhile, which
 // is kept. The cached list number never goes down while the key that set it
-// is trusted.
+// is trusted. When another launcher holds the cache lock too long, index is
+// used without caching it, so a newer list that launcher writes is kept.
 func writeVerifiedCache(path string, index *verify.Index, keyID string, keys []verify.Key) *verify.Index {
 	dir := filepath.Dir(path)
 	_ = os.MkdirAll(dir, 0o755)
-	unlock := lockVerifiedCache(path)
+	unlock, busy := lockVerifiedCache(path)
 	defer unlock()
 	if current := readVerifiedCache(path, keys); current != nil && current.Sequence > index.Sequence {
 		return current
+	}
+	if busy {
+		return index
 	}
 	body, err := json.MarshalIndent(verifiedCache{KeyID: keyID, Index: *index}, "", "  ")
 	if err != nil {

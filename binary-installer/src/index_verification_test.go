@@ -448,6 +448,32 @@ func TestConcurrentCacheWritesKeepTheNewestList(t *testing.T) {
 	}
 }
 
+// When another launcher holds the cache lock past the wait, the list is used
+// but not cached: that launcher may be writing a newer one, which must not
+// be replaced.
+func TestABusyCacheLockLeavesTheCacheToItsHolder(t *testing.T) {
+	h := newIndexHost(t)
+	keys := []verify.Key{h.key}
+	path := verifiedCachePath()
+	prevPoll, prevWait := cacheLockPollInterval, cacheLockWaitTimeout
+	cacheLockPollInterval, cacheLockWaitTimeout = time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { cacheLockPollInterval, cacheLockWaitTimeout = prevPoll, prevWait })
+	writeVerifiedCache(path, &verify.Index{Sequence: 41, SupportedVersions: []string{"4.48.0"}}, h.key.ID, keys)
+
+	unlock, busy := lockVerifiedCache(path)
+	if busy {
+		t.Fatal("the test could not take the cache lock")
+	}
+	defer unlock()
+	got := writeVerifiedCache(path, &verify.Index{Sequence: 42, SupportedVersions: []string{"4.48.0"}}, h.key.ID, keys)
+	if got.Sequence != 42 {
+		t.Fatalf("returned list %d, want the verified list 42", got.Sequence)
+	}
+	if cached := readVerifiedCache(path, keys); cached == nil || cached.Sequence != 41 {
+		t.Fatalf("cached %v, want list 41 left for the lock holder", cached)
+	}
+}
+
 // An older launcher on the same machine refreshes the unsigned versions.json
 // and the shared update timestamp. That must not keep this launcher on the
 // unsigned list: it still asks for the signed list, and uses it.
