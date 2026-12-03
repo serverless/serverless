@@ -90,6 +90,16 @@ Deploy with `serverless deploy --stage prod` to select a stage. Parameters
 can also come from `--param` on the command line or from the Serverless
 Dashboard: `serverless agent docs guides/parameters`.
 
+- `${ssm:...}` resolves at deploy time. For a function that reads Parameter
+  Store, Secrets Manager or AppConfig values at run time through a local
+  cache, use AWS Systems Manager Cloud Extensions: `provider.cloudExtensions`
+  (or a function's own `cloudExtensions`) with extension IDs such as
+  `aws:parameterstore`, and code that reads through `http://localhost:5333`.
+  Read `serverless agent docs providers/aws/guide/cloud-extensions` before
+  configuring it: each distinct set of extensions is a profile, limited to 25
+  per account and Region, and the runtime layer counts toward a function's 5
+  layers.
+
 ## A function, a table, and least-privilege access
 
 References and least-privilege access in one file. A resource declared under

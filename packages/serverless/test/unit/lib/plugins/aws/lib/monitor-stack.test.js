@@ -12,6 +12,7 @@ jest.unstable_mockModule('@serverless/util', () => ({
   log: mockLog,
   progress: mockProgress,
   style: mockStyle,
+  ServerlessError: class ServerlessError extends Error {},
 }))
 
 jest.unstable_mockModule('timers-ext/promise/sleep.js', () => ({
@@ -22,6 +23,8 @@ jest.unstable_mockModule('timers-ext/promise/sleep.js', () => ({
 const monitorStackModule =
   await import('../../../../../../lib/plugins/aws/lib/monitor-stack.js')
 const monitorStack = monitorStackModule.default
+const { default: naming } =
+  await import('../../../../../../lib/plugins/aws/lib/naming.js')
 
 describe('monitorStack', () => {
   let awsPlugin
@@ -1426,6 +1429,72 @@ describe('monitorStack', () => {
 
       expect(error.message).toBe(
         `An error occurred: WorkerEventSourceMapping - ${reason}.`,
+      )
+    })
+  })
+
+  describe('Cloud Extensions failures', () => {
+    it('follows a missing approval with the approve setting to change', async () => {
+      const reason =
+        'Resource handler returned message: "Invalid request Response body: {"errors":[{"semanticError":{"item":"approve","problem":"REQUIRED_CAPABILITY_REQUIRES_APPROVAL","value":"parameterStoreRead"}}],"reason":"FIELD_VALIDATION_FAILED"} (Service: CloudExtensions; Operation: CreateProfileEntry; Status Code: 400; Error Code: ValidationException; Request ID: 00000000-0000-0000-0000-000000000000)" (RequestToken: 00000000-0000-0000-0000-000000000000, HandlerErrorCode: InvalidRequest)'
+      const awsProvider = { getStage: () => 'dev', naming }
+      const functions = { api: { handler: 'api.handler' } }
+      awsPlugin.serverless = {
+        service: {
+          getServiceName: () => 'shop',
+          provider: {
+            name: 'aws',
+            cloudExtensions: {
+              'aws:parameterstore': { approve: ['other'] },
+            },
+            compiledCloudFormationTemplate: {
+              Resources: {
+                CloudExtensionsAwsParameterstoreEntry: {
+                  Type: 'AWS::CloudExtensions::ProfileEntry',
+                  Properties: { ExtensionId: 'aws:parameterstore' },
+                },
+              },
+            },
+          },
+          functions,
+          getAllFunctions: () => Object.keys(functions),
+          getFunction: (name) => functions[name],
+        },
+        getProvider: () => awsProvider,
+        configurationInput: {},
+      }
+      awsPlugin.provider.request
+        .mockResolvedValueOnce({
+          StackEvents: [
+            {
+              EventId: '1',
+              StackName: 'shop-dev',
+              LogicalResourceId: 'shop-dev',
+              ResourceType: 'AWS::CloudFormation::Stack',
+              ResourceStatus: 'CREATE_IN_PROGRESS',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          StackEvents: [
+            {
+              EventId: '2',
+              StackName: 'shop-dev',
+              LogicalResourceId: 'CloudExtensionsAwsParameterstoreEntry',
+              ResourceType: 'AWS::CloudExtensions::ProfileEntry',
+              ResourceStatus: 'CREATE_FAILED',
+              ResourceStatusReason: reason,
+            },
+          ],
+        })
+
+      const error = await awsPlugin
+        .monitorStack('create', { StackId: 'shop-dev' }, { frequency: 10 })
+        .catch((caught) => caught)
+
+      expect(error.message).toBe(
+        `An error occurred: CloudExtensionsAwsParameterstoreEntry - ${reason}.\n` +
+          "Add parameterStoreRead to provider.cloudExtensions['aws:parameterstore'].approve, or remove approve to have the Framework approve required capabilities.",
       )
     })
   })

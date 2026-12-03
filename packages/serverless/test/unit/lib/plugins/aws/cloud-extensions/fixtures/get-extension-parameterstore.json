@@ -1,0 +1,58 @@
+{
+  "id": "aws:parameterstore",
+  "displayName": "AWS Systems Manager Parameter Store",
+  "arn": "arn:aws:cloudextensions::aws:extensions/aws:parameterstore",
+  "version": "1.0.0",
+  "overview": "Retrieve parameters stored in Parameter Store and use them in your application for environment variables and other use-cases.",
+  "documentationLink": "https://docs.aws.amazon.com/systems-manager/latest/userguide/cloud-extensions-ext-parameter-store.html",
+  "releaseNotes": "Initial version of extension",
+  "releasedAt": "2026-11-24T22:00:50.615000+00:00",
+  "description": "The Parameter Store extension caches parameters from AWS Systems Manager Parameter Store in memory. The extension returns cached values while they are fresh, and calls the Parameter Store GetParameter or GetParameters operation only when the TTL is expired.",
+  "configuration": {
+    "settings": [
+      {
+        "id": "ttlSeconds",
+        "displayName": "Cache TTL (seconds)",
+        "description": "How long a cached parameter is served before Parameter Store is checked again. The default is 120 seconds.",
+        "definition": {
+          "integer": {
+            "default": 120,
+            "min": 0,
+            "max": 3600
+          }
+        }
+      },
+      {
+        "id": "maxCacheEntries",
+        "displayName": "Cache size (entries)",
+        "description": "The most parameters the cache holds, counting cached errors; the least recently read is dropped first. 0 turns the cache off. Max is 4000 and default is 3000.",
+        "definition": {
+          "integer": {
+            "default": 3000,
+            "min": 0,
+            "max": 4000
+          }
+        }
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "parameterStoreRead",
+        "purpose": "Makes HTTPS calls to Parameter Store to read parameter values by name, one or up to 10 at a time.",
+        "required": true,
+        "definition": {
+          "aws": {
+            "services": {
+              "ssm": ["GetParameter", "GetParameters"]
+            }
+          }
+        }
+      }
+    ],
+    "interfaces": [
+      {
+        "id": "serviceSdk"
+      }
+    ]
+  }
+}

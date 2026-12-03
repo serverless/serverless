@@ -7,6 +7,7 @@ import { WEB_FUNCTION_QUOTA_CONTEXT, serviceHasWebApps } from './web-apps.js'
 import { getSandboxVersionLimitContext } from '../sandboxes/utils/failure-context.js'
 import { getFunctionReplacementContext } from './function-replacement-context.js'
 import { getEventSourceMappingReplacementContext } from './event-source-mapping-replacement-context.js'
+import { getCloudExtensionsFailureContext } from '../cloud-extensions/hints.js'
 
 const mainProgress = progress.get('main')
 const validStatuses = new Set([
@@ -36,7 +37,7 @@ const resourceTypeToErrorCodePostfix = (resourceType) => {
  * how to prune old versions, and a function that would need replacing under
  * its custom name gets which settings are fixed at creation and how to change
  * them, and so does an event source mapping that collides with the mapping it
- * replaces.
+ * replaces. A Cloud Extensions failure gets what to change in cloudExtensions.
  */
 const getFailureContext = (serverless, event) => {
   if (
@@ -49,6 +50,7 @@ const getFailureContext = (serverless, event) => {
   return (
     getSandboxVersionLimitContext(serverless, event) ??
     getCustomerManagedRuntimeFailureContext(serverless, event) ??
+    getCloudExtensionsFailureContext(serverless, event) ??
     getFunctionReplacementContext(event) ??
     getEventSourceMappingReplacementContext(event)
   )

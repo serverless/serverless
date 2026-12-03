@@ -31,6 +31,27 @@ describe('client-factory', () => {
       expect(ns).toBe(LambdaNS)
     })
 
+    it('resolves CloudExtensions to a namespace exposing CloudExtensionsClient', () => {
+      const ns = getNamespaceForService('CloudExtensions')
+      expect(ns).toBeDefined()
+      expect(typeof ns.CloudExtensionsClient).toBe('function')
+    })
+
+    it.each(['getExtension', 'listExtensionVersions', 'getProfileEntry'])(
+      'CloudExtensions namespace exposes the command for %s',
+      (method) => {
+        const ns = getNamespaceForService('CloudExtensions')
+        expect(typeof ns[`${pascalCase(method)}Command`]).toBe('function')
+      },
+    )
+
+    it('resolves SSM to a namespace exposing SSMClient and GetParameterCommand', () => {
+      const ns = getNamespaceForService('SSM')
+      expect(ns).toBeDefined()
+      expect(typeof ns.SSMClient).toBe('function')
+      expect(typeof ns[`${pascalCase('getParameter')}Command`]).toBe('function')
+    })
+
     it('returns undefined for an unknown service', () => {
       expect(getNamespaceForService('NonExistentService')).toBeUndefined()
     })

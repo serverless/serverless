@@ -18,6 +18,7 @@ import { cfValue } from '../../utils/aws-schema-get-cf-value.js'
 import reportDeprecatedProperties from '../../utils/report-deprecated-properties.js'
 import deepSortObjectByKey from '../../utils/deep-sort-object-by-key.js'
 import { RUNTIME_ALIAS_ARN_SCHEMA_PATTERN } from './lib/customer-managed-runtime.js'
+import getCloudExtensionsSchema from './cloud-extensions/schema.js'
 import { LAMBDA_RUNTIME_IDENTIFIERS } from './lib/lambda-runtimes.js'
 import {
   getOrCreateGlobalDeploymentBucket,
@@ -2402,6 +2403,10 @@ layers:
   - arn:aws:lambda:us-east-1:123456789:layer:my-layer:1`,
               $ref: '#/definitions/awsLambdaLayers',
             },
+            cloudExtensions: getCloudExtensionsSchema({
+              level: 'provider',
+              entryIamSchema: getEntryIamSchema('extension'),
+            }),
             capacityProviders: {
               description: `Lambda capacity provider definitions.
 @since v4`,
@@ -2980,6 +2985,10 @@ destinations:
               description: `Function-level Lambda layers.`,
               $ref: '#/definitions/awsLambdaLayers',
             },
+            cloudExtensions: getCloudExtensionsSchema({
+              level: 'function',
+              entryIamSchema: getEntryIamSchema('extension'),
+            }),
             logRetentionInDays: {
               description: `CloudWatch Logs retention period in days for this function.`,
               $ref: '#/definitions/awsLogRetentionInDays',

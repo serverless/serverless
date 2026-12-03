@@ -99,6 +99,8 @@ The default role starts with permission to create and write to the functions' ow
 
 The Framework also adds permissions for function settings and events that need them, such as `onError`, `destinations`, `kmsKeyArn`, `tracing`, `fileSystemConfig`, `durableConfig`, and stream or queue events. [AWS Lambda functions](./functions.md) names the permission each function setting adds.
 
+For functions attached to [Cloud Extensions](./cloud-extensions.md), the default role also gets `cloudextensions:SyncState` on `*`, which the Cloud Extensions runtime uses to read its profile.
+
 ### Add statements to the default role
 
 `provider.iam.role.statements` adds IAM policy statements to the default role's inline policy:
@@ -311,6 +313,7 @@ The Framework adds these permissions to a per-function role, based on the functi
 | `schedule` event with `method: scheduler`                | Trust for `scheduler.amazonaws.com`, and `lambda:InvokeFunction` on the function and its versions and aliases                                                                                                                                                                                           |
 | `tracing` (on the function or `provider.tracing.lambda`) | `xray:PutTraceSegments`, `xray:PutTelemetryRecords` on `*`                                                                                                                                                                                                                                              |
 | `fileSystemConfig`                                       | `elasticfilesystem:ClientMount` and `elasticfilesystem:ClientWrite` (EFS), or `s3files:ClientMount` and `s3files:ClientWrite` (S3 Files), on the access point                                                                                                                                           |
+| Attached to Cloud Extensions (`cloudExtensions`)         | `cloudextensions:SyncState` on `*`, so the Cloud Extensions runtime can read its profile                                                                                                                                                                                                                |
 
 ## Custom IAM roles
 
@@ -328,6 +331,8 @@ When every function and every web app has a role, the Framework creates no defau
 - An ARN: `arn:aws:iam::123456789012:role/my-role`.
 - The logical ID of a role in `resources`: `myRole` becomes `{ 'Fn::GetAtt': ['myRole', 'Arn'] }`, and the function depends on that role.
 - A CloudFormation `Fn::GetAtt`, `Fn::ImportValue` or `Fn::Sub` that resolves to a role ARN.
+
+A custom role for a function attached to Cloud Extensions needs `cloudextensions:SyncState` on `*` ([The SyncState permission on function roles](./cloud-extensions.md#the-syncstate-permission-on-function-roles)).
 
 `serverless deploy function` resolves a logical ID through the role's `RoleName`, so set `RoleName` on roles defined in `resources` if you use that command.
 
@@ -459,4 +464,5 @@ The ARN is passed as the stack's role on deploy, rollback and remove. If the ser
 - [AWS Lambda functions](./functions.md): the function settings that add permissions to Framework-created roles.
 - [Events](./events.md): connect functions to event sources; each event page names the permissions it needs.
 - [Web apps IAM](./web-apps.md#iam): roles for web apps.
+- [IAM for Cloud Extensions](./cloud-extensions.md#iam-for-cloud-extensions): roles for extensions and the runtime permission on function roles.
 - [AWS credentials](./credentials.md): the credentials the Framework deploys with.

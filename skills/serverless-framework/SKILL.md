@@ -11,7 +11,7 @@ description: >-
   and the rest).
 metadata:
   managed-by: serverless-framework
-  version: '5'
+  version: '6'
   scope: user
   author: Serverless Inc.
 ---

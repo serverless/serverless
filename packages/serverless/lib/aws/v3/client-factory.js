@@ -4,6 +4,7 @@ import { shouldS3Accelerate } from '../s3-acceleration.js'
 import * as S3 from '@aws-sdk/client-s3'
 import * as STS from '@aws-sdk/client-sts'
 import * as ECR from '@aws-sdk/client-ecr'
+import * as CloudExtensions from '@aws-sdk/client-cloudextensions'
 import * as CloudFormationNS from '@aws-sdk/client-cloudformation'
 import * as CloudWatch from '@aws-sdk/client-cloudwatch'
 import * as CloudWatchLogs from '@aws-sdk/client-cloudwatch-logs'
@@ -13,12 +14,14 @@ import * as APIGatewayNS from '@aws-sdk/client-api-gateway'
 import * as ApiGatewayV2NS from '@aws-sdk/client-apigatewayv2'
 import * as IoTNS from '@aws-sdk/client-iot'
 import * as LambdaMicrovmsNS from '@aws-sdk/client-lambda-microvms'
+import * as SSM from '@aws-sdk/client-ssm'
 import { addProxyToAwsClient } from '@serverless/util'
 
 const nsByService = {
   S3,
   STS,
   ECR,
+  CloudExtensions,
   CloudFormation: CloudFormationNS,
   CloudWatch,
   CloudWatchLogs,
@@ -28,6 +31,7 @@ const nsByService = {
   APIGateway: APIGatewayNS,
   ApiGatewayV2: ApiGatewayV2NS,
   IoT: IoTNS,
+  SSM,
 }
 
 export const canonicalizeServiceName = (name) => (name === 'Iot' ? 'IoT' : name)

@@ -43,6 +43,10 @@
       "Websocket": "providers/aws/events/websocket"
     },
     "Layers": "providers/aws/guide/layers",
+    "Cloud Extensions": {
+      "Overview": "providers/aws/guide/cloud-extensions",
+      "Troubleshooting": "providers/aws/guide/cloud-extensions-troubleshooting"
+    },
     "Managed Instances": "providers/aws/guide/managed-instances",
     "Web Apps (Lambda Web Functions)": "providers/aws/guide/web-apps",
     "Sandboxes (Lambda MicroVMs)": "providers/aws/guide/sandboxes",

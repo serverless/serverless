@@ -20,6 +20,10 @@ import fileExists from '../../../utils/fs/file-exists.js'
 import resolveCfImportValue from '../utils/resolve-cf-import-value.js'
 import resolveCfRefValue from '../utils/resolve-cf-ref-value.js'
 import importEsm from '../../../utils/import-esm.js'
+import {
+  hostArchitecture,
+  withHostRuntimeLayer,
+} from '../cloud-extensions/layer.js'
 import { log, progress, writeText } from '@serverless/util'
 import { setTimeout } from 'timers/promises'
 
@@ -101,6 +105,16 @@ const mainProgress = progress.get('main')
 const dockerProgress = progress.get('invokeLocalDocker')
 
 const ensureRuntimeWrappers = () => __dirname
+
+// Docker's names for the architectures a platform string may use
+const DOCKER_ARCHITECTURE_ALIASES = {
+  aarch64: 'arm64',
+  x86_64: 'amd64',
+  'x86-64': 'amd64',
+}
+
+// Operating systems Docker accepts as a platform without an architecture
+const DOCKER_OPERATING_SYSTEMS = new Set(['linux', 'windows', 'darwin'])
 
 /**
  * @param {string} runtime
@@ -495,17 +509,68 @@ class AwsInvokeLocal {
     return spawnExt('docker', ['pull', imageUri])
   }
 
+  // The container runs the platform DOCKER_DEFAULT_PLATFORM names, which the
+  // docker commands below honour, else the Docker daemon's architecture,
+  // which can differ from this machine's (a remote DOCKER_HOST or a VM of
+  // another architecture), as for sandboxes in `serverless dev`. A platform
+  // that names only an OS, such as `linux`, takes the architecture of the
+  // Docker client, which parses it. Falls back to this machine's when Docker
+  // doesn't say.
+  async getDockerArchitecture() {
+    const defaultPlatform = process.env.DOCKER_DEFAULT_PLATFORM
+    let component = 'Server'
+    if (defaultPlatform) {
+      // `os/arch[/variant]`, a bare `arch` or a bare `os`, the first of a
+      // comma-separated list
+      const parts = defaultPlatform
+        .split(',')[0]
+        .trim()
+        .toLowerCase()
+        .split('/')
+      if (parts.length === 1 && DOCKER_OPERATING_SYSTEMS.has(parts[0])) {
+        component = 'Client'
+      } else {
+        const arch = parts.length === 1 ? parts[0] : parts[1]
+        // Docker reads aarch64 as arm64 and x86_64 or x86-64 as amd64
+        return hostArchitecture(DOCKER_ARCHITECTURE_ALIASES[arch] ?? arch)
+      }
+    }
+    try {
+      const { stdoutBuffer } = await spawnExt('docker', [
+        'version',
+        '--format',
+        `{{.${component}.Arch}}`,
+      ])
+      // a client under Rosetta reports `amd64 (rosetta)`
+      const arch = stdoutBuffer.toString().trim().split(' ')[0]
+      if (arch) return hostArchitecture(arch)
+    } catch {
+      // the daemon check reports an unreachable daemon
+    }
+    return hostArchitecture()
+  }
+
+  // The function's layers for the container: a Cloud Extensions runtime
+  // layer for another architecture becomes the one for the container's.
+  async getDockerLayers() {
+    return withHostRuntimeLayer(
+      this.options.functionObj.layers ||
+        this.serverless.service.provider.layers ||
+        [],
+      {
+        provider: this.provider,
+        architecture: await this.getDockerArchitecture(),
+      },
+    )
+  }
+
   async getLayerPaths() {
     const layers = _.mapKeys(this.serverless.service.layers, (value, key) =>
       this.provider.naming.getLambdaLayerLogicalId(key),
     )
 
     return Promise.all(
-      (
-        this.options.functionObj.layers ||
-        this.serverless.service.provider.layers ||
-        []
-      ).map(async (layer) => {
+      (await this.getDockerLayers()).map(async (layer) => {
         const layerProgress = progress.get(`layer:${layer}`)
         if (layer.Ref) {
           const targetLayer = layers[layer.Ref]

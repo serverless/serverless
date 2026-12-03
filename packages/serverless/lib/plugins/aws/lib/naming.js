@@ -994,6 +994,34 @@ export default {
   getHttpApiLogGroupLogicalId() {
     return 'HttpApiLogGroup'
   },
+
+  // Cloud Extensions: keyed on the profile's owner function, null for the
+  // provider's profile
+  getCloudExtensionsLogicalIdPrefix(ownerFunction) {
+    return ownerFunction == null
+      ? 'CloudExtensions'
+      : `CloudExtensions${this.getNormalizedFunctionName(ownerFunction)}`
+  },
+  // aws:parameterstore -> AwsParameterstore
+  getNormalizedCloudExtensionId(extensionId) {
+    return extensionId
+      .split(/[^0-9A-Za-z]+/)
+      .map((part) => this.normalizeNameToAlphaNumericOnly(part))
+      .join('')
+  },
+  getCloudExtensionsProfileLogicalId(ownerFunction) {
+    return `${this.getCloudExtensionsLogicalIdPrefix(ownerFunction)}Profile`
+  },
+  getCloudExtensionsEntryLogicalId(extensionId, ownerFunction) {
+    return `${this.getCloudExtensionsLogicalIdPrefix(
+      ownerFunction,
+    )}${this.getNormalizedCloudExtensionId(extensionId)}Entry`
+  },
+  getCloudExtensionsRoleLogicalId(extensionId, ownerFunction) {
+    return `${this.getCloudExtensionsLogicalIdPrefix(
+      ownerFunction,
+    )}${this.getNormalizedCloudExtensionId(extensionId)}Role`
+  },
   getHttpApiLogGroupName() {
     return `/aws/http-api/${this.getStackName()}`
   },

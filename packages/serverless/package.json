@@ -24,6 +24,7 @@
     "@aws-sdk/client-api-gateway": "3.1177.0",
     "@aws-sdk/client-apigatewayv2": "3.1177.0",
     "@aws-sdk/client-bedrock-agentcore": "3.1177.0",
+    "@aws-sdk/client-cloudextensions": "3.1180.0",
     "@aws-sdk/client-cloudformation": "3.1177.0",
     "@aws-sdk/client-cloudfront": "3.1177.0",
     "@aws-sdk/client-cloudwatch": "3.1177.0",
@@ -46,6 +47,7 @@
     "@aws-sdk/client-scheduler": "3.1177.0",
     "@aws-sdk/client-sns": "3.1177.0",
     "@aws-sdk/client-sqs": "3.1177.0",
+    "@aws-sdk/client-ssm": "3.1177.0",
     "@aws-sdk/client-sts": "3.1177.0",
     "@aws-sdk/core": "3.981.2",
     "@aws-sdk/credential-providers": "3.1177.0",
@@ -111,7 +113,6 @@
   },
   "devDependencies": {
     "@aws-sdk/client-secrets-manager": "3.1177.0",
-    "@aws-sdk/client-ssm": "3.1177.0",
     "@hono/aws-lambda": "^1.0.2",
     "@modelcontextprotocol/hono": "2.0.2",
     "@modelcontextprotocol/server": "2.4.0",

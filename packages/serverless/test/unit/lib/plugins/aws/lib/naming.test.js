@@ -161,4 +161,45 @@ describe('aws naming', () => {
       })
     })
   })
+
+  describe('Cloud Extensions logical IDs', () => {
+    test('names the provider profile CloudExtensionsProfile', () => {
+      expect(naming.getCloudExtensionsProfileLogicalId(null)).toBe(
+        'CloudExtensionsProfile',
+      )
+    })
+
+    test("names another profile after its owner function's normalized name", () => {
+      expect(naming.getCloudExtensionsProfileLogicalId('billing')).toBe(
+        'CloudExtensionsBillingProfile',
+      )
+      expect(naming.getCloudExtensionsProfileLogicalId('my-fn_2')).toBe(
+        'CloudExtensionsMyDashfnUnderscore2Profile',
+      )
+    })
+
+    test('names an entry after its extension ID, each part upper-cased', () => {
+      expect(
+        naming.getCloudExtensionsEntryLogicalId('aws:parameterstore', null),
+      ).toBe('CloudExtensionsAwsParameterstoreEntry')
+      expect(
+        naming.getCloudExtensionsEntryLogicalId(
+          'aws:secretsmanager',
+          'billing',
+        ),
+      ).toBe('CloudExtensionsBillingAwsSecretsmanagerEntry')
+      expect(
+        naming.getCloudExtensionsEntryLogicalId('acme1:my-ext_v2', null),
+      ).toBe('CloudExtensionsAcme1MyExtV2Entry')
+    })
+
+    test("names an entry's role like the entry, ending in Role", () => {
+      expect(
+        naming.getCloudExtensionsRoleLogicalId('aws:parameterstore', null),
+      ).toBe('CloudExtensionsAwsParameterstoreRole')
+      expect(
+        naming.getCloudExtensionsRoleLogicalId('aws:parameterstore', 'legacy'),
+      ).toBe('CloudExtensionsLegacyAwsParameterstoreRole')
+    })
+  })
 })
