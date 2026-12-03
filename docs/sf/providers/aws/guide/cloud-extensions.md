@@ -521,7 +521,7 @@ In every form, a caller outside Lambda, such as an administrator's session, can'
 
 A function whose `FunctionName`, set in `resources.extensions`, refers to another resource of the template, such as a `Ref` to a parameter-free resource, isn't listed in form 1, so the role uses form 2 or 3 and never waits for the function. Names built from parameters and pseudo parameters are listed.
 
-Forms 2 and 3 name a custom role in `resources` by its ARN when the role sets `RoleName`, and through `Fn::GetAtt` when it doesn't, so the extension role then waits for that role. If that role in turn depends on the profile, for example through a policy that names one of the profile's functions, the deploy stops before CloudFormation with an error that names the role. Set `RoleName` on that role.
+Forms 2 and 3 name a custom role in `resources` by its ARN when the role sets `RoleName`, and through `Fn::GetAtt` when it doesn't, so the extension role then waits for that role. If that role in turn depends on the profile, for example through a policy that names one of the profile's functions, CloudFormation reports a circular dependency that names both roles before it changes the stack. Set `RoleName` on that role.
 
 When even form 3 doesn't fit, because the profile's functions use many different custom roles, the deploy stops before CloudFormation with an error that names the functions.
 

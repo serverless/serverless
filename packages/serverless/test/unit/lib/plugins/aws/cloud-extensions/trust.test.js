@@ -420,10 +420,10 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/trust.test.js', () => {
     })
   })
 
-  describe('dependency cycles', () => {
+  describe('custom roles from resources', () => {
     // reader runs with UserRole and gets a name from CloudFormation, so the
-    // trust names roles; writer depends on the profile through its entry
-    const cycleScenario = (roleProperties) => {
+    // trust names roles
+    const customRoleScenario = (roleProperties) => {
       const functions = {
         reader: {
           FunctionName: undefined,
@@ -469,35 +469,11 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/trust.test.js', () => {
           Properties: { ProfileId: { Ref: 'Profile' } },
         },
       }
-      const built = scenario(functions, resources)
-      built.template.Resources[naming.getLambdaLogicalId('writer')].DependsOn =
-        ['Entry']
-      return built
+      return scenario(functions, resources)
     }
 
-    it('stops when a trusted role depends on the extension role', () => {
-      const { template, roles } = cycleScenario({})
-
-      expect(() => applyTrust(template, roles, context(naming))).toThrow(
-        expect.objectContaining({
-          code: 'CLOUD_EXTENSIONS_TRUST_CYCLE',
-          message: `The role for cloudExtensions['aws:parameterstore'] on profile myapp-dev must trust role UserRole of functions reader, but UserRole depends on that profile, a dependency cycle CloudFormation doesn't deploy. Set RoleName on UserRole, so the trust policy names the role without depending on it.`,
-        }),
-      )
-    })
-
-    it('stops when a trusted role named through Fn::Sub depends on the extension role', () => {
-      const { template, roles } = cycleScenario({})
-      template.Resources[naming.getLambdaLogicalId('reader')].Properties.Role =
-        { 'Fn::Sub': '${UserRole.Arn}' }
-
-      expect(() => applyTrust(template, roles, context(naming))).toThrow(
-        expect.objectContaining({ code: 'CLOUD_EXTENSIONS_TRUST_CYCLE' }),
-      )
-    })
-
-    it('names a role with a RoleName without depending on it', () => {
-      const { template, roles, trustOf } = cycleScenario({
+    it('names a role with a RoleName by its ARN', () => {
+      const { template, roles, trustOf } = customRoleScenario({
         RoleName: 'team-reader',
       })
 
@@ -513,9 +489,8 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/trust.test.js', () => {
       })
     })
 
-    it('trusts a role by Fn::GetAtt when it does not depend on the extension role', () => {
-      const { template, roles, trustOf } = cycleScenario({})
-      delete template.Resources[naming.getLambdaLogicalId('writer')].DependsOn
+    it('names a role without a RoleName through Fn::GetAtt', () => {
+      const { template, roles, trustOf } = customRoleScenario({})
 
       const [{ shape }] = applyTrust(template, roles, context(naming))
 
