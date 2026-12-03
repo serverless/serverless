@@ -1181,12 +1181,12 @@ gpu:
             required: ['executionTimeout'],
           },
           awsLambdaTimeout: {
-            description: `Lambda timeout in seconds (1-1800).
+            description: `Lambda timeout in seconds (1-5400). Functions without capacityProvider allow up to 1800.
 @default 6
 @see https://www.serverless.com/framework/docs/providers/aws/guide/functions#configuration`,
             type: 'integer',
             minimum: 1,
-            maximum: 1800,
+            maximum: 5400,
           },
           awsLambdaTracing: {
             description: `Lambda X-Ray tracing mode or boolean toggle.`,
@@ -2719,7 +2719,7 @@ stackPolicy:
               $ref: '#/definitions/awsResourceTags',
             },
             timeout: {
-              description: `Default Lambda timeout in seconds (1-1800).
+              description: `Default Lambda timeout in seconds (1-5400). Functions without capacityProvider allow up to 1800.
 @default 6`,
               $ref: '#/definitions/awsLambdaTimeout',
             },

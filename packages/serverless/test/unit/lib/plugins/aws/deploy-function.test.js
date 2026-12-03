@@ -146,9 +146,12 @@ describe('AwsDeployFunction', () => {
       await awsDeployFunction.checkIfFunctionExists()
 
       expect(getFunctionStub).toHaveBeenCalledTimes(1)
-      expect(getFunctionStub).toHaveBeenCalledWith('Lambda', 'getFunction', {
-        FunctionName: 'first',
-      })
+      expect(getFunctionStub).toHaveBeenCalledWith(
+        'Lambda',
+        'getFunction',
+        { FunctionName: 'first' },
+        { sdkVersion: 3 },
+      )
       expect(serverless.service.provider.remoteFunctionData).toEqual({
         func: {
           name: 'first',
@@ -210,6 +213,71 @@ describe('AwsDeployFunction', () => {
       await expect(
         awsDeployFunction.hooks['deploy:function:initialize'](),
       ).rejects.toThrow('refused')
+      expect(awsDeployFunction.deployFunction).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('#checkFunctionTimeout()', () => {
+    const prepare = (functionObj, providerTimeout) => {
+      awsDeployFunction.options.function = 'first'
+      awsDeployFunction.options.functionObj = { name: 'first', ...functionObj }
+      serverless.service.provider.timeout = providerTimeout
+    }
+
+    it('refuses a timeout above 1800 seconds without a capacity provider', () => {
+      prepare({ timeout: 3600 })
+      expect(() => awsDeployFunction.checkFunctionTimeout()).toThrow(
+        expect.objectContaining({ code: 'LAMBDA_INVALID_TIMEOUT' }),
+      )
+    })
+
+    it('refuses an inherited provider.timeout above 1800 seconds', () => {
+      prepare({}, 1801)
+      expect(() => awsDeployFunction.checkFunctionTimeout()).toThrow(
+        expect.objectContaining({
+          code: 'LAMBDA_INVALID_TIMEOUT',
+          message: expect.stringContaining('(from provider.timeout)'),
+        }),
+      )
+    })
+
+    it('allows 5400 seconds on a function deployed with a capacity provider', () => {
+      prepare({ timeout: 5400, capacityProvider: 'default' })
+      serverless.service.provider.remoteFunctionData = {
+        Configuration: {
+          CapacityProviderConfig: {
+            LambdaManagedInstancesCapacityProviderConfig: {
+              CapacityProviderArn: 'arn',
+            },
+          },
+        },
+      }
+      expect(() => awsDeployFunction.checkFunctionTimeout()).not.toThrow()
+    })
+
+    it('refuses 5400 seconds when the deployed function has no capacity provider yet', () => {
+      prepare({ timeout: 5400, capacityProvider: 'default' })
+      serverless.service.provider.remoteFunctionData = { Configuration: {} }
+      expect(() => awsDeployFunction.checkFunctionTimeout()).toThrow(
+        expect.objectContaining({
+          code: 'LAMBDA_INVALID_TIMEOUT',
+          message:
+            'Function "first" is deployed without a capacity provider, so its timeout of 5400 seconds exceeds the limit of 1800 seconds. Run "serverless deploy" to move it onto its capacity provider.',
+        }),
+      )
+    })
+
+    it('runs in the initialize step, before any code is uploaded', async () => {
+      awsDeployFunction.validate = jest.fn()
+      awsDeployFunction.checkIfFunctionExists = jest.fn()
+      awsDeployFunction.checkIfFunctionChangesBetweenImageAndHandler = jest.fn()
+      awsDeployFunction.checkCustomerManagedRuntimeSwitch = jest.fn()
+      prepare({ timeout: 3600 })
+      awsDeployFunction.deployFunction = jest.fn()
+
+      await expect(
+        awsDeployFunction.hooks['deploy:function:initialize'](),
+      ).rejects.toMatchObject({ code: 'LAMBDA_INVALID_TIMEOUT' })
       expect(awsDeployFunction.deployFunction).not.toHaveBeenCalled()
     })
   })

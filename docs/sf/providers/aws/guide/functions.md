@@ -80,7 +80,7 @@ functions:
 | `description`  | string  | None                                   | Up to 256 characters                                                                               |
 | `runtime`      | string  | `provider.runtime`, else `nodejs20.x`  | A Lambda runtime identifier, or a [customer-managed runtime](#customer-managed-runtimes) alias ARN |
 | `memorySize`   | integer | `provider.memorySize`, else 1024       | 128 to 10240 (MB)                                                                                  |
-| `timeout`      | integer | `provider.timeout`, else 6             | 1 to 1800 (seconds)                                                                                |
+| `timeout`      | integer | `provider.timeout`, else 6             | 1 to 1800 (seconds); up to 5400 with `capacityProvider`                                            |
 | `architecture` | string  | `provider.architecture`, else `x86_64` | `x86_64`, `arm64`                                                                                  |
 
 For a setting that exists both on the function and under `provider`, the function's own value wins, and `provider` supplies the value for functions that don't set one. `environment`, `tags` and the `logs` keys are merged key by key instead (see [Environment variables](#environment-variables), [Tags](#tags) and [Log format and log levels](#log-format-and-log-levels)).
@@ -97,7 +97,9 @@ When a function uses a runtime AWS has deprecated, `serverless package` and `ser
 
 ### Timeout limits
 
-`timeout` accepts 1 to 1800 seconds (30 minutes), the maximum Lambda allows for most functions. Lambda allows up to 5400 seconds for Managed Instances functions invoked asynchronously or through most event source mappings ([Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html#function-configuration-deployment-and-execution)); the Framework's schema still warns above 1800. A caller can stop waiting sooner: an `http` or `httpApi` event answers the client within the API Gateway integration timeout, while the function keeps running until it returns or reaches its own `timeout`. A function with `capacityProvider` ([Lambda Managed Instances](./managed-instances.md)) is not stopped at its timeout: Lambda fails the invocation, but the code keeps running, so check the remaining time in the invocation context and stop before it reaches zero ([invoke timeouts](https://docs.aws.amazon.com/lambda/latest/dg/lambda-managed-instances-execution-environment.html#lambda-managed-instances-invoke-timeouts)).
+`timeout` accepts 1 to 1800 seconds (30 minutes) for most functions. A function with `capacityProvider` ([Lambda Managed Instances](./managed-instances.md)) accepts up to 5400 seconds (90 minutes), which applies to asynchronous and event source mapping invocations; see [Long-running functions](./managed-instances.md#run-long-running-functions) ([Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html#function-configuration-deployment-and-execution)). A function without `capacityProvider` whose `timeout`, or inherited `provider.timeout`, is above 1800 stops packaging, and `serverless deploy function`, with an error that names the function. A function with an `activemq` or `rabbitmq` event accepts at most 900 seconds, on any kind of function.
+
+A caller can stop waiting sooner: an `http` or `httpApi` event answers the client within the API Gateway integration timeout, while the function keeps running until it returns or reaches its own `timeout`. A function with `capacityProvider` is not stopped at its timeout: Lambda fails the invocation, but the code keeps running, so check the remaining time in the invocation context and stop before it reaches zero ([invoke timeouts](https://docs.aws.amazon.com/lambda/latest/dg/lambda-managed-instances-execution-environment.html#lambda-managed-instances-invoke-timeouts)).
 
 ### Functions in separate files
 

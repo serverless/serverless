@@ -4,6 +4,10 @@ import path from 'path'
 import fs from 'fs'
 import wait from 'timers-ext/promise/sleep.js'
 import validate from './lib/validate.js'
+import {
+  assertStandardFunctionTimeout,
+  STANDARD_MAX_TIMEOUT,
+} from './package/lib/function-timeout.js'
 import filesize from '../../utils/filesize.js'
 import ServerlessError from '../../serverless-error.js'
 import {
@@ -54,6 +58,9 @@ class AwsDeployFunction {
         this.checkIfFunctionChangesBetweenImageAndHandler()
         // Before any code is uploaded, so a refused switch changes nothing
         this.checkCustomerManagedRuntimeSwitch()
+        // Before any code is uploaded: Lambda would refuse the timeout only
+        // after the new code is live
+        this.checkFunctionTimeout()
       },
 
       'before:deploy:function:packageFunction': () =>
@@ -77,6 +84,32 @@ class AwsDeployFunction {
     }
   }
 
+  checkFunctionTimeout() {
+    const functionObject = this.options.functionObj
+    const provider = this.serverless.service.provider
+    const timeout = assertStandardFunctionTimeout({
+      functionName: this.options.function,
+      functionObject,
+      provider,
+    })
+    // deploy function doesn't move a function onto a capacity provider, so a
+    // timeout above 1800 also needs the deployed function to have one
+    const deployedOnCapacityProvider = Boolean(
+      provider.remoteFunctionData?.Configuration?.CapacityProviderConfig,
+    )
+    if (
+      functionObject.capacityProvider &&
+      !deployedOnCapacityProvider &&
+      typeof timeout === 'number' &&
+      timeout > STANDARD_MAX_TIMEOUT
+    ) {
+      throw new ServerlessError(
+        `Function "${this.options.function}" is deployed without a capacity provider, so its timeout of ${timeout} seconds exceeds the limit of ${STANDARD_MAX_TIMEOUT} seconds. Run "serverless deploy" to move it onto its capacity provider.`,
+        'LAMBDA_INVALID_TIMEOUT',
+      )
+    }
+  }
+
   async checkIfFunctionExists() {
     this.progress.notice('Checking for changes')
 
@@ -92,7 +125,11 @@ class AwsDeployFunction {
 
     const result = await (async () => {
       try {
-        return await this.provider.request('Lambda', 'getFunction', params)
+        // The v3 SDK keeps Configuration.CapacityProviderConfig, which the
+        // frozen v2 Lambda model drops; checkFunctionTimeout reads it
+        return await this.provider.request('Lambda', 'getFunction', params, {
+          sdkVersion: 3,
+        })
       } catch (error) {
         if (
           _.get(error, 'providerError.code') === 'ResourceNotFoundException'

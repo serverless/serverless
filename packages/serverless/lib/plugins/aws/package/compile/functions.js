@@ -11,6 +11,7 @@ import resolveFileSystemType from '../../utils/resolve-file-system-type.js'
 import { LOG_GROUP_CLASSES } from '../../lib/naming.js'
 import { log, ServerlessError } from '@serverless/util'
 import usesDedicatedPerFunctionRole from '../lib/uses-dedicated-per-function-role.js'
+import { assertStandardFunctionTimeout } from '../lib/function-timeout.js'
 import { resolveExecutionRoleRef } from '../../lib/execution-role.js'
 import { warnDeprecatedRuntimes } from '../lib/runtime-deprecation.js'
 import { resolveLogLevels } from '../../lib/log-levels.js'
@@ -236,6 +237,12 @@ class AwsCompileFunctions {
       )
     }
 
+    functionObject.timeout = assertStandardFunctionTimeout({
+      functionName,
+      functionObject,
+      provider: this.serverless.service.provider,
+    })
+
     let functionImageUri
     let functionImageSha
 
@@ -325,9 +332,6 @@ class AwsCompileFunctions {
     }
 
     functionObject.memory = effectiveMemory
-    if (!functionObject.timeout) {
-      functionObject.timeout = this.serverless.service.provider.timeout || 6
-    }
 
     let artifactFilePath
 
@@ -1535,6 +1539,15 @@ class AwsCompileFunctions {
       serverless: this.serverless,
       provider: this.provider,
     })
+    // Every function's timeout is checked before any function compiles, as
+    // compiling one function can build and push its image to ECR
+    for (const functionName of allFunctions) {
+      assertStandardFunctionTimeout({
+        functionName,
+        functionObject: this.serverless.service.getFunction(functionName),
+        provider: this.serverless.service.provider,
+      })
+    }
     return Promise.all(
       allFunctions.map((functionName) => this.compileFunction(functionName)),
     )
