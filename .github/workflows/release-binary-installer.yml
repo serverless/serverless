@@ -7,6 +7,12 @@ permissions:
 on:
   workflow_dispatch:
 
+# One launcher release at a time: a second run waits until the first has
+# published, so its version check sees the launcher the first one released.
+concurrency:
+  group: release-binary-installer
+  cancel-in-progress: false
+
 defaults:
   run:
     working-directory: ./binary-installer

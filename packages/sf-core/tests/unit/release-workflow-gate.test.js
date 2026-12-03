@@ -467,6 +467,16 @@ describe('launcher release signing', () => {
     expect(steps[check].run).toContain('steps.version.outputs.version')
   })
 
+  // A second release waits for the first to publish, so its version check
+  // runs against the launcher the first one released.
+  test('runs one launcher release at a time without cancelling one', async () => {
+    const workflow = await load('release-binary-installer.yml')
+    expect(workflow.concurrency).toEqual({
+      group: 'release-binary-installer',
+      'cancel-in-progress': false,
+    })
+  })
+
   // The Windows signing credential trusts the windows-signing environment,
   // and the upload role trusts main outside any environment, so each
   // credential is reachable from one job only.

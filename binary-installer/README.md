@@ -47,7 +47,7 @@ The release workflow (`.github/workflows/release-binary-installer.yml`) signs vi
 
 ## Releasing the launcher
 
-The launcher has its own version in `binary-installer/VERSION` (semver). It is raised by hand in a reviewed pull request, like the Framework's version, and every launcher release needs a higher one: the versioned files it publishes are written once and can never be replaced, and launchers never update to a lower version. The release stops before building when `VERSION` is not higher than the published launcher.
+The launcher has its own version in `binary-installer/VERSION` (semver). It is raised by hand in a reviewed pull request, like the Framework's version, and every launcher release needs a higher one: the versioned files it publishes are written once and can never be replaced, and launchers never update to a lower version. The release stops before building when `VERSION` is not higher than the launcher `installer-builds/latest.txt` names, or when that file cannot be read; only the first launcher, 1.0.0, is released without it. Releases run one at a time, so a second one checks against the launcher the first published.
 
 The release runs when someone starts the "Release: Binary Installer" workflow from `main`. It runs five jobs:
 
@@ -65,7 +65,7 @@ While the sign job waits for approval, the five versioned builds are already on 
 
   ```bash
   v=$(cat binary-installer/VERSION); build=serverless-$v-darwin-arm64
-  mkdir -p /tmp/launcher-check && cd /tmp/launcher-check
+  cd "$(mktemp -d)"
   curl -fsSLo serverless "https://install.serverless.com/installer-builds/$build" && chmod +x serverless
   export HOME=$(mktemp -d)
   ./serverless --version

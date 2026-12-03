@@ -36,6 +36,10 @@ func TestLauncherVersionCheck(t *testing.T) {
 	}{
 		{"first release, latest.txt not published", "1.0.0", 403, "", true, "releasing the first one"},
 		{"first release, latest.txt missing", "1.0.0", 404, "", true, "releasing the first one"},
+		{"later release, latest.txt unreadable", "1.0.1", 403, "", false, "Only the first launcher, 1.0.0"},
+		{"later release, latest.txt missing", "1.0.1", 404, "", false, "Only the first launcher, 1.0.0"},
+		{"pointer with inner whitespace", "1.0.1", 200, "1.0. 0\n", false, "does not name a launcher version"},
+		{"pointer with surrounding whitespace", "1.0.1", 200, "  1.0.0 \r\n", true, "after 1.0.0"},
 		{"patch raised", "1.0.1", 200, "1.0.0\n", true, "after 1.0.0"},
 		{"minor raised, patch lower", "1.1.0", 200, "1.0.9\n", true, "after 1.0.9"},
 		{"numeric, not text, order", "1.10.0", 200, "1.9.0", true, "after 1.9.0"},
