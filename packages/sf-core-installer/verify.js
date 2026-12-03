@@ -17,7 +17,8 @@ const trustedKeyPems = require('./trustedKeys')
 // old copy served again cannot bring back a launcher without these checks.
 
 // INVALID when a file was served but does not verify; UNAVAILABLE when
-// latest.txt, the checksum or every trusted signature was not served.
+// latest.txt, the checksum, every trusted signature or the build was not
+// served.
 const CODE = 'LAUNCHER_SIGNATURE_INVALID'
 const UNAVAILABLE_CODE = 'LAUNCHER_SIGNATURE_UNAVAILABLE'
 const DOCS_URL =
@@ -190,7 +191,10 @@ const fetchVerifiedLauncher = async ({
   onDownload(buildUrl, version)
   const build = await fetchLimited(buildUrl, MAX_LAUNCHER_BYTES)
   if (!build.ok) {
-    throw new VerificationError(`${buildUrl} returned HTTP ${build.status}`)
+    throw new VerificationError(
+      `${buildUrl} returned HTTP ${build.status}`,
+      UNAVAILABLE_CODE,
+    )
   }
   const got = crypto.createHash('sha256').update(build.body).digest('hex')
   if (got !== want) {

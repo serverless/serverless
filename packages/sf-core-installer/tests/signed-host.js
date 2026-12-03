@@ -29,14 +29,15 @@ const signedFiles = ({ version, platform, body, signer }) => {
   }
 }
 
-// Serves files (path → Buffer) under /installer-builds; 404 otherwise.
+// Serves files (path → Buffer) under /installer-builds; 404 otherwise. A
+// number in place of a Buffer is answered with that status and no body.
 const startHost = async (files) => {
   const host = { files, requests: [] }
   host.server = http.createServer((req, res) => {
     host.requests.push(req.url)
     const body = host.files[req.url.replace(/^\/installer-builds/, '')]
-    if (body === undefined) {
-      res.writeHead(404)
+    if (body === undefined || typeof body === 'number') {
+      res.writeHead(body ?? 404)
       return res.end()
     }
     return res.end(body)

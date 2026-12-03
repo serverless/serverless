@@ -78,6 +78,8 @@ const readLimited = async (res, url, maxBytes) => {
     await res.body?.cancel()
     throw tooLarge(url, maxBytes)
   }
+  // A 204 or 205 response has no body at all.
+  if (!res.body) return Buffer.alloc(0)
   const chunks = []
   let size = 0
   for await (const chunk of res.body) {

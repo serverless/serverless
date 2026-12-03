@@ -200,7 +200,7 @@ When the first number is lower than the second, the launcher refuses the list un
 
 ### Launcher signature unavailable
 
-`LAUNCHER_SIGNATURE_UNAVAILABLE`: `serverless update` or the `serverless` npm package couldn't download `installer-builds/latest.txt`, or the checksum or signature of the launcher build it names, so no launcher was installed or replaced.
+`LAUNCHER_SIGNATURE_UNAVAILABLE`: `serverless update` or the `serverless` npm package couldn't download `installer-builds/latest.txt`, or the checksum or signature of the launcher build it names, or, in the `serverless` npm package, the build itself, so no launcher was installed or replaced.
 
 ```text
 Warning: the Serverless Framework launcher was not updated: https://install.serverless.com/installer-builds/latest.txt returned HTTP 403. Keeping the current launcher (...) and updating the Serverless Framework (LAUNCHER_SIGNATURE_UNAVAILABLE). See https://www.serverless.com/framework/docs/guides/verifying-downloads#launcher-signature-unavailable

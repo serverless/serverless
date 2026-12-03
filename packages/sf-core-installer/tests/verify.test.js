@@ -78,6 +78,15 @@ describe('fetchVerifiedLauncher', () => {
     assert.equal(result.version, '1.2.0')
   })
 
+  test('moves on to the next key when a signature comes back empty (HTTP 204)', async () => {
+    host.files = {
+      ...signedFiles({ version: '1.2.0', platform, body, signer: standby }),
+      [`/serverless-1.2.0-linux-amd64.sha256.${main.key.id}.sig`]: 204,
+    }
+    const result = await fetchLauncher()
+    assert.equal(result.version, '1.2.0')
+  })
+
   test('refuses a checksum file that is not a checksum file (larger than 4 KB)', async () => {
     host.files['/serverless-1.0.0-linux-amd64.sha256'] = Buffer.alloc(8192, 'x')
     await rejectsWith(fetchLauncher(), /\.sha256 is larger than 4096 bytes/)
@@ -115,6 +124,15 @@ describe('fetchVerifiedLauncher', () => {
       UNAVAILABLE_CODE,
     )
     host.files['/serverless-1.0.0-linux-amd64.sha256'] = saved
+  })
+
+  test('reports a verified build that is not served as unavailable', async () => {
+    delete host.files['/serverless-1.0.0-linux-amd64']
+    await rejectsWith(
+      fetchLauncher(),
+      /serverless-1\.0\.0-linux-amd64 returned HTTP 404/,
+      UNAVAILABLE_CODE,
+    )
   })
 
   test('refuses a signed checksum that names another file', async () => {
