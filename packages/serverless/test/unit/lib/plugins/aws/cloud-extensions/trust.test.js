@@ -486,6 +486,16 @@ describe('test/unit/lib/plugins/aws/cloud-extensions/trust.test.js', () => {
       )
     })
 
+    it('stops when a trusted role named through Fn::Sub depends on the extension role', () => {
+      const { template, roles } = cycleScenario({})
+      template.Resources[naming.getLambdaLogicalId('reader')].Properties.Role =
+        { 'Fn::Sub': '${UserRole.Arn}' }
+
+      expect(() => applyTrust(template, roles, context(naming))).toThrow(
+        expect.objectContaining({ code: 'CLOUD_EXTENSIONS_TRUST_CYCLE' }),
+      )
+    })
+
     it('names a role with a RoleName without depending on it', () => {
       const { template, roles, trustOf } = cycleScenario({
         RoleName: 'team-reader',

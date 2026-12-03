@@ -142,13 +142,17 @@ describe('invoke local --docker and the Cloud Extensions runtime layer', () => {
   )
 
   it.each([
-    ['arm64', 'arm64', 'x86_64'],
-    ['amd64', 'x86_64', 'arm64'],
+    ['amd64', 'arm64', 'x86_64', 'arm64'],
+    ['arm64', 'amd64', 'arm64', 'x86_64'],
   ])(
-    'mounts the runtime layer for the daemon (%s) when DOCKER_DEFAULT_PLATFORM names only the OS',
-    async (daemonArch, expected, functionArchitecture) => {
+    'mounts the runtime layer for the Docker client (%s), not the daemon (%s), when DOCKER_DEFAULT_PLATFORM names only the OS',
+    async (clientArch, daemonArch, expected, functionArchitecture) => {
       process.env.DOCKER_DEFAULT_PLATFORM = 'linux'
-      daemonReports(daemonArch)
+      spawnExt.mockImplementation(async (command, args) => ({
+        stdoutBuffer: Buffer.from(
+          `${args.at(-1) === '{{.Client.Arch}}' ? clientArch : daemonArch}\n`,
+        ),
+      }))
       const context = contextFor({
         functionLayers: [ownLayer, layerArn(functionArchitecture, 3)],
       })
@@ -156,6 +160,11 @@ describe('invoke local --docker and the Cloud Extensions runtime layer', () => {
       await expect(getDockerLayers(context)).resolves.toEqual([
         ownLayer,
         layerArn(expected, 12),
+      ])
+      expect(spawnExt).toHaveBeenCalledWith('docker', [
+        'version',
+        '--format',
+        '{{.Client.Arch}}',
       ])
     },
   )

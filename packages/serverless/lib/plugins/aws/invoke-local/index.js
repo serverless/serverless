@@ -512,10 +512,13 @@ class AwsInvokeLocal {
   // The container runs the platform DOCKER_DEFAULT_PLATFORM names, which the
   // docker commands below honour, else the Docker daemon's architecture,
   // which can differ from this machine's (a remote DOCKER_HOST or a VM of
-  // another architecture), as for sandboxes in `serverless dev`. Falls back
-  // to this machine's when the daemon doesn't say.
+  // another architecture), as for sandboxes in `serverless dev`. A platform
+  // that names only an OS, such as `linux`, takes the architecture of the
+  // Docker client, which parses it. Falls back to this machine's when Docker
+  // doesn't say.
   async getDockerArchitecture() {
     const defaultPlatform = process.env.DOCKER_DEFAULT_PLATFORM
+    let component = 'Server'
     if (defaultPlatform) {
       // `os/arch[/variant]`, a bare `arch` or a bare `os`, the first of a
       // comma-separated list
@@ -524,8 +527,9 @@ class AwsInvokeLocal {
         .trim()
         .toLowerCase()
         .split('/')
-      // an OS alone, such as `linux`, leaves the architecture to the daemon
-      if (parts.length > 1 || !DOCKER_OPERATING_SYSTEMS.has(parts[0])) {
+      if (parts.length === 1 && DOCKER_OPERATING_SYSTEMS.has(parts[0])) {
+        component = 'Client'
+      } else {
         const arch = parts.length === 1 ? parts[0] : parts[1]
         // Docker reads aarch64 as arm64 and x86_64 or x86-64 as amd64
         return hostArchitecture(DOCKER_ARCHITECTURE_ALIASES[arch] ?? arch)
@@ -535,7 +539,7 @@ class AwsInvokeLocal {
       const { stdoutBuffer } = await spawnExt('docker', [
         'version',
         '--format',
-        '{{.Server.Arch}}',
+        `{{.${component}.Arch}}`,
       ])
       const arch = stdoutBuffer.toString().trim()
       if (arch) return hostArchitecture(arch)

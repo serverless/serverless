@@ -359,9 +359,10 @@ const dependsOn = (template, fromId, targetId) => {
 }
 
 /**
- * Stops when a role shape names a role by Fn::GetAtt and that role depends
- * on the extension role, for example through a policy that names an
- * attached function: the extension role would then depend on itself.
+ * Stops when a role shape names a role through an intrinsic, such as
+ * Fn::GetAtt or Fn::Sub, and that role depends on the extension role, for
+ * example through a policy that names an attached function: the extension
+ * role would then depend on itself.
  */
 const checkRoleCycle = (
   template,
@@ -371,9 +372,12 @@ const checkRoleCycle = (
 ) => {
   const cyclic = new Map()
   for (const { name, role } of functions) {
-    const roleId = isPlainObject(role.value) ? getAttTarget(role.value) : null
-    if (!roleId || !dependsOn(template, roleId, logicalId)) continue
-    cyclic.set(roleId, [...(cyclic.get(roleId) ?? []), name])
+    // Fn::GetAtt, or a Ref or variable in another intrinsic such as Fn::Sub
+    for (const roleId of references(role.value)) {
+      if (!template.Resources[roleId]) continue
+      if (!dependsOn(template, roleId, logicalId)) continue
+      cyclic.set(roleId, [...(cyclic.get(roleId) ?? []), name])
+    }
   }
   if (cyclic.size === 0) return
   const [[roleId, names]] = cyclic
