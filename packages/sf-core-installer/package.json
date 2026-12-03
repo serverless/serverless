@@ -8,14 +8,16 @@
     "download.js",
     "postInstall.js",
     "proxy.js",
-    "run.js"
+    "run.js",
+    "trustedKeys.js",
+    "verify.js"
   ],
   "scripts": {
     "lint": "eslint",
     "lint:fix": "eslint --fix",
     "prettier": "prettier -c . --ignore-path ../../.prettierignore",
     "prettier:fix": "prettier -w . --ignore-path ../../.prettierignore",
-    "test": "node --test tests/binary.test.js tests/download.test.js tests/download-edge-cases.test.js tests/entrypoints.test.js",
+    "test": "node --test tests/binary.test.js tests/download.test.js tests/download-edge-cases.test.js tests/entrypoints.test.js tests/verify.test.js tests/trusted-keys.test.js",
     "test:e2e": "node --test tests/e2e/install.test.js",
     "postinstall": "node ./postInstall.js"
   },

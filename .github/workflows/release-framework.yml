@@ -386,6 +386,17 @@ jobs:
         run: |
           cd ../../
           npm ci
+      # The package must trust exactly the launcher's stable keys, in the
+      # launcher's order: a key in one list only would refuse launchers the
+      # other accepts.
+      - name: 'Check: Trusted Keys Match the Launcher'
+        run: node --test tests/trusted-keys.test.js
+      # The package installs only a launcher that verifies with its trusted
+      # keys, from launcher 1.0.0 on. This downloads and verifies the current
+      # launcher for every platform with the keys being published, so a
+      # package that new installs could not use is never published.
+      - name: 'Check: Launcher Verification Ready'
+        run: node scripts/check-launcher-ready.js
       - name: 'Release: NPM Publish'
         run: |
           npm publish

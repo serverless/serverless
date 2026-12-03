@@ -571,9 +571,14 @@ func TestConcurrentFirstRun_ThroughNpmWrapper(t *testing.T) {
 	}
 }
 
-// wrapperBinaryPath is where the npm wrapper keeps its launcher binary.
+// wrapperBinaryPath is where the npm wrapper keeps its launcher binary
+// (packages/sf-core-installer/binary.js: sls-<os>-<arch>-v1, .exe on Windows).
 func wrapperBinaryPath(wrapper string) string {
-	return filepath.Join(wrapper, "node_modules", ".bin", "serverless-"+runtime.GOOS+"-"+runtime.GOARCH+"-0.0.2")
+	name := "sls-" + runtime.GOOS + "-" + runtime.GOARCH + "-v1"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(wrapper, "node_modules", ".bin", name)
 }
 
 // setupNpmWrapper copies the npm package's wrapper (packages/sf-core-installer)
