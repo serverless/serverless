@@ -24,6 +24,7 @@
     "@aws-sdk/client-api-gateway": "3.1177.0",
     "@aws-sdk/client-apigatewayv2": "3.1177.0",
     "@aws-sdk/client-bedrock-agentcore": "3.1177.0",
+    "@aws-sdk/client-cloudextensions": "3.1180.0",
     "@aws-sdk/client-cloudformation": "3.1177.0",
     "@aws-sdk/client-cloudfront": "3.1177.0",
     "@aws-sdk/client-cloudwatch": "3.1177.0",

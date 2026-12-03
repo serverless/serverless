@@ -1,0 +1,194 @@
+service: sfc-cx-main
+frameworkVersion: '4'
+
+# No region: the deploy follows AWS_REGION, as the suite's checks do.
+provider:
+  name: aws
+  runtime: nodejs24.x
+  timeout: 30
+  environment:
+    PARAMETER_NAME: /${self:service}/${sls:stage}/greeting
+  ecr:
+    images:
+      reader:
+        path: ./image
+        # x86_64 on every build host, as a single-platform image: Lambda
+        # rejects an image index
+        platform: linux/amd64
+        provenance: 'false'
+  # Every function reads Parameter Store through the extension, with a role
+  # of the extension's own
+  cloudExtensions:
+    aws:parameterstore:
+      iam:
+        role:
+          statements:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+                - ssm:GetParameters
+              Resource: arn:aws:ssm:${aws:region}:${aws:accountId}:parameter/${self:service}/${sls:stage}/*
+
+package:
+  patterns:
+    - '!image/**'
+
+functions:
+  # The provider's profile <service>-<stage>: the readers below and the
+  # fillers, 21 functions in all, so the trust policy listing each function
+  # passes IAM's size limit and lists the function role instead
+  reader:
+    handler: src/reader.handler
+  arm:
+    handler: src/reader.handler
+    architecture: arm64
+  # The runtime comes from the Dockerfile, not from a layer
+  image:
+    image: reader
+  filler01WithALongNameForTrustSize: &filler
+    handler: src/filler.handler
+  filler02WithALongNameForTrustSize: *filler
+  filler03WithALongNameForTrustSize: *filler
+  filler04WithALongNameForTrustSize: *filler
+  filler05WithALongNameForTrustSize: *filler
+  filler06WithALongNameForTrustSize: *filler
+  filler07WithALongNameForTrustSize: *filler
+  filler08WithALongNameForTrustSize: *filler
+  filler09WithALongNameForTrustSize: *filler
+  filler10WithALongNameForTrustSize: *filler
+  filler11WithALongNameForTrustSize: *filler
+  filler12WithALongNameForTrustSize: *filler
+  filler13WithALongNameForTrustSize: *filler
+  filler14WithALongNameForTrustSize: *filler
+  filler15WithALongNameForTrustSize: *filler
+  filler16WithALongNameForTrustSize: *filler
+  filler17WithALongNameForTrustSize: *filler
+  filler18WithALongNameForTrustSize: *filler
+
+  # Both merge Secrets Manager and AppConfig into the provider's Parameter
+  # Store, so they share one profile. AppConfig calls AWS with an existing
+  # role.
+  secrets:
+    handler: src/secrets.handler
+    environment:
+      SECRET_ID: ${self:service}/${sls:stage}/probe
+    cloudExtensions: &secretsAndConfig
+      aws:secretsmanager:
+        settings:
+          security:
+            ssrfToken: sfc-cx-main-ssrf-token
+        iam:
+          role:
+            statements:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref ProbeSecret
+      aws:appconfig:
+        iam:
+          role: !GetAtt AppConfigReaderRole.Arn
+  config:
+    handler: src/appconfig.handler
+    environment:
+      APPCONFIG_APPLICATION: ${self:service}-${sls:stage}
+    cloudExtensions: *secretsAndConfig
+
+  # Pinned: a profile of its own, with the provider's iam
+  legacy:
+    handler: src/reader.handler
+    cloudExtensions:
+      aws:parameterstore:
+        version: 1.0.0
+
+  # A foreign function: it attaches the per-function roles service's
+  # profile, which trusts only roles named after that service and stage. That
+  # service deploys after this one.
+  foreign:
+    handler: src/reader.handler
+    environment:
+      PARAMETER_NAME: /sfc-cx-roles/${sls:stage}/greeting
+    cloudExtensions:
+      profile: sfc-cx-roles-${sls:stage}
+
+  # No extensions: no layer, no variable
+  plain:
+    handler: src/reader.handler
+    cloudExtensions: false
+
+resources:
+  Resources:
+    GreetingParameter:
+      Type: AWS::SSM::Parameter
+      Properties:
+        Name: /${self:service}/${sls:stage}/greeting
+        Type: String
+        Value: hello-from-parameter-store
+
+    ProbeSecret:
+      Type: AWS::SecretsManager::Secret
+      Properties:
+        Name: ${self:service}/${sls:stage}/probe
+        SecretString: hello-from-secrets-manager
+
+    AppConfigApplication:
+      Type: AWS::AppConfig::Application
+      Properties:
+        Name: ${self:service}-${sls:stage}
+    AppConfigEnvironment:
+      Type: AWS::AppConfig::Environment
+      Properties:
+        ApplicationId: !Ref AppConfigApplication
+        Name: test
+    AppConfigProfile:
+      Type: AWS::AppConfig::ConfigurationProfile
+      Properties:
+        ApplicationId: !Ref AppConfigApplication
+        Name: settings
+        LocationUri: hosted
+        Type: AWS.Freeform
+    AppConfigVersion:
+      Type: AWS::AppConfig::HostedConfigurationVersion
+      Properties:
+        ApplicationId: !Ref AppConfigApplication
+        ConfigurationProfileId: !Ref AppConfigProfile
+        ContentType: application/json
+        Content: '{"greeting":"hello-from-appconfig"}'
+    # No bake time, so the environment can be deleted right after the tests
+    AppConfigStrategy:
+      Type: AWS::AppConfig::DeploymentStrategy
+      Properties:
+        Name: ${self:service}-${sls:stage}
+        DeploymentDurationInMinutes: 0
+        FinalBakeTimeInMinutes: 0
+        GrowthFactor: 100
+        ReplicateTo: NONE
+    AppConfigDeployment:
+      Type: AWS::AppConfig::Deployment
+      Properties:
+        ApplicationId: !Ref AppConfigApplication
+        EnvironmentId: !Ref AppConfigEnvironment
+        ConfigurationProfileId: !Ref AppConfigProfile
+        ConfigurationVersion: !Ref AppConfigVersion
+        DeploymentStrategyId: !Ref AppConfigStrategy
+
+    # The existing role of the AppConfig extension: it trusts the service's
+    # default function role, as the docs show
+    AppConfigReaderRole:
+      Type: AWS::IAM::Role
+      Properties:
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                AWS: !GetAtt IamRoleLambdaExecution.Arn
+              Action: sts:AssumeRole
+        Policies:
+          - PolicyName: read-configuration
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - appconfig:StartConfigurationSession
+                    - appconfig:GetLatestConfiguration
+                  Resource: !Sub arn:${AWS::Partition}:appconfig:${AWS::Region}:${AWS::AccountId}:application/${AppConfigApplication}/*

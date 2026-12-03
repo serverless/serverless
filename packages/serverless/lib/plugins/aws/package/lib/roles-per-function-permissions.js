@@ -2,6 +2,7 @@ import _ from 'lodash'
 import resolveFileSystemType from '../../utils/resolve-file-system-type.js'
 import getStreamNameFromArn from '../../utils/get-stream-name-from-arn.js'
 import { grantWebAppLogGroups } from '../../web-apps/iam.js'
+import { getResolvedCloudExtensions } from '../../cloud-extensions/resolve.js'
 import {
   resolveOnFailureDestination,
   createOnFailureStatements,
@@ -543,6 +544,29 @@ function applyXrayPermissions({
   }
 }
 
+// A function attached to a Cloud Extensions profile: its runtime reads the
+// profile with the function's role. Lambda@Edge functions and functions with
+// cloudExtensions: false have no attachment.
+function applyCloudExtensionsPermissions({
+  functionName,
+  serverless,
+  policyStatements,
+}) {
+  const { attachments } = getResolvedCloudExtensions(serverless)
+  if (!attachments.has(functionName)) return
+
+  const stmt = {
+    Effect: 'Allow',
+    Action: ['cloudextensions:SyncState'],
+    Resource: ['*'],
+  }
+
+  const hasExisting = policyStatements.some((s) => _.isEqual(s, stmt))
+  if (!hasExisting) {
+    policyStatements.push(stmt)
+  }
+}
+
 function applyKmsPermissions({ functionObject, policyStatements, serverless }) {
   const configProvider = serverless.service.provider || {}
   let kmsKeyArn
@@ -727,6 +751,11 @@ export default function applyPerFunctionPermissions({
     functionObject,
     policyStatements,
     serverless,
+  })
+  applyCloudExtensionsPermissions({
+    functionName,
+    serverless,
+    policyStatements,
   })
   applyKmsPermissions({ functionObject, policyStatements, serverless })
   applyFileSystemPermissions({ functionObject, policyStatements })

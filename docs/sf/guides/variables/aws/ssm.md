@@ -24,6 +24,8 @@ keywords:
 
 A `${ssm:<parameter>}` variable reads a parameter from AWS Systems Manager Parameter Store, or a secret from AWS Secrets Manager through Parameter Store, while the Serverless Framework loads `serverless.yml`. Use it to keep secrets and per-environment settings out of `serverless.yml`.
 
+An `ssm` variable resolves once, at deploy time, and the value is written into the deployed configuration. To read the current value inside the function at run time, with a local cache, use [Cloud Extensions](../../../providers/aws/guide/cloud-extensions.md).
+
 The following `serverless.yml` reads the `/my-service/dev/db-host` parameter into an environment variable:
 
 ```yaml
@@ -210,3 +212,4 @@ If deployments in the same account and Region regularly reach the limit, enable 
 - [AWS variables and resolvers](./README.md): the account ID, Region and partition, and AWS resolver settings.
 - [Variables in serverless.yml](../README.md): syntax, defaults and the other variable sources.
 - [Read string variable values as boolean values](../README.md#read-string-variable-values-as-boolean-values): convert a `"true"` parameter to a boolean.
+- [Cloud Extensions](../../../providers/aws/guide/cloud-extensions.md): read Parameter Store, Secrets Manager and AppConfig values at run time through a local cache.

@@ -16,6 +16,7 @@ updates:
       - '/'
       - '/packages/framework-dist'
       - '/packages/sf-core-installer'
+      - '/packages/sf-core/tests/integration/cloud-extensions/fixture/main'
       - '/packages/sf-core/tests/integration/dev-mode/fixture-mcp'
       - '/packages/sf-core/tests/integration/esbuild/bundling-on/fixture'
       - '/packages/sf-core/tests/integration/esbuild/js-config/fixture'
@@ -262,6 +263,7 @@ updates:
       - '/packages/sf-core/tests/integration/sandboxes/fixture/app'
       - '/packages/sf-core/tests/integration/managed-instances-gpu/fixture'
       - '/packages/sf-core/tests/integration/customer-managed-runtime-prerequisite'
+      - '/packages/sf-core/tests/integration/cloud-extensions/fixture/main/image'
     schedule:
       interval: 'monthly'
     # Docker image tags take only default-days, not the semver cooldowns

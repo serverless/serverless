@@ -1,0 +1,78 @@
+service: sfc-cx-roles
+frameworkVersion: '4'
+
+# No region: the deploy follows AWS_REGION, as the suite's checks do.
+provider:
+  name: aws
+  runtime: nodejs24.x
+  timeout: 30
+  iam:
+    role:
+      mode: perFunction
+  environment:
+    PARAMETER_NAME: /${self:service}/${sls:stage}/greeting
+  cloudExtensions:
+    aws:parameterstore:
+      iam:
+        role:
+          statements:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+                - ssm:GetParameters
+              Resource: arn:aws:ssm:${aws:region}:${aws:accountId}:parameter/${self:service}/${sls:stage}/*
+
+functions:
+  # The provider's profile <service>-<stage>: 22 functions, each with its own
+  # role, so neither the functions nor their roles fit IAM's trust policy
+  # limit, and the trust matches the roles by the pattern
+  # role/<service>-<stage>-*
+  reader:
+    handler: src/reader.handler
+  filler01WithALongRoleName: &filler
+    handler: src/filler.handler
+  filler02WithALongRoleName: *filler
+  filler03WithALongRoleName: *filler
+  filler04WithALongRoleName: *filler
+  filler05WithALongRoleName: *filler
+  filler06WithALongRoleName: *filler
+  filler07WithALongRoleName: *filler
+  filler08WithALongRoleName: *filler
+  filler09WithALongRoleName: *filler
+  filler10WithALongRoleName: *filler
+  filler11WithALongRoleName: *filler
+  filler12WithALongRoleName: *filler
+  filler13WithALongRoleName: *filler
+  filler14WithALongRoleName: *filler
+  filler15WithALongRoleName: *filler
+  filler16WithALongRoleName: *filler
+  filler17WithALongRoleName: *filler
+  filler18WithALongRoleName: *filler
+  filler19WithALongRoleName: *filler
+  filler20WithALongRoleName: *filler
+  filler21WithALongRoleName: *filler
+
+  # Attaches the provider's profile by name: its role, too, matches the
+  # pattern, so it reads like reader does
+  attached:
+    handler: src/reader.handler
+    cloudExtensions:
+      profile: ${self:service}-${sls:stage}
+
+  # A foreign function: it attaches the main service's profile, which trusts
+  # only the main service's function role
+  foreign:
+    handler: src/reader.handler
+    environment:
+      PARAMETER_NAME: /sfc-cx-main/${sls:stage}/greeting
+    cloudExtensions:
+      profile: sfc-cx-main-${sls:stage}
+
+resources:
+  Resources:
+    GreetingParameter:
+      Type: AWS::SSM::Parameter
+      Properties:
+        Name: /${self:service}/${sls:stage}/greeting
+        Type: String
+        Value: hello-from-per-function-roles

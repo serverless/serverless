@@ -20,6 +20,7 @@ import fileExists from '../../../utils/fs/file-exists.js'
 import resolveCfImportValue from '../utils/resolve-cf-import-value.js'
 import resolveCfRefValue from '../utils/resolve-cf-ref-value.js'
 import importEsm from '../../../utils/import-esm.js'
+import { withHostRuntimeLayer } from '../cloud-extensions/layer.js'
 import { log, progress, writeText } from '@serverless/util'
 import { setTimeout } from 'timers/promises'
 
@@ -495,17 +496,25 @@ class AwsInvokeLocal {
     return spawnExt('docker', ['pull', imageUri])
   }
 
+  // The function's layers for the container. The container runs this
+  // machine's architecture, so a Cloud Extensions runtime layer for another
+  // architecture becomes the one for this machine.
+  async getDockerLayers() {
+    return withHostRuntimeLayer(
+      this.options.functionObj.layers ||
+        this.serverless.service.provider.layers ||
+        [],
+      { provider: this.provider },
+    )
+  }
+
   async getLayerPaths() {
     const layers = _.mapKeys(this.serverless.service.layers, (value, key) =>
       this.provider.naming.getLambdaLayerLogicalId(key),
     )
 
     return Promise.all(
-      (
-        this.options.functionObj.layers ||
-        this.serverless.service.provider.layers ||
-        []
-      ).map(async (layer) => {
+      (await this.getDockerLayers()).map(async (layer) => {
         const layerProgress = progress.get(`layer:${layer}`)
         if (layer.Ref) {
           const targetLayer = layers[layer.Ref]

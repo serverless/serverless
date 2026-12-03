@@ -47,6 +47,7 @@ import { buildCommandState } from './state-utils.js'
 import { buildSandboxesAnalytics } from '@serverless/framework/lib/plugins/aws/sandboxes/analytics.js'
 import { buildMcpAnalytics } from '@serverless/framework/lib/plugins/aws/mcp/analytics.js'
 import { buildWebAppsAnalytics } from '@serverless/framework/lib/plugins/aws/web-apps/analytics.js'
+import { buildCloudExtensionsAnalytics } from '@serverless/framework/lib/plugins/aws/cloud-extensions/analytics.js'
 import { isCustomerManagedRuntime } from '@serverless/framework/lib/plugins/aws/lib/customer-managed-runtime.js'
 import { buildProvisionedPollersAnalytics } from '@serverless/framework/lib/plugins/aws/package/compile/events/lib/provisioned-pollers-analytics.js'
 import { Deployment } from '../platform/deployments.js'
@@ -520,6 +521,14 @@ export class TraditionalRunner extends Runner {
       // `{ webApps: <block> }` otherwise. The service directory lets it apply
       // esbuild's selection rules to each web app's entry.
       ...buildWebAppsAnalytics(this.config, serviceDir),
+      // Cloud Extensions config-shape block, same contract as the web apps
+      // one: total (never throws), `{}` when no function is attached,
+      // `{ cloudExtensions: <block> }` otherwise. The compiled template gives
+      // the trust shape of each extension role the Framework creates.
+      ...buildCloudExtensionsAnalytics(
+        this.config,
+        this.compiledCloudFormationTemplate,
+      ),
     }
 
     // plugins

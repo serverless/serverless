@@ -1,0 +1,11 @@
+{
+  "name": "sfc-cx-main",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aws-crypto/sha256-js": "^5.2.0",
+    "@aws-sdk/client-secrets-manager": "3.1177.0",
+    "@aws-sdk/client-ssm": "3.1177.0",
+    "@smithy/signature-v4": "5.7.5"
+  }
+}

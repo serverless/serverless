@@ -140,10 +140,12 @@ functions:
 
 `provider.layers` sets layers for every function. A function's own `layers` replaces `provider.layers` for that function; the two lists are not merged.
 
+A function attached to [Cloud Extensions](./cloud-extensions.md) also gets the Cloud Extensions runtime layer, added after its own layers. That layer counts toward Lambda's limit of 5 layers per function, so such a function can list at most 4 layers of its own.
+
 ```yaml
 provider:
   name: aws
-  runtime: python3.14
+  runtime: python3.15
   layers:
     - arn:aws:lambda:us-east-1:123456789012:layer:mylayer1:1
     - arn:aws:lambda:us-east-1:123456789012:layer:mylayer2:3

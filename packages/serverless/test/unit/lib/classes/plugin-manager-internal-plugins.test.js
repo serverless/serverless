@@ -13,6 +13,8 @@ const { default: AwsLogsSandbox } =
   await import('../../../../lib/plugins/aws/logs-sandbox.js')
 const { default: AwsLogsWebApp } =
   await import('../../../../lib/plugins/aws/logs-web-app.js')
+const { default: AwsCloudExtensions } =
+  await import('../../../../lib/plugins/aws/cloud-extensions/index.js')
 
 /**
  * The duplicate-plugin check rejects a plugin when an already loaded plugin
@@ -50,6 +52,13 @@ describe('PluginManager: internal plugins', () => {
       .map((plugin) => plugin.constructor)
     for (const Plugin of [AwsLogs, AwsLogsAgent, AwsLogsSandbox, AwsLogsWebApp])
       expect(classes).toContain(Plugin)
+  })
+
+  it('loads the Cloud Extensions plugin', () => {
+    const classes = serverless.pluginManager
+      .getPlugins()
+      .map((plugin) => plugin.constructor)
+    expect(classes).toContain(AwsCloudExtensions)
   })
 
   it('has no plugin that is an instance of another plugin class', () => {

@@ -36,6 +36,7 @@ function buildContext({
   const serverless = {
     service: {
       service,
+      getServiceName: () => service,
       provider,
       functions,
       webApps,
@@ -70,6 +71,7 @@ function buildContext({
   }
   awsProvider.naming = { provider: awsProvider }
   Object.assign(awsProvider.naming, naming)
+  serverless.getProvider = () => awsProvider
 
   // Seed the global IAM role resource (normally produced by
   // mergeIamTemplates before createRolesPerFunction runs) and a Lambda
@@ -607,5 +609,104 @@ describe('createRolesPerFunction - web apps', () => {
     expect(() => ctx.createRolesPerFunction()).toThrow(
       /Web app "api" was predicted to receive a dedicated IAM role/,
     )
+  })
+})
+
+describe('createRolesPerFunction - Cloud Extensions', () => {
+  const syncState = {
+    Effect: 'Allow',
+    Action: ['cloudextensions:SyncState'],
+    Resource: ['*'],
+  }
+  const parameterStore = { 'aws:parameterstore': { approve: ['read'] } }
+  const userStatement = {
+    Effect: 'Allow',
+    Action: ['s3:GetObject'],
+    Resource: ['arn:aws:s3:::my-bucket/*'],
+  }
+
+  const roleStatements = (provider, resources, functionName) =>
+    resources[
+      provider.naming.getNormalizedFunctionName(functionName) +
+        provider.naming.getRoleLogicalId()
+    ]?.Properties.Policies[0].PolicyDocument.Statement
+
+  const syncStateCount = (statements) =>
+    statements.filter((statement) =>
+      JSON.stringify(statement).includes('cloudextensions:'),
+    ).length
+
+  test('grants SyncState once on the dedicated role of a function with its own iam.role', () => {
+    const { ctx, provider, resources } = buildContext({
+      providerOverrides: { cloudExtensions: parameterStore },
+      functions: {
+        api: {
+          name: 'my-service-dev-api',
+          handler: 'h.h',
+          iam: { role: { statements: [userStatement] } },
+        },
+      },
+    })
+
+    ctx.createRolesPerFunction()
+
+    const statements = roleStatements(provider, resources, 'api')
+    expect(statements).toContainEqual(syncState)
+    expect(statements).toContainEqual(userStatement)
+    expect(syncStateCount(statements)).toBe(1)
+  })
+
+  test('grants SyncState once on each attached function role in perFunction mode', () => {
+    const { ctx, provider, resources } = buildContext({
+      providerOverrides: {
+        cloudExtensions: parameterStore,
+        iam: { role: { mode: 'perFunction', statements: [userStatement] } },
+      },
+      functions: {
+        api: { name: 'my-service-dev-api', handler: 'h.h' },
+        attached: {
+          name: 'my-service-dev-attached',
+          handler: 'h.h',
+          cloudExtensions: { profile: 'platform-shared' },
+        },
+        nightly: {
+          name: 'my-service-dev-nightly',
+          handler: 'h.h',
+          cloudExtensions: false,
+        },
+      },
+    })
+
+    ctx.createRolesPerFunction()
+
+    for (const functionName of ['api', 'attached']) {
+      const statements = roleStatements(provider, resources, functionName)
+      expect(statements).toContainEqual(syncState)
+      expect(syncStateCount(statements)).toBe(1)
+    }
+    const nightly = roleStatements(provider, resources, 'nightly')
+    expect(nightly).toContainEqual(userStatement)
+    expect(syncStateCount(nightly)).toBe(0)
+  })
+
+  test('adds no SyncState to roles from the serverless-iam-roles-per-function plugin', () => {
+    class ServerlessIamPerFunctionPlugin {}
+    const { ctx, resources } = buildContext({
+      providerOverrides: { cloudExtensions: parameterStore },
+      functions: {
+        api: {
+          name: 'my-service-dev-api',
+          handler: 'h.h',
+          iamRoleStatements: [userStatement],
+        },
+      },
+      plugins: [new ServerlessIamPerFunctionPlugin()],
+    })
+    const before = structuredClone(resources)
+
+    ctx.handlePerFunctionRolesFinalizeHook()
+
+    expect(resources).toEqual(before)
+    expect(JSON.stringify(resources)).not.toContain('cloudextensions:')
   })
 })

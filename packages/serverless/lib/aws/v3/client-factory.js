@@ -4,6 +4,7 @@ import { shouldS3Accelerate } from '../s3-acceleration.js'
 import * as S3 from '@aws-sdk/client-s3'
 import * as STS from '@aws-sdk/client-sts'
 import * as ECR from '@aws-sdk/client-ecr'
+import * as CloudExtensions from '@aws-sdk/client-cloudextensions'
 import * as CloudFormationNS from '@aws-sdk/client-cloudformation'
 import * as CloudWatch from '@aws-sdk/client-cloudwatch'
 import * as CloudWatchLogs from '@aws-sdk/client-cloudwatch-logs'
@@ -19,6 +20,7 @@ const nsByService = {
   S3,
   STS,
   ECR,
+  CloudExtensions,
   CloudFormation: CloudFormationNS,
   CloudWatch,
   CloudWatchLogs,

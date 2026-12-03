@@ -14,6 +14,7 @@
     "test:simple:nodejs": "NODE_OPTIONS=\"$NODE_OPTIONS --experimental-vm-modules\" NODE_NO_WARNINGS=1 jest tests/integration/simple-nodejs/**",
     "test:sandboxes": "NODE_OPTIONS=\"$NODE_OPTIONS --experimental-vm-modules\" NODE_NO_WARNINGS=1 jest tests/integration/sandboxes/**",
     "test:web-apps": "cross-env NODE_OPTIONS=\"$NODE_OPTIONS --experimental-vm-modules\" NODE_NO_WARNINGS=1 jest tests/integration/web-apps/",
+    "test:cloud-extensions": "cross-env NODE_OPTIONS=\"$NODE_OPTIONS --experimental-vm-modules\" NODE_NO_WARNINGS=1 jest tests/integration/cloud-extensions/",
     "test:durable": "cross-env NODE_OPTIONS=\"$NODE_OPTIONS --experimental-vm-modules\" NODE_NO_WARNINGS=1 jest tests/integration/durable/",
     "test:customer-managed-runtimes": "cross-env NODE_OPTIONS=\"$NODE_OPTIONS --experimental-vm-modules\" NODE_NO_WARNINGS=1 jest tests/integration/customer-managed-runtimes/",
     "test:simple:python": "NODE_OPTIONS=\"$NODE_OPTIONS --experimental-vm-modules\" NODE_NO_WARNINGS=1 jest tests/integration/simple-python/**",
@@ -48,6 +49,7 @@
   },
   "author": "Serverless Inc.",
   "devDependencies": {
+    "@aws-sdk/client-cloudextensions": "3.1180.0",
     "@aws-sdk/client-cloudwatch-logs": "3.1177.0",
     "@aws-sdk/client-ecr": "3.1177.0",
     "@aws-sdk/client-iam": "3.1177.0",

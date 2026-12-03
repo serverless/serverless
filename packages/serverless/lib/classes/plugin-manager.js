@@ -79,6 +79,7 @@ import pluginEsbuild from '../plugins/esbuild/index.js'
 import pluginAwsAlerts from '../plugins/aws/alerts/index.js'
 import pluginAwsDomains from '../plugins/aws/domains/index.js'
 import pluginAxiom from '../plugins/observability/axiom/index.js'
+import pluginAwsCloudExtensions from '../plugins/aws/cloud-extensions/index.js'
 import pluginPythonRequirements from '../plugins/python/index.js'
 import pluginAwsAppsync from '../plugins/aws/appsync/index.js'
 import pluginAwsBedrockAgentcore from '../plugins/aws/bedrock-agentcore/index.js'
@@ -154,6 +155,7 @@ const internalPlugins = [
   pluginAwsInvokeLocal,
   pluginEsbuild,
   pluginAxiom,
+  pluginAwsCloudExtensions,
   pluginAwsAlerts,
   pluginAwsDomains,
   pluginPythonRequirements,

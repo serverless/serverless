@@ -21,7 +21,7 @@ Snippets show alternative forms of a key after a comment marked `OR`. One form o
 The sections:
 
 - [Root properties](#root-properties), [stages](#stages), [parameters](#parameters) and [dotenv files](#dotenv-files)
-- [Provider](#provider): [general settings](#general-settings), [function defaults](#general-aws-lambda-settings), [deployment bucket](#deployment-bucket), [HTTP API](#api-gateway-v2-http-api), [REST API](#api-gateway-v1-rest-api), [ALB](#alb), [ECR](#docker-image-deployments-in-ecr), [CloudFront](#cloudfront), [IAM](#iam-permissions), [VPC](#vpc), [logs](#logs), [S3 buckets](#s3-buckets) and [capacity providers](#capacity-providers)
+- [Provider](#provider): [general settings](#general-settings), [function defaults](#general-aws-lambda-settings), [deployment bucket](#deployment-bucket), [HTTP API](#api-gateway-v2-http-api), [REST API](#api-gateway-v1-rest-api), [ALB](#alb), [ECR](#docker-image-deployments-in-ecr), [CloudFront](#cloudfront), [IAM](#iam-permissions), [VPC](#vpc), [logs](#logs), [S3 buckets](#s3-buckets), [capacity providers](#capacity-providers) and [Cloud Extensions](#cloud-extensions)
 - [Package](#package), [functions](#aws-lambda-functions) and [events](#aws-lambda-events)
 - [Layers](#function-layers), [sandboxes](#aws-lambda-microvms-sandboxes), [web apps](#web-apps-lambda-web-functions), [MCP servers](#mcp-servers), [AI agents](#ai-agents) and [AppSync](#appsync)
 - [Built-in features configured under `custom`](#built-in-features-configured-under-custom) and [AWS resources](#aws-resources)
@@ -1059,6 +1059,38 @@ provider:
           - subnet-12345678
 ```
 
+### Cloud Extensions
+
+The `provider.cloudExtensions` settings attach AWS Systems Manager Cloud Extensions to every function, so a function reads Parameter Store, Secrets Manager and AppConfig values through a local cache. A function's own `cloudExtensions` merges into these by extension ID. See [Cloud Extensions](./cloud-extensions.md):
+
+```yml
+provider:
+  cloudExtensions:
+    # Extension ID: <namespace>:<name>. Each key adds one extension to the provider's set (profile <service>-<stage>)
+    aws:parameterstore:
+      # Version range (follows new releases) or exact version (pinned) (default: AWS's, the newest major version)
+      version: 1.x.x
+      # Capabilities to approve, sent exactly as listed (default: the capabilities the matching release requires)
+      approve:
+        - parameterStoreRead
+      # Extension settings, passed to the profile entry as written. Optional
+      settings: {}
+      # Role the extension calls AWS with (default: the function's role)
+      iam:
+        # An object: a role the Framework creates. Also takes managedPolicies, permissionsBoundary, path, name, tags
+        # OR an existing role: an ARN, a logical ID in resources, or Fn::GetAtt, Fn::ImportValue or Fn::Sub
+        role:
+          statements:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: arn:aws:ssm:us-east-1:123456789012:parameter/myapp/*
+    # {}, or no value, uses the defaults; valid only for extensions without required settings
+    # (aws:secretsmanager requires settings.security.ssrfToken)
+    aws:appconfig: {}
+    # OR attach an existing profile by name, ID or CloudFormation reference (not with extension IDs)
+    # profile: platform-shared
+```
+
 ## Package
 
 The `package` settings control how `serverless package` and `serverless deploy` [package the service's code into zip files](./packaging.md); a function's own `package` settings refine them:
@@ -1246,9 +1278,14 @@ functions:
       artifact: path/to/my-artifact.zip
       # Package this function as its own zip (default: false)
       individually: true
-    # Lambda layer ARNs or references; replace provider.layers, up to 5. Optional
+    # Lambda layer ARNs or references; replace provider.layers, up to 5 (4 with Cloud Extensions). Optional
     layers:
       - arn:aws:lambda:us-east-1:123456789012:layer:LayerName:1
+    # Cloud Extensions of this function, merged into provider.cloudExtensions by extension ID (see provider.cloudExtensions)
+    # false: no extensions for this function. Only false is allowed on a function with a cloudFront event
+    cloudExtensions:
+      # false for one extension ID drops that inherited extension
+      aws:appconfig: false
     # X-Ray tracing: 'Active' or 'PassThrough' (default: provider.tracing.lambda)
     tracing: Active
     # Publish a version on each deployment (default: provider.versionFunctions); durableConfig requires versioning

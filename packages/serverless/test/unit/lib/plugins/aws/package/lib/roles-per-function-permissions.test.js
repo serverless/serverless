@@ -1257,3 +1257,187 @@ describe('applyPerFunctionPermissions - Kafka on-failure destinations', () => {
     )
   })
 })
+
+describe('applyPerFunctionPermissions - Cloud Extensions', () => {
+  const syncState = {
+    Effect: 'Allow',
+    Action: ['cloudextensions:SyncState'],
+    Resource: ['*'],
+  }
+  const parameterStore = { 'aws:parameterstore': { approve: ['read'] } }
+  const provider = {
+    naming: { getLogGroupName: (name) => `/aws/lambda/${name}` },
+    getLogGroupClass: () => undefined,
+    getStage: () => 'dev',
+  }
+  const functionIamRole = () => ({
+    Properties: {
+      ManagedPolicyArns: [],
+      AssumeRolePolicyDocument: {
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: ['lambda.amazonaws.com'] },
+            Action: ['sts:AssumeRole'],
+          },
+        ],
+      },
+    },
+  })
+
+  /**
+   * The statements a function's role gets in a service with the given
+   * provider extensions and functions.
+   */
+  const statementsFor = ({
+    cloudExtensions,
+    functions,
+    functionName,
+    policyStatements = [],
+    webFunctionName,
+  }) => {
+    const serverless = {
+      service: {
+        getServiceName: () => 'myapp',
+        provider: { cloudExtensions },
+        functions,
+        getFunction: (name) => functions[name],
+      },
+      getProvider: () => provider,
+    }
+    applyPerFunctionPermissions({
+      functionName,
+      functionObject: functions[functionName] ?? { name: 'myapp-dev-web' },
+      functionIamRole: functionIamRole(),
+      policyStatements,
+      serverless,
+      provider,
+      webFunctionName,
+    })
+    return policyStatements
+  }
+
+  const syncStateCount = (statements) =>
+    statements.filter((statement) =>
+      JSON.stringify(statement).includes('cloudextensions:'),
+    ).length
+
+  it('grants SyncState to a function using the provider extensions', () => {
+    const statements = statementsFor({
+      cloudExtensions: parameterStore,
+      functions: { api: { name: 'myapp-dev-api' } },
+      functionName: 'api',
+    })
+    expect(statements).toContainEqual(syncState)
+    expect(syncStateCount(statements)).toBe(1)
+  })
+
+  it('grants SyncState to a function with its own extensions', () => {
+    const statements = statementsFor({
+      functions: {
+        api: { name: 'myapp-dev-api', cloudExtensions: parameterStore },
+      },
+      functionName: 'api',
+    })
+    expect(statements).toContainEqual(syncState)
+  })
+
+  it('grants SyncState to a function attaching an existing profile', () => {
+    const statements = statementsFor({
+      functions: {
+        api: {
+          name: 'myapp-dev-api',
+          cloudExtensions: { profile: 'platform-shared' },
+        },
+      },
+      functionName: 'api',
+    })
+    expect(statements).toContainEqual(syncState)
+  })
+
+  it('grants SyncState to every function the provider profile attaches', () => {
+    const statements = statementsFor({
+      cloudExtensions: { profile: 'platform-shared' },
+      functions: { api: { name: 'myapp-dev-api' } },
+      functionName: 'api',
+    })
+    expect(statements).toContainEqual(syncState)
+  })
+
+  it('adds SyncState once when the role already has it', () => {
+    const statements = statementsFor({
+      cloudExtensions: parameterStore,
+      functions: { api: { name: 'myapp-dev-api' } },
+      functionName: 'api',
+      // The log statement takes the first place
+      policyStatements: [{}, { ...syncState }],
+    })
+    expect(syncStateCount(statements)).toBe(1)
+  })
+
+  it('never grants sts:AssumeRole', () => {
+    const statements = statementsFor({
+      cloudExtensions: parameterStore,
+      functions: { api: { name: 'myapp-dev-api' } },
+      functionName: 'api',
+    })
+    expect(JSON.stringify(statements)).not.toContain('sts:AssumeRole')
+  })
+
+  it('grants nothing to a function with cloudExtensions: false', () => {
+    const statements = statementsFor({
+      cloudExtensions: parameterStore,
+      functions: {
+        api: { name: 'myapp-dev-api' },
+        nightly: { name: 'myapp-dev-nightly', cloudExtensions: false },
+      },
+      functionName: 'nightly',
+    })
+    expect(syncStateCount(statements)).toBe(0)
+  })
+
+  it('grants nothing to a Lambda@Edge function', () => {
+    const statements = statementsFor({
+      cloudExtensions: parameterStore,
+      functions: {
+        edge: {
+          name: 'myapp-dev-edge',
+          events: [{ cloudFront: { eventType: 'viewer-request' } }],
+        },
+      },
+      functionName: 'edge',
+    })
+    expect(syncStateCount(statements)).toBe(0)
+  })
+
+  it('grants nothing to a function of a service without Cloud Extensions', () => {
+    const statements = statementsFor({
+      functions: { api: { name: 'myapp-dev-api' } },
+      functionName: 'api',
+    })
+    expect(syncStateCount(statements)).toBe(0)
+  })
+
+  it('grants nothing for AWS_CLOUDEXTENSIONS_PROFILE alone', () => {
+    const statements = statementsFor({
+      functions: {
+        api: {
+          name: 'myapp-dev-api',
+          environment: { AWS_CLOUDEXTENSIONS_PROFILE: 'platform-shared' },
+        },
+      },
+      functionName: 'api',
+    })
+    expect(syncStateCount(statements)).toBe(0)
+  })
+
+  it('grants nothing to a web app role', () => {
+    const statements = statementsFor({
+      cloudExtensions: parameterStore,
+      functions: { api: { name: 'myapp-dev-api' } },
+      functionName: 'web',
+      webFunctionName: 'myapp-dev-web',
+    })
+    expect(syncStateCount(statements)).toBe(0)
+  })
+})
