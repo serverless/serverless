@@ -137,7 +137,7 @@ If the build or Windows signing job fails, re-run the release: nothing was uploa
   - The last signed versions list this launcher verified (`sequence`, `supportedVersions`, `blockedVersions`), and `keyId`, the key that verified it, in one file. A list whose key this launcher does not trust is ignored.
   - Used to resolve the latest supported version or a best match for ranges when fresh (see throttling below), and when the install host cannot be reached. Its `sequence` is the newest list this machine has verified; an older list is refused, and is never written over this one, even by a launcher that verified it while another launcher was writing a newer one.
 - `~/.serverless/binaries/versions-verified.json.lock`
-  - Lock file that lets one launcher at a time replace `versions-verified.json`. A launcher that cannot get it within 5 seconds uses the list it verified without caching it. Never deleted.
+  - Lock file that lets one launcher at a time replace `versions-verified.json`. A launcher that cannot get it within 5 seconds uses the list it verified without caching it, and the next command checks the host again. Never deleted.
 - `~/.serverless/binaries/versions.json`
   - The unsigned versions index that launchers released before verification cache. This launcher reads it only when it has no verified list yet and the install host cannot be reached, does not serve the signed list (any status other than 200), or serves one that does not verify (with a warning).
 - `~/.serverless/releases/<version>/`

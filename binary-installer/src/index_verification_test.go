@@ -415,10 +415,10 @@ func TestWritingAnOlderListKeepsTheNewerCachedOne(t *testing.T) {
 	path := verifiedCachePath()
 	newer := &verify.Index{Sequence: 43, SupportedVersions: []string{"4.48.0", "4.49.0"}}
 	older := &verify.Index{Sequence: 42, SupportedVersions: []string{"4.48.0"}}
-	if got := writeVerifiedCache(path, newer, h.key.ID, keys); got.Sequence != 43 {
+	if got, _ := writeVerifiedCache(path, newer, h.key.ID, keys); got.Sequence != 43 {
 		t.Fatalf("got list %d", got.Sequence)
 	}
-	if got := writeVerifiedCache(path, older, h.key.ID, keys); got.Sequence != 43 {
+	if got, cached := writeVerifiedCache(path, older, h.key.ID, keys); got.Sequence != 43 || !cached {
 		t.Fatalf("returned list %d, want the newer cached 43", got.Sequence)
 	}
 	if got := readVerifiedCache(path, keys); got == nil || got.Sequence != 43 {
@@ -465,12 +465,43 @@ func TestABusyCacheLockLeavesTheCacheToItsHolder(t *testing.T) {
 		t.Fatal("the test could not take the cache lock")
 	}
 	defer unlock()
-	got := writeVerifiedCache(path, &verify.Index{Sequence: 42, SupportedVersions: []string{"4.48.0"}}, h.key.ID, keys)
-	if got.Sequence != 42 {
-		t.Fatalf("returned list %d, want the verified list 42", got.Sequence)
+	got, cached := writeVerifiedCache(path, &verify.Index{Sequence: 42, SupportedVersions: []string{"4.48.0"}}, h.key.ID, keys)
+	if got.Sequence != 42 || cached {
+		t.Fatalf("returned list %d (cached %v), want the verified list 42, not cached", got.Sequence, cached)
 	}
 	if cached := readVerifiedCache(path, keys); cached == nil || cached.Sequence != 41 {
 		t.Fatalf("cached %v, want list 41 left for the lock holder", cached)
+	}
+}
+
+// A list fetched while another launcher holds the cache lock is used but not
+// cached, so it does not count as the day's check: the next command asks the
+// host again instead of reusing the older cached list for a day.
+func TestAListThatWasNotCachedIsFetchedAgain(t *testing.T) {
+	h := newIndexHost(t)
+	prevPoll, prevWait := cacheLockPollInterval, cacheLockWaitTimeout
+	cacheLockPollInterval, cacheLockWaitTimeout = time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { cacheLockPollInterval, cacheLockWaitTimeout = prevPoll, prevWait })
+	h.publish(t, 41, "4.47.0")
+	if _, err := getVerifiedVersionsFile(h.ts.URL, false); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(t, 42, "4.47.0", "4.48.0")
+	unlock, busy := lockVerifiedCache(verifiedCachePath())
+	if busy {
+		t.Fatal("the test could not take the cache lock")
+	}
+	vf, err := getVerifiedVersionsFile(h.ts.URL, true)
+	unlock()
+	if err != nil || strings.Join(vf.SupportedVersions, ",") != "4.47.0,4.48.0" {
+		t.Fatalf("got %v, %v; want list 42", vf, err)
+	}
+	vf, err = getVerifiedVersionsFile(h.ts.URL, false)
+	if err != nil || strings.Join(vf.SupportedVersions, ",") != "4.47.0,4.48.0" {
+		t.Fatalf("next command got %v, %v; want list 42 fetched again, not the cached 41", vf, err)
+	}
+	if cached := readVerifiedCache(verifiedCachePath(), []verify.Key{h.key}); cached == nil || cached.Sequence != 42 {
+		t.Fatalf("cached %v, want list 42", cached)
 	}
 }
 

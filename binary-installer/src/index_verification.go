@@ -120,8 +120,15 @@ func getVerifiedVersionsFile(baseURL string, force bool) (*metadata.VersionsFile
 	defer cancel()
 	index, _, keyID, err := verify.FetchIndex(ctx, &http.Client{Timeout: time.Minute}, baseURL, keys, minSequence)
 	if err == nil {
-		index = writeVerifiedCache(path, index, keyID, keys)
-		markChecked()
+		index, cachedNow := writeVerifiedCache(path, index, keyID, keys)
+		// A list that could not be cached does not count as the day's check,
+		// and clears an earlier one: the next command asks again rather than
+		// reusing an older cached list.
+		if cachedNow {
+			markChecked()
+		} else {
+			_ = os.Remove(indexCheckedPath())
+		}
 		// This runs at most once a day, so it also clears a killed install's
 		// leftovers on a machine that never installs another release.
 		if homeDir, err := os.UserHomeDir(); err == nil {
@@ -295,31 +302,33 @@ func lockVerifiedCache(path string) (unlock func(), busy bool) {
 // is kept. The cached list number never goes down while the key that set it
 // is trusted. When another launcher holds the cache lock too long, index is
 // used without caching it, so a newer list that launcher writes is kept.
-func writeVerifiedCache(path string, index *verify.Index, keyID string, keys []verify.Key) *verify.Index {
+// cached is true when the returned list is the one in the cache.
+func writeVerifiedCache(path string, index *verify.Index, keyID string, keys []verify.Key) (_ *verify.Index, cached bool) {
 	dir := filepath.Dir(path)
 	_ = os.MkdirAll(dir, 0o755)
 	unlock, busy := lockVerifiedCache(path)
 	defer unlock()
 	if current := readVerifiedCache(path, keys); current != nil && current.Sequence > index.Sequence {
-		return current
+		return current, true
 	}
 	if busy {
-		return index
+		return index, false
 	}
 	body, err := json.MarshalIndent(verifiedCache{KeyID: keyID, Index: *index}, "", "  ")
 	if err != nil {
-		return index
+		return index, false
 	}
 	// A temporary file of its own, so launchers writing at the same time
 	// never rename each other's partial file into place.
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return index
+		return index, false
 	}
 	_, werr := tmp.Write(append(body, '\n'))
 	cerr := tmp.Close()
 	if werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
 		_ = os.Remove(tmp.Name())
+		return index, false
 	}
-	return index
+	return index, true
 }
