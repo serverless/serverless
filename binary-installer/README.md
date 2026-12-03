@@ -61,10 +61,12 @@ The release runs when someone starts the "Release: Binary Installer" workflow fr
 
 While the sign job waits for approval, the five versioned builds are already on the install host, the Windows one already Authenticode-signed, and nothing points to them yet: `latest.txt`, `install.sh` and the unversioned builds still serve the previous launcher. These are the exact files users will get (signing only adds the `.sha256` and signature files next to them), so test them before approving. Start each check from the root of a `main` checkout (it reads `binary-installer/VERSION`), with Node.js installed. Each run uses an empty home directory, so nothing cached from an earlier launcher is used.
 
-- [ ] **macOS and Linux**, on each OS and architecture you can (`darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`):
+- [ ] **macOS and Linux**, on each OS and architecture you can (`darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`); the commands pick the build for the machine they run on:
 
   ```bash
-  v=$(cat binary-installer/VERSION); build=serverless-$v-darwin-arm64
+  v=$(cat binary-installer/VERSION)
+  os=$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+  build=serverless-$v-$os-$arch
   cd "$(mktemp -d)"
   curl -fsSLo serverless "https://install.serverless.com/installer-builds/$build" && chmod +x serverless
   export HOME=$(mktemp -d)

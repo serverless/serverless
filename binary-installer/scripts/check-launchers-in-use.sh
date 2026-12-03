@@ -101,8 +101,11 @@ fi
 # The first launcher that verifies its updates, updating to the latest one:
 # serverless update must replace it with the versioned build latest.txt names.
 # This runs once a launcher newer than the first one is published. Before the
-# first launcher release the host answers 403 or 404; any other answer that
-# does not name a version fails the check.
+# first launcher release the host answers 403 or 404, and this check is
+# skipped. Once a launcher is published, the build users download verifies its
+# updates, so a 403 or 404 already fails the current launcher's update check
+# above (it warns that the launcher was not updated). Any other answer that
+# does not name a version fails here.
 signed_from=1.0.0
 latest_status=$(curl -sS --retry 3 -o "$work/latest.txt" -w '%{http_code}' "$host/installer-builds/latest.txt" 2> /dev/null) || latest_status=000
 # Trim only surrounding whitespace, as the launcher does.
@@ -110,7 +113,7 @@ latest=$(cat "$work/latest.txt" 2> /dev/null) || latest=
 latest=${latest#"${latest%%[![:space:]]*}"}
 latest=${latest%"${latest##*[![:space:]]}"}
 if [ "$latest_status" = 403 ] || [ "$latest_status" = 404 ]; then
-  echo "skipped: $host/installer-builds/latest.txt returned HTTP $latest_status: no launcher is published yet, so an update between launchers that verify updates is not checked yet"
+  echo "skipped: $host/installer-builds/latest.txt returned HTTP $latest_status, so an update between launchers that verify updates is not checked (expected only before the first launcher release; afterwards the current launcher's update check fails on it)"
 elif [ "$latest_status" != 200 ] || ! [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   fail "$host/installer-builds/latest.txt returned HTTP $latest_status and does not name a launcher version: ${latest:0:80}"
 elif [ "$latest" != "$signed_from" ]; then
