@@ -637,7 +637,7 @@ Functions with a `capacityProvider` ([Managed Instances](./managed-instances.md)
 
 `serverless dev` and `serverless invoke local` run your handler on your machine, where no runtime listens on port 5333. With `--docker`, `serverless invoke local` packages the service first, so the container gets the runtime layer and the variable, with your local AWS credentials instead of the function's role:
 
-- The container runs your machine's architecture, so it gets the runtime layer for that architecture, whatever the function's `architecture`: an arm64 function runs with the x86_64 runtime on an x86_64 machine.
+- The container runs the Docker daemon's architecture, so it gets the runtime layer for that architecture, whatever the function's `architecture`: an arm64 function runs with the x86_64 runtime on an x86_64 daemon. The daemon is usually your machine; with a remote `DOCKER_HOST`, it is that host. If the daemon doesn't report its architecture, the Framework uses your machine's.
 - An extension role the Framework creates trusts only calls from the service's Lambda functions, so reads through an extension with `iam` can't assume it there, and the code gets `InternalFailure: Error connecting to the service` ([Troubleshooting Cloud Extensions](./cloud-extensions-troubleshooting.md#error-connecting-to-the-service)).
 - Behind a proxy that inspects TLS traffic, the runtime in the container can't reach AWS until it trusts the proxy's certificate authority ([Troubleshooting Cloud Extensions](./cloud-extensions-troubleshooting.md#the-runtime-couldnt-retrieve-its-profile)).
 

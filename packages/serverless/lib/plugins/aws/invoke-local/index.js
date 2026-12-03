@@ -20,7 +20,10 @@ import fileExists from '../../../utils/fs/file-exists.js'
 import resolveCfImportValue from '../utils/resolve-cf-import-value.js'
 import resolveCfRefValue from '../utils/resolve-cf-ref-value.js'
 import importEsm from '../../../utils/import-esm.js'
-import { withHostRuntimeLayer } from '../cloud-extensions/layer.js'
+import {
+  hostArchitecture,
+  withHostRuntimeLayer,
+} from '../cloud-extensions/layer.js'
 import { log, progress, writeText } from '@serverless/util'
 import { setTimeout } from 'timers/promises'
 
@@ -496,15 +499,36 @@ class AwsInvokeLocal {
     return spawnExt('docker', ['pull', imageUri])
   }
 
-  // The function's layers for the container. The container runs this
-  // machine's architecture, so a Cloud Extensions runtime layer for another
-  // architecture becomes the one for this machine.
+  // The container runs the Docker daemon's architecture, which can differ
+  // from this machine's (a remote DOCKER_HOST or a VM of another
+  // architecture), as for sandboxes in `serverless dev`. Falls back to this
+  // machine's when the daemon doesn't say.
+  async getDockerArchitecture() {
+    try {
+      const { stdoutBuffer } = await spawnExt('docker', [
+        'version',
+        '--format',
+        '{{.Server.Arch}}',
+      ])
+      const arch = stdoutBuffer.toString().trim()
+      if (arch) return hostArchitecture(arch)
+    } catch {
+      // the daemon check reports an unreachable daemon
+    }
+    return hostArchitecture()
+  }
+
+  // The function's layers for the container: a Cloud Extensions runtime
+  // layer for another architecture becomes the one for the container's.
   async getDockerLayers() {
     return withHostRuntimeLayer(
       this.options.functionObj.layers ||
         this.serverless.service.provider.layers ||
         [],
-      { provider: this.provider },
+      {
+        provider: this.provider,
+        architecture: await this.getDockerArchitecture(),
+      },
     )
   }
 

@@ -72,12 +72,13 @@ export const createLayerResolver = (provider) => {
 }
 
 /**
- * @param {string} [arch] - Node's name for it, `os.arch()` by default
- * @returns {'x86_64' | 'arm64' | null} this machine's architecture as Lambda
- *   names it, null for one Lambda doesn't run
+ * @param {string} [arch] - Node's (`x64`) or Docker's (`amd64`) name for it,
+ *   this machine's (`os.arch()`) by default
+ * @returns {'x86_64' | 'arm64' | null} the architecture as Lambda names it,
+ *   null for one Lambda doesn't run
  */
 export const hostArchitecture = (arch = os.arch()) =>
-  ({ x64: 'x86_64', arm64: 'arm64' })[arch] ?? null
+  ({ x64: 'x86_64', amd64: 'x86_64', arm64: 'arm64' })[arch] ?? null
 
 /**
  * The layers a local container runs a function with: a Cloud Extensions

@@ -163,6 +163,12 @@ describe('Cloud Extensions runtime layer for a local container', () => {
     expect(hostArchitecture('ia32')).toBeNull()
   })
 
+  it("names Docker's architecture as Lambda does", () => {
+    expect(hostArchitecture('amd64')).toBe('x86_64')
+    expect(hostArchitecture('arm64')).toBe('arm64')
+    expect(hostArchitecture('s390x')).toBeNull()
+  })
+
   it.each([
     ['x86_64', 'arm64', LIVE_X86],
     ['arm64', 'x86_64', LIVE_ARM],
