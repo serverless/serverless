@@ -79,6 +79,7 @@ While the sign job waits for approval, the five versioned builds are already on 
 
   ```powershell
   $v = Get-Content binary-installer\VERSION
+  Set-Location (New-Item -ItemType Directory "$env:TEMP\launcher-check-$(Get-Random)").FullName
   Invoke-WebRequest "https://install.serverless.com/installer-builds/serverless-$v-windows-amd64" -OutFile serverless.exe
   Get-AuthenticodeSignature .\serverless.exe | Format-List Status, SignerCertificate
   $env:USERPROFILE = (New-Item -ItemType Directory "$env:TEMP\launcher-check-$(Get-Random)").FullName
