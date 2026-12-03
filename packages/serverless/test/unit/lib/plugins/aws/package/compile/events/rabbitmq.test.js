@@ -10,7 +10,12 @@ jest.unstable_mockModule('@serverless/util', () => ({
   progress: { get: jest.fn() },
   style: { aside: jest.fn() },
   writeText: jest.fn(),
-  ServerlessError: class ServerlessError extends Error {},
+  ServerlessError: class ServerlessError extends Error {
+    constructor(message, code) {
+      super(message)
+      this.code = code
+    }
+  },
   ServerlessErrorCodes: { INVALID_CONFIG: 'INVALID_CONFIG' },
   addProxyToAwsClient: jest.fn((client) => client),
   stringToSafeColor: jest.fn((str) => str),
@@ -356,6 +361,69 @@ describe('AwsCompileRabbitMQEvents', () => {
       // 'second' has no per-function IAM config: it still shares the global role
       expect(allResources).toContain(brokerArn)
       expect(allResources).toContain(basicAuthArn)
+    })
+    describe('function timeout', () => {
+      const compileWithTimeout = ({ timeout, providerTimeout } = {}) => {
+        if (providerTimeout !== undefined) {
+          awsCompileRabbitMQEvents.serverless.service.provider.timeout =
+            providerTimeout
+        }
+        awsCompileRabbitMQEvents.serverless.service.functions = {
+          worker: {
+            ...(timeout !== undefined && { timeout }),
+            events: [{ rabbitmq: { queue, arn: brokerArn, basicAuthArn } }],
+          },
+        }
+        awsCompileRabbitMQEvents.compileRabbitMQEvents()
+      }
+
+      it('should allow a timeout of 900 seconds', () => {
+        expect(() => compileWithTimeout({ timeout: 900 })).not.toThrow()
+      })
+
+      it('should reject a timeout above 900 seconds', () => {
+        expect(() => compileWithTimeout({ timeout: 1800 })).toThrow(
+          expect.objectContaining({
+            code: 'LAMBDA_MQ_TIMEOUT_TOO_LONG',
+            message:
+              'Function "worker" has a timeout of 1800 seconds, and Lambda allows at most 900 seconds for functions with "rabbitmq" events. Set its timeout to 900 or less.',
+          }),
+        )
+      })
+
+      it('should reject a provider.timeout above 900 seconds', () => {
+        expect(() => compileWithTimeout({ providerTimeout: 901 })).toThrow(
+          expect.objectContaining({ code: 'LAMBDA_MQ_TIMEOUT_TOO_LONG' }),
+        )
+      })
+
+      it('should reject 901 seconds on a Managed Instances function', () => {
+        awsCompileRabbitMQEvents.serverless.service.functions = {
+          worker: {
+            timeout: 901,
+            capacityProvider: 'default',
+            events: [{ rabbitmq: { queue, arn: brokerArn, basicAuthArn } }],
+          },
+        }
+        expect(() => awsCompileRabbitMQEvents.compileRabbitMQEvents()).toThrow(
+          expect.objectContaining({ code: 'LAMBDA_MQ_TIMEOUT_TOO_LONG' }),
+        )
+      })
+
+      it('should not check functions without rabbitmq events', () => {
+        awsCompileRabbitMQEvents.serverless.service.functions = {
+          other: { timeout: 5400, events: [{ schedule: 'rate(1 minute)' }] },
+        }
+        expect(() =>
+          awsCompileRabbitMQEvents.compileRabbitMQEvents(),
+        ).not.toThrow()
+      })
+
+      it('should pass a timeout that is not a number through unchanged', () => {
+        expect(() =>
+          compileWithTimeout({ timeout: { Ref: 'TimeoutParameter' } }),
+        ).not.toThrow()
+      })
     })
   })
 })

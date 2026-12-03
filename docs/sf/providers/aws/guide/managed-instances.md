@@ -241,6 +241,53 @@ functions:
 - `memoryPerVCpu` sets the ratio of GiB to vCPUs, `2`, `4` or `8`. The environment's vCPUs are its memory divided by that ratio, so this function gets 8 GiB and 2 vCPUs. An environment has at least 1 vCPU, so `memorySize` must be at least `memoryPerVCpu` × 1024. Without `memoryPerVCpu`, Lambda's default ratio applies; set it when you need a known number of vCPUs. Python functions often need a ratio of 4 or 8.
 - `maxConcurrency` caps the concurrent requests of one execution environment, whatever its vCPUs: here 32 for 2 vCPUs. Without it, Lambda's default grows with the vCPUs: 64 per vCPU for Node.js, 32 for Java and .NET, 16 for Python. Lower it for functions that use much memory and little CPU; AWS suggests at most 64 per vCPU ([scaling](https://docs.aws.amazon.com/lambda/latest/dg/lambda-managed-instances-scaling.html)).
 
+## Run long-running functions
+
+A Managed Instances function's `timeout` can be up to 5400 seconds (90 minutes), three times the 1800-second limit of standard functions. The longer limit covers asynchronous invocations and event source mappings, such as `sqs`, `stream`, `kafka` and `msk` events; asynchronous invocations come from `sns`, `s3`, `eventBridge` and `schedule` events, among others. This `serverless.yml` runs an SQS worker for up to 90 minutes per batch:
+
+```yaml
+# serverless.yml
+service: my-service
+
+provider:
+  name: aws
+  runtime: nodejs26.x
+  region: us-east-1
+  vpc:
+    subnetIds:
+      - subnet-0a1b2c3d4e5f60718
+      - subnet-0f1e2d3c4b5a69788
+    securityGroupIds:
+      - sg-0123456789abcdef0
+
+functions:
+  report:
+    handler: report.handler
+    timeout: 5400
+    capacityProvider: default
+    events:
+      - sqs:
+          arn: !GetAtt ReportJobs.Arn
+          batchSize: 1
+
+resources:
+  Resources:
+    ReportJobs:
+      Type: AWS::SQS::Queue
+      Properties:
+        VisibilityTimeout: 32400
+```
+
+The `report` function and its queue follow these limits:
+
+- **Queue visibility timeout**: Lambda rejects an `sqs` event whose queue has a visibility timeout shorter than the function's `timeout`. AWS recommends six times the function's `timeout` plus `maximumBatchingWindow`, here 32400 seconds, so that Lambda can retry a throttled batch ([configuring an SQS event source](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html)). With batches of more than one message, report [partial batch failures](../events/sqs.md#partial-batch-failures) so that a late failure doesn't send finished messages back to the queue.
+- **Synchronous invocations** stop at 1800 seconds whatever the function's `timeout`: `http`, `httpApi`, `url`, `alb` and `websocket` events, and `serverless invoke`, wait for at most 30 minutes. A function that serves both kinds of caller can keep `timeout: 5400`.
+- **Amazon MQ**: a function with an `activemq` or `rabbitmq` event accepts at most 900 seconds ([ActiveMQ](../events/activemq.md#function-timeout), [RabbitMQ](../events/rabbitmq.md#function-timeout)).
+- **Kafka**: a `kafka` or `msk` event source mapping that Lambda created before November 19, 2026 without [provisioned mode](../events/kafka.md#provisioned-mode) stays limited to 14 minutes; turn on provisioned mode or create a new mapping to use a longer `timeout` ([AWS announcement](https://aws.amazon.com/blogs/compute/announcing-30-minute-timeout-for-on-demand-aws-lambda-event-functions/)).
+- **Remaining time**: Lambda fails the invocation when the timeout passes, but the code of a Managed Instances function keeps running. Check `context.getRemainingTimeInMillis()` and stop, or save progress, before it reaches zero ([invoke timeouts](https://docs.aws.amazon.com/lambda/latest/dg/lambda-managed-instances-execution-environment.html#lambda-managed-instances-invoke-timeouts)).
+
+For work longer than 90 minutes, split it into steps with [durable functions](./functions.md#durable-functions), where `durableConfig.executionTimeout` limits the whole execution and `timeout` each invocation.
+
 ## Run functions on GPUs
 
 GPU functions run on Amazon EC2 G-series instances with NVIDIA GPUs, for model inference, media processing, rendering and other parallel computation, using what AWS calls [GPU-accelerated Event Functions](https://docs.aws.amazon.com/lambda/latest/dg/lambda-managed-instances-gpu.html). A GPU function needs three things: a container image, a capacity provider whose `allowedInstanceTypes` lists only GPU instance types, and `capacityProvider.gpu.memory`, the GPU memory the function needs.
@@ -494,6 +541,7 @@ The function's `memorySize` defaults to 2048 when neither the function nor `prov
 - The function's own `vpc` and `provider.vpc` don't apply to it.
 - `fileSystemConfig` isn't available.
 - `serverless dev` leaves the function running in AWS instead of on your machine.
+- `timeout` can be up to 5400 seconds, for asynchronous and event source mapping invocations ([long-running functions](#run-long-running-functions)).
 - With `gpu`, `ephemeralStorageSize` can be up to 32768 MB.
 
 ## Limits and behavior
@@ -625,6 +673,16 @@ Capacity provider "gpu" runs functions with a GPU ("infer") and without one ("ap
 ```
 
 Fix: give the non-GPU functions their own capacity provider.
+
+### `Timeout of 3600 seconds of function "api" exceeds the limit of 1800 seconds for functions without capacityProvider...`
+
+```text
+Timeout of 3600 seconds of function "api" exceeds the limit of 1800 seconds for functions without capacityProvider. Up to 5400 seconds is available to Managed Instances functions, for asynchronous and event source mapping invocations.
+```
+
+The function has no `capacityProvider`, and its `timeout` is above 1800 seconds. When the message says `(from provider.timeout)`, the function inherits `provider.timeout`.
+
+Fix: set the function's own `timeout` to 1800 or less, or run it on a capacity provider with `capacityProvider`.
 
 ### `Ephemeral storage of 20480 MB for function "worker" exceeds the limit of 10240 MB...`
 

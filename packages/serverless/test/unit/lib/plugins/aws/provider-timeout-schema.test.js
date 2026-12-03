@@ -1,6 +1,7 @@
 /**
- * `provider.timeout` and `functions.<fn>.timeout` follow the Lambda function timeout limit,
- * 1 to 1800 seconds, validated against the real schema.
+ * `provider.timeout` and `functions.<fn>.timeout` accept 1 to 5400 seconds, the largest Lambda
+ * function timeout (Managed Instances functions), validated against the real schema. The lower
+ * limit for functions without `capacityProvider` is enforced by the function compiler.
  */
 
 import { jest } from '@jest/globals'
@@ -77,30 +78,31 @@ const warningsFor = async ({ providerKeys = {}, functionKeys = {} } = {}) => {
 describe('Lambda function timeout in the serverless.yml schema', () => {
   jest.setTimeout(60_000)
 
-  test('functions.<fn>.timeout accepts 1 to 1800 seconds', async () => {
+  test('functions.<fn>.timeout accepts 1 to 5400 seconds', async () => {
     expect(await warningsFor({ functionKeys: { timeout: 1 } })).toEqual([])
     expect(await warningsFor({ functionKeys: { timeout: 1800 } })).toEqual([])
+    expect(await warningsFor({ functionKeys: { timeout: 5400 } })).toEqual([])
   })
 
-  test('provider.timeout accepts up to 1800 seconds', async () => {
-    expect(await warningsFor({ providerKeys: { timeout: 1800 } })).toEqual([])
+  test('provider.timeout accepts up to 5400 seconds', async () => {
+    expect(await warningsFor({ providerKeys: { timeout: 5400 } })).toEqual([])
   })
 
-  test('a timeout above 1800 seconds gets a schema warning', async () => {
+  test('a timeout above 5400 seconds gets a schema warning', async () => {
     const functionWarnings = await warningsFor({
-      functionKeys: { timeout: 1801 },
+      functionKeys: { timeout: 5401 },
     })
     expect(functionWarnings).toHaveLength(1)
     expect(functionWarnings[0]).toContain(
-      "at 'functions.hello.timeout': must be <= 1800",
+      "at 'functions.hello.timeout': must be <= 5400",
     )
 
     const providerWarnings = await warningsFor({
-      providerKeys: { timeout: 1801 },
+      providerKeys: { timeout: 5401 },
     })
     expect(providerWarnings).toHaveLength(1)
     expect(providerWarnings[0]).toContain(
-      "at 'provider.timeout': must be <= 1800",
+      "at 'provider.timeout': must be <= 5400",
     )
   })
 

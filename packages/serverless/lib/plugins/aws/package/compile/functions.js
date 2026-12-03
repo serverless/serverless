@@ -11,6 +11,7 @@ import resolveFileSystemType from '../../utils/resolve-file-system-type.js'
 import { LOG_GROUP_CLASSES } from '../../lib/naming.js'
 import { log, ServerlessError } from '@serverless/util'
 import usesDedicatedPerFunctionRole from '../lib/uses-dedicated-per-function-role.js'
+import { assertStandardFunctionTimeout } from '../lib/function-timeout.js'
 import { resolveExecutionRoleRef } from '../../lib/execution-role.js'
 import { warnDeprecatedRuntimes } from '../lib/runtime-deprecation.js'
 import { resolveLogLevels } from '../../lib/log-levels.js'
@@ -325,9 +326,11 @@ class AwsCompileFunctions {
     }
 
     functionObject.memory = effectiveMemory
-    if (!functionObject.timeout) {
-      functionObject.timeout = this.serverless.service.provider.timeout || 6
-    }
+    functionObject.timeout = assertStandardFunctionTimeout({
+      functionName,
+      functionObject,
+      provider: this.serverless.service.provider,
+    })
 
     let artifactFilePath
 

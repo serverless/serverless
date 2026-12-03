@@ -4,6 +4,7 @@ import path from 'path'
 import fs from 'fs'
 import wait from 'timers-ext/promise/sleep.js'
 import validate from './lib/validate.js'
+import { assertStandardFunctionTimeout } from './package/lib/function-timeout.js'
 import filesize from '../../utils/filesize.js'
 import ServerlessError from '../../serverless-error.js'
 import {
@@ -54,6 +55,9 @@ class AwsDeployFunction {
         this.checkIfFunctionChangesBetweenImageAndHandler()
         // Before any code is uploaded, so a refused switch changes nothing
         this.checkCustomerManagedRuntimeSwitch()
+        // Before any code is uploaded: Lambda would refuse the timeout only
+        // after the new code is live
+        this.checkFunctionTimeout()
       },
 
       'before:deploy:function:packageFunction': () =>
@@ -75,6 +79,14 @@ class AwsDeployFunction {
         await this.serverless.pluginManager.spawn('aws:common:cleanupTempDir')
       },
     }
+  }
+
+  checkFunctionTimeout() {
+    assertStandardFunctionTimeout({
+      functionName: this.options.function,
+      functionObject: this.options.functionObj,
+      provider: this.serverless.service.provider,
+    })
   }
 
   async checkIfFunctionExists() {

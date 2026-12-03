@@ -701,6 +701,73 @@ describe('AwsCompileFunctions', () => {
       })
     })
 
+    describe('timeout', () => {
+      const compileTimeout = async (functionKeys, providerTimeout) => {
+        if (providerTimeout !== undefined) {
+          awsCompileFunctions.serverless.service.provider.timeout =
+            providerTimeout
+        }
+        awsCompileFunctions.serverless.service.functions = {
+          func: { handler: 'handler', name: 'func', ...functionKeys },
+        }
+        await awsCompileFunctions.compileFunctions()
+        return awsCompileFunctions.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources.FuncLambdaFunction
+          .Properties
+      }
+
+      it('should allow a timeout of 5400 seconds with a capacity provider', async () => {
+        const props = await compileTimeout({
+          timeout: 5400,
+          capacityProvider: 'my-provider',
+        })
+        expect(props.Timeout).toBe(5400)
+      })
+
+      it('should allow a provider.timeout of 5400 seconds with a capacity provider', async () => {
+        const props = await compileTimeout(
+          { capacityProvider: 'my-provider' },
+          5400,
+        )
+        expect(props.Timeout).toBe(5400)
+      })
+
+      it('should allow 5400 seconds with the object form of capacityProvider', async () => {
+        const props = await compileTimeout({
+          timeout: 5400,
+          capacityProvider: { name: 'my-provider', maxConcurrency: 10 },
+        })
+        expect(props.Timeout).toBe(5400)
+      })
+
+      it('should allow a timeout of 1800 seconds without a capacity provider', async () => {
+        const props = await compileTimeout({ timeout: 1800 })
+        expect(props.Timeout).toBe(1800)
+      })
+
+      it('should limit the timeout to 1800 seconds without a capacity provider', async () => {
+        await expect(compileTimeout({ timeout: 3600 })).rejects.toMatchObject({
+          code: 'LAMBDA_INVALID_TIMEOUT',
+          message:
+            'Timeout of 3600 seconds of function "func" exceeds the limit of 1800 seconds for functions without capacityProvider. Up to 5400 seconds is available to Managed Instances functions, for asynchronous and event source mapping invocations.',
+        })
+      })
+
+      it('should name provider.timeout when the timeout is inherited', async () => {
+        await expect(compileTimeout({}, 1801)).rejects.toMatchObject({
+          code: 'LAMBDA_INVALID_TIMEOUT',
+          message:
+            'Timeout of 1801 seconds (from provider.timeout) of function "func" exceeds the limit of 1800 seconds for functions without capacityProvider. Up to 5400 seconds is available to Managed Instances functions, for asynchronous and event source mapping invocations.',
+        })
+      })
+
+      it('should pass a timeout that is not a number through unchanged', async () => {
+        const timeout = { Ref: 'TimeoutParameter' }
+        const props = await compileTimeout({ timeout })
+        expect(props.Timeout).toEqual(timeout)
+      })
+    })
+
     it('should throw if non-managed function exceeds memory limit', async () => {
       awsCompileFunctions.serverless.service.functions = {
         func: {

@@ -135,6 +135,16 @@ functions:
 
 For the pattern syntax, see [Event filtering with Amazon MQ event sources](https://docs.aws.amazon.com/lambda/latest/dg/with-mq-filtering.html).
 
+## Function timeout
+
+A function with a `rabbitmq` event can have a `timeout` of at most 900 seconds (15 minutes), on standard and [Managed Instances](../guide/managed-instances.md) functions alike: Lambda rejects an Amazon MQ event source mapping for a function with a longer timeout. AWS recommends 840 seconds or less, so that the event source mapping can handle function errors and retries ([Using Lambda with Amazon MQ](https://docs.aws.amazon.com/lambda/latest/dg/with-mq.html)). A longer `timeout`, set on the function or inherited from `provider.timeout`, stops packaging with this error:
+
+```text
+Function "compute" has a timeout of 1800 seconds, and Lambda allows at most 900 seconds for functions with "rabbitmq" events. Set its timeout to 900 or less.
+```
+
+To fix it, set the function's own `timeout` to 900 or less.
+
 ## Concurrency
 
 Lambda runs at most one execution environment at a time for each `rabbitmq` event source mapping. Reserved or provisioned concurrency on the function doesn't raise this limit; to raise it, contact AWS Support with the event source mapping's UUID and Region. See [Using Lambda with Amazon MQ](https://docs.aws.amazon.com/lambda/latest/dg/with-mq.html#services-mq-configure).

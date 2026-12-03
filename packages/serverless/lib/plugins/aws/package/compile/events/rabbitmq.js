@@ -1,6 +1,7 @@
 import _ from 'lodash'
 import resolveLambdaTarget from '../../../utils/resolve-lambda-target.js'
 import usesDedicatedPerFunctionRole from '../../lib/uses-dedicated-per-function-role.js'
+import { assertAmazonMQFunctionTimeout } from '../../lib/function-timeout.js'
 
 class AwsCompileRabbitMQEvents {
   constructor(serverless) {
@@ -117,6 +118,14 @@ rabbitmq:
       functionObj.events.forEach((event) => {
         if (!event.rabbitmq) return
 
+        if (!hasMQEvent) {
+          assertAmazonMQFunctionTimeout({
+            functionName,
+            functionObject: functionObj,
+            provider: this.serverless.service.provider,
+            eventType: 'rabbitmq',
+          })
+        }
         hasMQEvent = true
         const {
           basicAuthArn,

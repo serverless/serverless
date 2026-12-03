@@ -1,5 +1,6 @@
 import resolveLambdaTarget from '../../../utils/resolve-lambda-target.js'
 import usesDedicatedPerFunctionRole from '../../lib/uses-dedicated-per-function-role.js'
+import { assertAmazonMQFunctionTimeout } from '../../lib/function-timeout.js'
 import _ from 'lodash'
 
 class AwsCompileActiveMQEvents {
@@ -113,6 +114,14 @@ activemq:
       functionObj.events.forEach((event) => {
         if (!event.activemq) return
 
+        if (!hasMQEvent) {
+          assertAmazonMQFunctionTimeout({
+            functionName,
+            functionObject: functionObj,
+            provider: this.serverless.service.provider,
+            eventType: 'activemq',
+          })
+        }
         hasMQEvent = true
         const {
           basicAuthArn,
