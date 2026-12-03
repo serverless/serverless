@@ -229,6 +229,10 @@ updates:
       semver-major-days: 30
       semver-minor-days: 7
       semver-patch-days: 3
+    ignore:
+      - dependency-name: 'python-dateutil'
+        # botocore pins python-dateutil < 3.0.0, so v3+ can't resolve
+        versions: ['>= 3.0.0']
     groups:
       python-fixtures:
         patterns:
