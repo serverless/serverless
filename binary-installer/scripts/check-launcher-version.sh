@@ -42,6 +42,10 @@ case "$status" in
     ;;
   *) fail "$base/installer-builds/latest.txt returned HTTP $status." ;;
 esac
+# Bash drops NUL bytes when it reads a file into a variable, which could join
+# a malformed answer into a version, so an answer holding one is refused.
+tr -d '\000' < "$body" | cmp -s - "$body" ||
+  fail "$base/installer-builds/latest.txt does not name a launcher version."
 # Trim surrounding whitespace only, as the launcher does (strings.TrimSpace),
 # so a value split across lines does not pass as a version.
 published=$(cat "$body")

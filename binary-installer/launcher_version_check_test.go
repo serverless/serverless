@@ -45,6 +45,7 @@ func TestLauncherVersionCheck(t *testing.T) {
 		{"pointer with inner whitespace", "1.0.1", 200, "1.0. 0\n", false, "does not name a launcher version", "false"},
 		{"pointer with surrounding whitespace", "1.0.1", 200, "  1.0.0 \r\n", true, "after 1.0.0", "false"},
 		{"pointer split across lines", "1.0.1", 200, "1.0.\n0\n", false, "does not name a launcher version", "false"},
+		{"pointer holding a NUL byte", "1.0.1", 200, "1.0.\x000\n", false, "does not name a launcher version", "false"},
 		{"patch raised", "1.0.1", 200, "1.0.0\n", true, "after 1.0.0", "false"},
 		{"minor raised, patch lower", "1.1.0", 200, "1.0.9\n", true, "after 1.0.9", "false"},
 		{"numeric, not text, order", "1.10.0", 200, "1.9.0", true, "after 1.9.0", "false"},

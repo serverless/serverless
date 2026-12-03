@@ -502,6 +502,18 @@ describe('launcher release signing', () => {
     })
   })
 
+  // The version check reads latest.txt through the CDN, so the CDN must not
+  // serve an earlier copy of it.
+  test('publishes latest.txt so the CDN checks it on every read', async () => {
+    const { jobs } = await load('release-binary-installer.yml')
+    const pointer = jobs['publish-installer-binary'].steps.find(
+      ({ name }) => name === 'Release: Latest Version Pointer',
+    )
+    expect(pointer.run).toContain(
+      's3://install.serverless.com/installer-builds/latest.txt --content-type text/plain --cache-control no-cache',
+    )
+  })
+
   test('runs one launcher release at a time without cancelling one', async () => {
     const workflow = await load('release-binary-installer.yml')
     expect(workflow.concurrency).toEqual({

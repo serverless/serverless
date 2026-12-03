@@ -285,13 +285,15 @@ jobs:
             aws s3 cp "$build" "s3://install.serverless.com/installer-builds/serverless-${name#serverless-$VERSION-}"
           done
       # Uploaded last: from here on, the npm package and serverless update
-      # install this version.
+      # install this version. no-cache makes the CDN check the bucket on every
+      # read, so the version check of the next release (or of a re-run) reads
+      # the launcher published last, even before the invalidation below ends.
       - name: 'Release: Latest Version Pointer'
         env:
           VERSION: ${{ needs.release-installer-binary.outputs.version }}
         run: |
           echo "$VERSION" > latest.txt
-          aws s3 cp latest.txt s3://install.serverless.com/installer-builds/latest.txt --content-type text/plain
+          aws s3 cp latest.txt s3://install.serverless.com/installer-builds/latest.txt --content-type text/plain --cache-control no-cache
       - name: 'Release: Invalidate Cache'
         run: |
           aws cloudfront create-invalidation --distribution-id E3OEL4OJF1G5FG --paths "/install.sh" "/installer-builds/*"

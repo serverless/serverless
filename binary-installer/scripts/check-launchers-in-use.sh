@@ -108,8 +108,13 @@ fi
 # does not name a version fails here.
 signed_from=1.0.0
 latest_status=$(curl -sS --retry 3 -o "$work/latest.txt" -w '%{http_code}' "$host/installer-builds/latest.txt" 2> /dev/null) || latest_status=000
-# Trim only surrounding whitespace, as the launcher does.
-latest=$(cat "$work/latest.txt" 2> /dev/null) || latest=
+# Trim only surrounding whitespace, as the launcher does. Bash drops NUL bytes
+# when it reads a file into a variable, so an answer holding one is refused.
+if [ -f "$work/latest.txt" ] && ! tr -d '\000' < "$work/latest.txt" | cmp -s - "$work/latest.txt"; then
+  latest="(an answer holding a NUL byte)"
+else
+  latest=$(cat "$work/latest.txt" 2> /dev/null) || latest=
+fi
 latest=${latest#"${latest%%[![:space:]]*}"}
 latest=${latest%"${latest##*[![:space:]]}"}
 if [ "$latest_status" = 403 ] || [ "$latest_status" = 404 ]; then
