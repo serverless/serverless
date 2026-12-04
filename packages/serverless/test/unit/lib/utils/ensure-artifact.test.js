@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals'
+import crypto from 'crypto'
 import fs from 'fs'
 import fsp from 'fs/promises'
 import os from 'os'
@@ -120,5 +121,32 @@ describe('ensureArtifact', () => {
     )
 
     expect(renamedCachePath).not.toBe(releasedCachePath)
+  })
+
+  it('rebuilds an artifact cached by an earlier build of the same sources', async () => {
+    const source = await writeSource('earlier-build', {
+      'handler.js': 'earlier build handler',
+    })
+    // Earlier builds keyed the cache by the source hash alone
+    const content = await fsp.readFile(path.join(source, 'handler.js'))
+    const earlierKey = crypto
+      .createHash('sha256')
+      .update(`handler.js\0${content.length}\0`)
+      .update(content)
+      .digest('hex')
+    const earlierCachePath = path.join(
+      homeDir,
+      '.serverless/artifacts',
+      earlierKey,
+    )
+    await fsp.mkdir(earlierCachePath, { recursive: true })
+    await fsp.writeFile(path.join(earlierCachePath, 'artifact.txt'), 'stale')
+    const generate = generateFrom(source)
+
+    const cachePath = await ensureArtifact('artifact.txt', source, generate)
+
+    expect(cachePath).not.toBe(earlierCachePath)
+    expect(generate).toHaveBeenCalledTimes(1)
+    expect(await readArtifact(cachePath)).toBe('earlier build handler')
   })
 })
