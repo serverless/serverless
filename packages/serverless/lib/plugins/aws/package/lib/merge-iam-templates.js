@@ -160,7 +160,6 @@ export default {
     let hasOneOrMoreCanonicallyNamedFunctions = false
     const disableLogsCanonicallyNamedFunctions = []
     const allowedLogGroups = []
-    let skippedDedicatedLogContributions = false
 
     // Ensure policies for functions with custom name resolution
     this.serverless.service.getAllFunctions().forEach((functionName) => {
@@ -209,8 +208,6 @@ export default {
               `:log-group:${customFunctionNamelogGroupsPrefix}:*:*`,
           })
           allowedLogGroups.push(customFunctionNamelogGroupsPrefix)
-        } else {
-          skippedDedicatedLogContributions = true
         }
       }
     })
@@ -231,7 +228,6 @@ export default {
           awsProvider: this.provider,
         })
       ) {
-        skippedDedicatedLogContributions = true
         continue
       }
       grantWebAppLogGroups(
@@ -270,12 +266,13 @@ export default {
     }
 
     if (
-      skippedDedicatedLogContributions &&
       policyDocumentStatements[0].Resource.length === 0 &&
       policyDocumentStatements[1].Resource.length === 0
     ) {
-      // All log-contributing functions have dedicated roles; keep the shared
-      // role's log statements valid (IAM rejects empty Resource arrays).
+      // No function contributed a log group to the shared role: every
+      // log-contributing function has a dedicated role, or every function
+      // sets disableLogs (#9107). Keep the log statements valid, since IAM
+      // rejects empty Resource arrays.
       policyDocumentStatements[0].Resource.push({
         'Fn::Sub':
           'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}' +
