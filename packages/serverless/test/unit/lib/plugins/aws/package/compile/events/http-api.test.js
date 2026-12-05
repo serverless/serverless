@@ -448,6 +448,52 @@ describe('HttpApiEvents', () => {
       expect(authorizer.Properties.AuthorizerPayloadFormatVersion).toBe('2.0')
     })
 
+    it.each([
+      'arn:aws:iam::123456789012:role/apigateway',
+      { 'Fn::GetAtt': ['ApiGatewayRole', 'Arn'] },
+    ])(
+      'maps authorizerCredentials to AuthorizerCredentialsArn: %j',
+      (credentials) => {
+        serverless.service.provider.httpApi = {
+          authorizers: {
+            myLambdaAuth: {
+              type: 'request',
+              functionArn:
+                'arn:aws:lambda:us-east-1:123456789012:function:authFunction',
+              authorizerCredentials: credentials,
+            },
+          },
+        }
+        serverless.service.functions = {
+          first: {
+            handler: 'index.handler',
+            events: [
+              {
+                httpApi: {
+                  method: 'GET',
+                  path: '/test',
+                  authorizer: 'myLambdaAuth',
+                },
+              },
+            ],
+          },
+        }
+
+        httpApiEvents.resolveConfiguration()
+        httpApiEvents.cfTemplate =
+          serverless.service.provider.compiledCloudFormationTemplate
+        httpApiEvents.compileApi()
+        httpApiEvents.compileAuthorizers()
+
+        const authorizer = Object.values(
+          serverless.service.provider.compiledCloudFormationTemplate.Resources,
+        ).find((resource) => resource.Type === 'AWS::ApiGatewayV2::Authorizer')
+        expect(authorizer.Properties.AuthorizerCredentialsArn).toEqual(
+          credentials,
+        )
+      },
+    )
+
     it('should create Lambda authorizer with functionName reference', () => {
       serverless.service.provider.httpApi = {
         authorizers: {

@@ -113,6 +113,34 @@ describe('#compileAuthorizers()', () => {
     expect(resource.Properties.IdentityValidationExpression).toBe('regex')
   })
 
+  it.each([
+    'arn:aws:iam::123456789012:role/apigateway',
+    { 'Fn::GetAtt': ['ApiGatewayRole', 'Arn'] },
+  ])(
+    'maps authorizerCredentials to AuthorizerCredentials: %j',
+    (credentials) => {
+      awsCompileApigEvents.validated.events = [
+        {
+          http: {
+            path: 'users/create',
+            method: 'POST',
+            authorizer: {
+              name: 'authorizer',
+              arn: 'arn:aws:lambda:us-east-1:123456789012:function:auth',
+              authorizerCredentials: credentials,
+            },
+          },
+        },
+      ]
+
+      awsCompileApigEvents.compileAuthorizers()
+      const resource =
+        serverless.service.provider.compiledCloudFormationTemplate.Resources
+          .AuthorizerApiGatewayAuthorizer
+      expect(resource.Properties.AuthorizerCredentials).toEqual(credentials)
+    },
+  )
+
   it('should apply optional provided type value to Authorizer Type', () => {
     awsCompileApigEvents.validated.events = [
       {

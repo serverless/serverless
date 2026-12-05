@@ -288,6 +288,10 @@ events:
           authorizer.resultTtlInSeconds
         authorizerResource.Properties.AuthorizerPayloadFormatVersion =
           authorizer.payloadVersion
+        if (authorizer.authorizerCredentials) {
+          authorizerResource.Properties.AuthorizerCredentialsArn =
+            authorizer.authorizerCredentials
+        }
         authorizerResource.Properties.AuthorizerUri = {
           'Fn::Join': [
             '',
@@ -545,6 +549,7 @@ Object.defineProperties(
             type: authorizerConfig.type,
             functionName: authorizerConfig.functionName,
             functionArn: authorizerConfig.functionArn,
+            authorizerCredentials: authorizerConfig.authorizerCredentials,
             managedExternally: authorizerConfig.managedExternally,
             resultTtlInSeconds: authorizerConfig.resultTtlInSeconds,
             enableSimpleResponses: authorizerConfig.enableSimpleResponses,

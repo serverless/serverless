@@ -12,6 +12,10 @@ export default {
           Name: authorizer.name,
           RestApiId: this.provider.getApiGatewayRestApiId(),
         }
+        if (authorizer.authorizerCredentials) {
+          authorizerProperties.AuthorizerCredentials =
+            authorizer.authorizerCredentials
+        }
 
         if (typeof authorizer.identityValidationExpression === 'string') {
           Object.assign(authorizerProperties, {
