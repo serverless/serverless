@@ -105,6 +105,27 @@ export default {
     // https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-elasticloadbalancingv2-listenerrule.html#cfn-elasticloadbalancingv2-listenerrule-conditions
 
     if (Object.keys(conditions).length > 0) {
+      const countValues = (condition) =>
+        typeof condition === 'string' ? 1 : condition.length
+      const conditionValuesCount =
+        ['path', 'host', 'method', 'ip'].reduce(
+          (count, type) =>
+            conditions[type] ? count + countValues(conditions[type]) : count,
+          0,
+        ) +
+        (conditions.query ? Object.keys(conditions.query).length : 0) +
+        (conditions.header
+          ? []
+              .concat(conditions.header)
+              .reduce((count, item) => count + item.values.length, 0)
+          : 0)
+
+      if (conditionValuesCount > 5) {
+        throw new ServerlessError(
+          'Cannot setup "alb" event: combined conditions values length must not exceed 5',
+          'ALB_TOO_MANY_CONDITION_VALUES',
+        )
+      }
       return
     }
 
