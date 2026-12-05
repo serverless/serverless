@@ -48,7 +48,7 @@ jest.unstable_mockModule('@serverless/util', () => ({
 }))
 
 // Import Class Under Test (Dynamic)
-const { default: AwsProvider } =
+const { default: AwsProvider, isEcrUri } =
   await import('../../../../../lib/plugins/aws/provider.js')
 const { default: Serverless } = await import('../../../../../lib/serverless.js')
 
@@ -551,6 +551,25 @@ describe('AwsProvider', () => {
       expect(() => awsProvider.resolveFunctionArn('bar')).toThrow(
         expect.any(Error),
       )
+    })
+  })
+
+  describe('#isEcrUri()', () => {
+    it.each([
+      '123456789012.dkr.ecr.us-east-1.amazonaws.com/my-service:latest',
+      '123456789012.dkr.ecr.cn-northwest-1.amazonaws.com.cn/my-service:latest',
+      `123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn/my-repo/my-service@sha256:${'a'.repeat(64)}`,
+      `my-repo@sha256:${'a'.repeat(64)}`,
+    ])('should accept %s', (uri) => {
+      expect(isEcrUri(uri)).toBe(true)
+    })
+
+    it.each([
+      'my-service:latest',
+      'https://example.com/my-service:latest',
+      '123456789012.dkr.ecr.us-east-1.amazonaws.com/my-service@sha256:xyz',
+    ])('should reject %s', (uri) => {
+      expect(isEcrUri(uri)).toBe(false)
     })
   })
 
