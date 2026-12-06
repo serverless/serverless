@@ -2100,6 +2100,10 @@ httpApi:
                             description: `ARN of an external authorizer function.`,
                             $ref: '#/definitions/awsCfInstruction',
                           },
+                          authorizerCredentials: {
+                            description: `IAM role ARN API Gateway assumes to invoke the authorizer.`,
+                            $ref: '#/definitions/awsArn',
+                          },
                           managedExternally: {
                             description: `Mark authorizer as externally managed.`,
                             type: 'boolean',

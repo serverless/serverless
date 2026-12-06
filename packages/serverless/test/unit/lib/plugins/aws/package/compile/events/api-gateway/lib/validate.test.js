@@ -242,6 +242,36 @@ describe('#validate()', () => {
     )
   })
 
+  it.each([
+    'arn:aws:iam::123456789012:role/apigateway',
+    { 'Fn::GetAtt': ['ApiGatewayRole', 'Arn'] },
+  ])(
+    'preserves authorizerCredentials in the normalized authorizer: %j',
+    (authorizerCredentials) => {
+      awsCompileApigEvents.serverless.service.functions = {
+        first: {
+          events: [
+            {
+              http: {
+                method: 'GET',
+                path: 'foo/bar',
+                authorizer: {
+                  name: 'authorizer',
+                  arn: 'arn:aws:lambda:us-east-1:123456789012:function:auth',
+                  authorizerCredentials,
+                },
+              },
+            },
+          ],
+        },
+      }
+      const validated = awsCompileApigEvents.validate()
+      expect(validated.events[0].http.authorizer.authorizerCredentials).toEqual(
+        authorizerCredentials,
+      )
+    },
+  )
+
   it('should accept an intrinsic authorizer arn when a name is provided', () => {
     awsCompileApigEvents.serverless.service.functions = {
       first: {
