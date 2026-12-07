@@ -1129,6 +1129,10 @@ describe('AwsCompileKafkaEvents', () => {
 })
 
 describe('kafka config validation through configSchemaHandler', () => {
+  // The first validation compiles the whole config schema into an empty cache
+  // directory, which can take longer than Jest's 5 s default on slower runners.
+  jest.setTimeout(30_000)
+
   let schemaCacheDir
   let previousSchemaCacheBaseDir
 
