@@ -48,7 +48,7 @@ Instance ID,Age (Days),Type,User
 ```
 
 - **Instance ID**: the CloudFormation stack ID for an instance deployed with Serverless Framework v4; for an instance the Dashboard manages only, the Dashboard's instance ID, built from the service, region and stage names.
-- **Age (Days)**: the number of days the instance has existed. An instance counts toward a month only after it has existed for more than 10 days that month ([pricing](../../../guides/upgrading-v4.md#pricing)).
+- **Age (Days)**: the number of days the instance has existed. An instance that is still deployed at the end of a month counts toward that month at any age. An instance that you remove during a month counts toward that month only if it was deployed for 10 days or more ([pricing](../../../guides/upgrading-v4.md#pricing)).
 - **Type**: `CLI` (deployed with Serverless Framework v4), `Dashboard` (managed by the Dashboard), or `CLI + Dashboard`.
 - **User**: the user or License Key that deployed the instance, as `user:<name>` or `license:<label>`; empty when that isn't known.
 
