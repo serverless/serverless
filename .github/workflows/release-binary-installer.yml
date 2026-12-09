@@ -180,7 +180,7 @@ jobs:
             { echo "The Windows build came back from signing unchanged." >&2; exit 1; }
           mv dist/signed/serverless-windows-amd64 dist/prod/serverless-windows-amd64
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::802587217904:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
@@ -224,7 +224,7 @@ jobs:
           name: launcher-builds
           path: binary-installer/dist/versioned
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.STABLE_SIGNING_ROLE_ARN }}
           aws-region: us-east-1
@@ -262,7 +262,7 @@ jobs:
           name: launcher-builds
           path: binary-installer/dist/versioned
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::802587217904:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
