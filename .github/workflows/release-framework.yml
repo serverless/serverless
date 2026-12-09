@@ -392,6 +392,14 @@ jobs:
     name: 'Release: NPM Installer'
     needs: publish-stable
     runs-on: ubuntu-latest
+    # npm trusted publishing for this package names this environment, and only
+    # main may use it.
+    environment: npm-publish
+    # Requests the OIDC token npm exchanges for a publish token; it writes
+    # nothing to the repository.
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: ./packages/sf-core-installer

@@ -51,7 +51,7 @@ The workflow triggers on pushes to `main` that touch `packages/sf-core/**`, `pac
   Only runs when a new version was detected. Builds and uploads the production tarballs, updates release metadata (MongoDB and S3), and tags the repository with `sf-core-installer@{version}` (this tag is created inside `packages/sf-core/prepareReleaseTars.sh`, not in the workflow file — distinct from the `sf-core@{version}` tag created by `release-canary`).
 
 - **`release-npm`:**
-  Publishes the installer package to npm after the stable release completes.
+  Publishes the installer package to npm after the stable release completes, through npm trusted publishing (GitHub OIDC, no npm token). Runs in the `npm-publish` environment, which only `main` may use.
 
 > **Note:** The Go-based binary installer (the `curl` install script and launcher binaries) has its own, separate release pipeline: `.github/workflows/release-binary-installer.yml`, triggered manually via `workflow_dispatch`. That pipeline Authenticode-signs the Windows binary via Azure Artifact Signing (GitHub OIDC, no stored credentials) — see `binary-installer/README.md` → "Code Signing" for the required secrets/variables and verification instructions.
 
