@@ -328,6 +328,9 @@ jobs:
     name: 'Release: Publish Stable'
     needs: sign-stable
     runs-on: ubuntu-latest
+    # Holds RELEASES_MONGO_URI. Only main may use this environment, so a
+    # workflow pushed on any other branch cannot read the secret.
+    environment: stable-publish
     steps:
       - name: 'Checkout Code'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
