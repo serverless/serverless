@@ -4,13 +4,17 @@ frameworkVersion: '4'
 # The suite deploys three phases, chosen with --param phase=<name>:
 #   (none)  no custom.pythonRequirements: the web apps install their
 #           dependencies anyway; the function ships without them
-#   block   custom.pythonRequirements: {}: the function installs them too
+#   block   custom.pythonRequirements set: the function installs them too
 #   node    as block, with the site web app switched to a Node.js entry
 custom:
   phase: ${param:phase, 'start'}
+  # pythonBin: the runner's python3 installs the function's dependencies, so
+  # the suite doesn't need python3.12 on the machine (the handler reads the
+  # installed version without importing the packages).
   requirementsBlocks:
-    block: {}
-    node: {}
+    block: &block
+      pythonBin: python3
+    node: *block
   pythonRequirements: ${self:custom.requirementsBlocks.${self:custom.phase}, null}
   # Flask (WSGI); web/ is the zip root, with web/requirements.txt
   sites:
@@ -24,8 +28,7 @@ custom:
 provider:
   name: aws
   # Functions only. Web apps default to python3.15: a provider.runtime older
-  # than that doesn't apply to them. pip runs as python3.12 for the function
-  # on Linux (python.exe on Windows).
+  # than that doesn't apply to them.
   runtime: python3.12
 
 functions:

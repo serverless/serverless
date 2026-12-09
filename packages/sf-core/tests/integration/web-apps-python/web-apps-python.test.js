@@ -78,7 +78,7 @@ const get = async (target, { attempts = 6 } = {}) => {
  *
  * Packaging needs a local Python 3 with pip (the web apps' wheels are
  * downloaded for Linux arm64 by any Python 3); with the block the function's
- * install runs `python3.12` on Linux and `python.exe` on Windows.
+ * install runs the machine's `python3` (the fixture's `pythonBin`).
  */
 describe('Serverless Framework Service - Python Web Apps', () => {
   const fixtureDir = path.join(__dirname, 'fixture')
