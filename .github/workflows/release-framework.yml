@@ -364,7 +364,7 @@ jobs:
     # job because a job in an environment gets an environment OIDC subject,
     # and the upload role in publish-stable trusts only main's.
     # Needs no AWS access and no OIDC token.
-    environment: stable-publish
+    environment: releases-db
     permissions:
       contents: read
     steps:

@@ -140,7 +140,7 @@ The workflow triggers on pushes to `main` that touch `packages/sf-core/**`, `pac
     - Create invalidations for the production CloudFront distribution (ID: `E3OEL4OJF1G5FG`).
     - Specifically invalidate `/releases.json` and `/versions.json` to ensure the latest version information is available.
   - **Releases DB record (`record-stable` job):**
-    - Runs `publish:release` in the `stable-publish` environment, the only place the `RELEASES_MONGO_URI` secret is stored (only `main` may use it). It inserts a record into the `releases` collection and adds the version to the `release-metadata` collection's supported versions. A separate job because a job in an environment gets an environment OIDC subject, which the production upload role does not trust.
+    - Runs `publish:release` in the `releases-db` environment, the only place the `RELEASES_MONGO_URI` secret is stored (only `main` may use it). It inserts a record into the `releases` collection and adds the version to the `release-metadata` collection's supported versions. A separate job because a job in an environment gets an environment OIDC subject, which the production upload role does not trust.
 
 - **Outcome:**
   - The new version is fully built and deployed to the production S3 bucket.
