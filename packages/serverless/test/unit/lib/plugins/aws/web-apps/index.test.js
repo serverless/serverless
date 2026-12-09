@@ -553,6 +553,49 @@ describe('ServerlessWebApps', () => {
       ])
     })
 
+    it("throws a Python rule's own code when it is the only kind of problem", () => {
+      const plugin = create({
+        webApps: {
+          api: { entry: 'src/main.py' },
+          site: { entry: 'site.py' },
+        },
+      })
+      expect(() => plugin.validate()).toThrow(
+        expect.objectContaining({
+          code: 'WEB_APPS_PYTHON_ENTRY_INVALID',
+          message: [
+            'webApps.api.entry "src/main.py" needs the application object after a colon, for example "src/main.py:app".',
+            'webApps.site.entry "site.py" needs the application object after a colon, for example "site.py:app".',
+          ].join('\n'),
+        }),
+      )
+    })
+
+    it('throws the generic code for problems of different kinds', () => {
+      const plugin = create({
+        webApps: {
+          api: { entry: 'src/main.py' },
+          site: { entry: 'src/server.ts', url: false },
+        },
+      })
+      expect(() => plugin.validate()).toThrow(
+        expect.objectContaining({ code: 'WEB_APPS_VALIDATION_ERROR' }),
+      )
+    })
+
+    it('rejects the serverless-python-requirements plugin with a Python web app', () => {
+      const serverless = makeServerless({
+        webApps: { api: { entry: 'src/main.py:app' } },
+      })
+      serverless.pluginManager = {
+        servicePluginNames: new Set(['serverless-python-requirements']),
+      }
+      const plugin = new ServerlessWebApps(serverless, {}, { log: {} })
+      expect(() => plugin.validate()).toThrow(
+        expect.objectContaining({ code: 'WEB_APPS_PYTHON_COMMUNITY_PLUGIN' }),
+      )
+    })
+
     it('points to iam.inheritStatements when provider.iam.role.statements is set', () => {
       expect(() =>
         create({

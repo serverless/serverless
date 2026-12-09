@@ -60,6 +60,7 @@ import {
 } from '../attach/session-web.js'
 import { classifyWebApp } from '../web/eligibility.js'
 import { resolveStartSource } from '../web/start-sources.js'
+import { inspectPythonEntry } from '../web/python-entry.js'
 import { healthOf } from '../control/client.js'
 import { detectLocalRuntimes } from '../local/adapters/index.js'
 import { processAlive } from '../local/leftovers.js'
@@ -571,6 +572,10 @@ export const planSession = async ({
               owner,
               takeOver: Boolean(options['take-over']),
             },
+            providerRuntime: serverless.service.provider?.runtime,
+            // A dry run imports no code of the service: only the interpreter is looked for.
+            inspectStart: (args) =>
+              inspectPythonEntry({ ...args, importApp: false }),
           }))
     } catch (error) {
       fail('web_apps', failureOf(error, scope))

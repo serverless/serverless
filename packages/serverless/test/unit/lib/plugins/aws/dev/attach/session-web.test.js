@@ -2408,3 +2408,162 @@ test("a web request keeps the session busy only up to its web app's deployed tim
   expect(MAX_REQUEST_BUSY_MS).toBe(900_000)
   await runtime.stop()
 })
+
+/** A deployed Python web function: `main` on a python3.15 revision. */
+const deployedPython = (keys) => {
+  const lambdaWeb = deployedWeb(keys)
+  for (const key of keys) {
+    const revision = lambdaWeb.state
+      .get(`svc-dev-${key}`)
+      .revisions.get('rev-cfn')
+    revision.buildConfig.runtimeConfig.runtime = 'python3.15'
+    revision.serviceConfig.environmentVariables = {
+      AWS_LAMBDA_PYTHON_ENTRYPOINT: 'src.main:app',
+      TABLE: 'orders',
+    }
+  }
+  return lambdaWeb
+}
+
+test('readWebApps: a Python entry is looked at before its attach; what this machine lacks makes its row deployed', async () => {
+  const serviceDir = tempServiceDir()
+  fs.mkdirSync(path.join(serviceDir, 'src'))
+  fs.writeFileSync(path.join(serviceDir, 'src', 'main.py'), 'app = None\n')
+  fs.mkdirSync(path.join(serviceDir, 'web'))
+  fs.writeFileSync(path.join(serviceDir, 'web', 'app.py'), 'app = None\n')
+  const serverless = fakeServerless({ functions: {} })
+  serverless.service.webApps = {
+    api: { entry: 'src/main.py:app' },
+    site: { entry: 'app.py:app', module: 'web', runtime: 'python3.16' },
+    nopy: { entry: 'src/main.py:app' },
+    fresh: { entry: 'src/main.py:app' },
+    prebuilt: { entry: 'src/main.py:app', build: false },
+  }
+  const webApps = webAppsOf(serverless, fakeProvider())
+  const inspected = []
+  const { rows, details } = await readWebApps({
+    lambdaWeb: deployedPython(['api', 'site', 'nopy', 'prebuilt']),
+    webApps,
+    selection: selectSessionWebApps({ webApps }),
+    serviceDir,
+    providerRuntime: 'python3.12',
+    liveness: { known: new Map(), cover: async () => {} },
+    context: { sessionId: SESSION, owner: 'alice@mbp' },
+    inspectStart: async ({ key, start, serviceDir: dir, runtime }) => {
+      inspected.push({ key, cwd: start.cwd, dir, runtime })
+      if (key === 'nopy') {
+        return {
+          problem: {
+            reason: 'python_not_found',
+            why: 'Python not found on this machine (install Python 3.15, or create .venv in the service directory)',
+          },
+        }
+      }
+      if (key === 'site') {
+        return {
+          problem: {
+            reason: 'python_server_missing',
+            why: 'webApp site is an ASGI app; install uvicorn in python3 (pip install uvicorn) or set webApps.site.dev.command',
+          },
+        }
+      }
+      return {
+        start: { ...start, python: '/svc/.venv/bin/python', kind: 'asgi' },
+      }
+    },
+  })
+  expect(
+    rows.map(({ webApp, mode, reason, why }) => [webApp, mode, reason, why]),
+  ).toEqual([
+    ['api', 'dev', undefined, undefined],
+    [
+      'site',
+      'deployed',
+      'python_server_missing',
+      'webApp site is an ASGI app; install uvicorn in python3 (pip install uvicorn) or set webApps.site.dev.command',
+    ],
+    [
+      'nopy',
+      'deployed',
+      'python_not_found',
+      'Python not found on this machine (install Python 3.15, or create .venv in the service directory)',
+    ],
+    [
+      'fresh',
+      'skipped',
+      'not_deployed',
+      'not deployed yet (run serverless deploy)',
+    ],
+    [
+      'prebuilt',
+      'deployed',
+      'build_output_entry',
+      'build: false; set webApps.prebuilt.dev.command',
+    ],
+  ])
+  // Only deployed web apps with a Python entry here are looked at; the runtime is the web app's.
+  expect(inspected).toEqual([
+    { key: 'api', cwd: serviceDir, dir: serviceDir, runtime: 'python3.15' },
+    {
+      key: 'site',
+      cwd: path.join(serviceDir, 'web'),
+      dir: serviceDir,
+      runtime: 'python3.16',
+    },
+    { key: 'nopy', cwd: serviceDir, dir: serviceDir, runtime: 'python3.15' },
+  ])
+  expect(details.get('api').start).toEqual({
+    source: 'python-entry',
+    entryFile: path.join(serviceDir, 'src', 'main.py'),
+    cwd: serviceDir,
+    app: 'src.main:app',
+    python: '/svc/.venv/bin/python',
+    kind: 'asgi',
+  })
+})
+
+test('a Python entry runs with no Node.js version warning and no prebuilt-zip endpoint, even from a package.artifact', async () => {
+  const serviceDir = tempServiceDir()
+  fs.mkdirSync(path.join(serviceDir, 'src'))
+  fs.writeFileSync(path.join(serviceDir, 'src', 'main.py'), 'app = None\n')
+  const web = fakeWebDeps({ nodeVersion: '26.12.1' })
+  web.inspectStart = async ({ start }) => ({
+    start: { ...start, python: '/svc/.venv/bin/python', kind: 'wsgi' },
+  })
+  const s = start({
+    webApps: {
+      api: { entry: 'src/main.py:app' },
+      zipped: {
+        entry: 'src/main.py:app',
+        package: { artifact: 'artifacts/api.zip' },
+      },
+    },
+    lambdaWeb: deployedPython(['api', 'zipped']),
+    web,
+    state: null,
+    serviceDir,
+  })
+  await s.whenReady
+  for (const key of ['api', 'zipped']) {
+    const server = s.web.servers.get(key)
+    expect(server.started).toMatchObject({
+      source: 'python-entry',
+      app: 'src.main:app',
+      python: '/svc/.venv/bin/python',
+      kind: 'wsgi',
+    })
+    expect(server.env).toMatchObject({
+      PORT: String(server.port),
+      HOSTNAME: '127.0.0.1',
+      TABLE: 'orders',
+    })
+    expect(server.env).not.toHaveProperty('AWS_LAMBDA_HTTP_ENDPOINT')
+  }
+  expect(
+    s.logger.lines.filter(
+      (line) => line.level === 'warning' && /Node\.js|Python/.test(line.text),
+    ),
+  ).toEqual([])
+  s.proc.emit('SIGINT', 'SIGINT')
+  expect(await s.result).toBe(0)
+})

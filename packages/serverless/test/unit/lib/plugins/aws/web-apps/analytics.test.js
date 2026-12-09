@@ -5,19 +5,26 @@ import { buildWebAppsAnalytics } from '../../../../../../lib/plugins/aws/web-app
 
 const createdDirs = []
 
-// A service directory holding the given (empty) files, so the esbuild
-// selection rules behind `bundled` can see which entries exist.
+// A service directory holding the given files, so the esbuild selection
+// rules behind `bundled` and the Python installer checks can see them. A
+// string is an empty file; [file, content] writes content.
 function serviceDirWith(...files) {
   const dir = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), 'sls-web-apps-analytics-')),
   )
   createdDirs.push(dir)
-  for (const file of files) {
+  for (const spec of files) {
+    const [file, content = ''] = Array.isArray(spec) ? spec : [spec]
     fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true })
-    fs.writeFileSync(path.join(dir, file), '')
+    fs.writeFileSync(path.join(dir, file), content)
   }
   return dir
 }
+
+const POETRY_PYPROJECT = [
+  'pyproject.toml',
+  '[build-system]\nrequires = ["poetry-core"]\n',
+]
 
 afterAll(() => {
   for (const dir of createdDirs)
@@ -94,6 +101,7 @@ describe('buildWebAppsAnalytics', () => {
           role: 1,
           vpc: 1,
           kmsKeyArn: 1,
+          buildFalse: 1,
         },
         domains: { entries: 2, withCertificateArn: 1 },
       },
@@ -180,5 +188,179 @@ describe('buildWebAppsAnalytics', () => {
         webApps: { a: { entry: 'a.ts' } },
       }),
     ).toEqual({})
+  })
+
+  describe('Python web apps', () => {
+    test('counts a .py entry as py, not js, and adds the python block, omit-empty', () => {
+      const serviceDir = serviceDirWith('src/server.ts', 'src/main.py', [
+        'requirements.txt',
+        'fastapi\n',
+      ])
+      expect(
+        buildWebAppsAnalytics(
+          {
+            webApps: {
+              web: { entry: 'src/server.ts' },
+              api: { entry: 'src/main.py:app' },
+            },
+          },
+          serviceDir,
+        ),
+      ).toEqual({
+        webApps: {
+          count: 2,
+          entryKinds: { ts: 1, py: 1 },
+          bundled: 1,
+          url: { public: 2 },
+          python: { installer: { pip: 1 } },
+        },
+      })
+    })
+
+    test('leaves the python block out without a Python web app', () => {
+      expect(
+        buildWebAppsAnalytics(
+          { webApps: { web: { entry: 'a.js' } } },
+          serviceDirWith('a.js', 'requirements.txt'),
+        ).webApps,
+      ).not.toHaveProperty('python')
+    })
+
+    test('detects the installer as the Python packaging does, in the module directory when set', () => {
+      const serviceDir = serviceDirWith(
+        // service directory: uv wins over requirements.txt
+        'uv.lock',
+        'requirements.txt',
+        // frontsite/: requirements.txt only (the root uv.lock isn't read)
+        'frontsite/requirements.txt',
+        // poetry/: Poetry wins over a Pipfile and uv.lock
+        ['poetry/' + POETRY_PYPROJECT[0], POETRY_PYPROJECT[1]],
+        'poetry/Pipfile',
+        'poetry/uv.lock',
+        // pipenv/: a Pipfile wins over uv.lock
+        'pipenv/Pipfile',
+        'pipenv/uv.lock',
+        // bare/: nothing to install
+        'bare/app.py',
+        // a pyproject.toml that isn't Poetry's doesn't count
+        ['setuptools/pyproject.toml', '[project]\nname = "x"\n'],
+      )
+      const result = buildWebAppsAnalytics(
+        {
+          webApps: {
+            a: { entry: 'main.py:app' },
+            b: { entry: 'app.py:app', module: 'frontsite' },
+            c: { entry: 'app.py:app', module: './poetry/' },
+            d: { entry: 'app.py:app', module: 'pipenv' },
+            e: { entry: 'app.py:app', module: 'bare' },
+            f: { entry: 'app.py:app', module: 'setuptools' },
+          },
+        },
+        serviceDir,
+      )
+      expect(result.webApps.python).toEqual({
+        installer: { uv: 1, poetry: 1, pipenv: 1, pip: 1, noInstall: 2 },
+        module: 5,
+      })
+      expect(JSON.stringify(result)).not.toMatch(
+        /frontsite|setuptools|bare|main|app\.py/,
+      )
+    })
+
+    test('honours fileName and the usePoetry, usePipenv and useUv switches', () => {
+      const serviceDir = serviceDirWith(
+        POETRY_PYPROJECT,
+        'Pipfile',
+        'uv.lock',
+        'deps.txt',
+      )
+      const webApps = { api: { entry: 'main.py:app' } }
+      const installerFor = (pythonRequirements) =>
+        buildWebAppsAnalytics(
+          { custom: { pythonRequirements }, webApps },
+          serviceDir,
+        ).webApps.python.installer
+
+      expect(installerFor({})).toEqual({ poetry: 1 })
+      expect(installerFor({ usePoetry: false })).toEqual({ pipenv: 1 })
+      expect(installerFor({ usePoetry: false, usePipenv: false })).toEqual({
+        uv: 1,
+      })
+      expect(
+        installerFor({ usePoetry: false, usePipenv: false, useUv: false }),
+      ).toEqual({ noInstall: 1 })
+      expect(
+        installerFor({
+          usePoetry: false,
+          usePipenv: false,
+          useUv: false,
+          fileName: 'deps.txt',
+        }),
+      ).toEqual({ pip: 1 })
+    })
+
+    test('counts noInstall when nothing is installed: build: false, package.artifact, installs turned off', () => {
+      const serviceDir = serviceDirWith('requirements.txt')
+      const webApps = {
+        prebuilt: { entry: 'main.py:app', build: false },
+        zipped: { entry: 'main.py:app', package: { artifact: 'api.zip' } },
+        built: { entry: 'main.py:app' },
+      }
+      expect(
+        buildWebAppsAnalytics({ webApps }, serviceDir).webApps.python,
+      ).toEqual({ installer: { pip: 1, noInstall: 2 } })
+      for (const pythonRequirements of [false, { enabled: false }]) {
+        expect(
+          buildWebAppsAnalytics(
+            { custom: { pythonRequirements }, webApps },
+            serviceDir,
+          ).webApps.python.installer,
+        ).toEqual({ noInstall: 3 })
+      }
+    })
+
+    test('leaves installer out without a service directory', () => {
+      expect(
+        buildWebAppsAnalytics({
+          webApps: { api: { entry: 'main.py:app', module: 'web' } },
+        }).webApps.python,
+      ).toEqual({ module: 1 })
+    })
+
+    test('a pyproject.toml that cannot be read leaves that web app out of installer only', () => {
+      const serviceDir = serviceDirWith(['pyproject.toml', 'not = [toml'])
+      expect(
+        buildWebAppsAnalytics(
+          { webApps: { api: { entry: 'main.py:app' } } },
+          serviceDir,
+        ).webApps,
+      ).toEqual({
+        count: 1,
+        entryKinds: { py: 1 },
+        url: { public: 1 },
+      })
+    })
+
+    test('a throw while reading a Python web app returns {}', () => {
+      expect(
+        buildWebAppsAnalytics({
+          webApps: { api: throwingGetter({ entry: 'main.py:app' }, 'module') },
+        }),
+      ).toEqual({})
+    })
+  })
+
+  test('explicit counts build: false and package.artifact for every web app', () => {
+    expect(
+      buildWebAppsAnalytics({
+        webApps: {
+          a: { entry: 'a.js', build: false },
+          b: { entry: 'b.js', package: { artifact: 'b.zip' } },
+          c: { entry: 'c.py:app', build: false },
+          d: { entry: 'd.py:app', package: { artifact: 'd.zip' } },
+          e: { entry: 'e.js', build: 'esbuild', package: { patterns: [] } },
+        },
+      }).webApps.explicit,
+    ).toEqual({ buildFalse: 2, artifact: 2 })
   })
 })

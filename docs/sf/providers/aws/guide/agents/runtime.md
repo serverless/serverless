@@ -134,9 +134,12 @@ ai:
 
 ## Deploy a Python agent as code
 
-To deploy a Python agent without Docker, set `handler` to the entry-point file. The Framework installs the dependencies from `requirements.txt` as Linux ARM64 wheels for the agent's Python version, zips the service directory and uploads the package to the deployment bucket:
+To deploy a Python agent without Docker, set `handler` to the entry-point file, and add a `custom.pythonRequirements` block, which turns on the [built-in Python requirements packaging](../python.md). The Framework installs the dependencies from `requirements.txt` as Linux ARM64 wheels for the agent's Python version, zips the service directory and uploads the package to the deployment bucket:
 
 ```yaml
+custom:
+  pythonRequirements: {}
+
 ai:
   agents:
     assistant:
@@ -144,10 +147,20 @@ ai:
       runtime: python3.14
 ```
 
+The agent's dependencies are installed only when `custom.pythonRequirements` exists; `{}` is enough. Without the block, the Framework packages the agent's code without its dependencies.
+
 - `handler`: the Python file AgentCore runs, relative to the service directory. The file can be in a subdirectory, such as `handler: agent/main.py`: the package holds the service directory, so the path inside the package is the same.
 - `runtime`: `python3.10`, `python3.11`, `python3.12`, `python3.13` or `python3.14`. Default: `python3.13`.
 
 The Framework reads `requirements.txt` from the service directory, next to `serverless.yml`, also when `handler` is in a subdirectory, and installs the dependencies at the root of the package.
+
+pip downloads wheels tagged `manylinux2014_aarch64` or `manylinux_2_28_aarch64` for the agent's runtime, binary only, so the runtime's Python version doesn't need to be installed: pip runs on `custom.pythonRequirements.pythonBin` when set, else on the first local Python 3 with pip (the active virtual environment, `.venv`, `python3` or `python`, and on Windows then the interpreters pyenv-win selects and the one `py -3` starts). The other `custom.pythonRequirements` settings, such as `dockerizePip`, apply as for functions. A dependency that publishes no Linux ARM64 wheel for the runtime's Python version stops packaging with `PYTHON_REQUIREMENTS_WHEEL_MISSING`:
+
+```text
+Agent "assistant" needs orjson==3.10.0, which publishes no wheel for Linux arm64 and Python 3.14 (it may ship source only). Use a version that publishes one, remove it, or build in Docker (custom.pythonRequirements.dockerizePip: true).
+```
+
+Pin a version that publishes a wheel, or set `dockerizePip: true`, which builds in the `public.ecr.aws/sam/build-<runtime>:latest-arm64` image and needs arm64 emulation in Docker on an x86_64 machine (`PYTHON_REQUIREMENTS_DOCKER_ARM64` without it). Your own `dockerImage` or `dockerFile` also runs as `linux/arm64` (`docker build --platform linux/arm64`, `docker run --platform linux/arm64`), with `pythonBin` when you set it (else `python`), and can build from source; an image without a Linux arm64 variant stops packaging with `PYTHON_REQUIREMENTS_DOCKER_IMAGE_NOT_ARM64`. The image's Python must be the agent's runtime version; another version stops packaging with `PYTHON_REQUIREMENTS_DOCKER_PYTHON_MISMATCH` before pip runs. With no local Python 3 found, packaging stops with `PYTHON_REQUIREMENTS_PYTHON_NOT_FOUND`. `dockerImage`, `dockerFile` and `pythonBin` apply to the whole service, and Python functions install in the same image, without `--platform`. An image used by functions, web apps or agents together must therefore be multi-arch and have a Python that matches every runtime that installs in it; otherwise leave these settings unset, so each install uses the default image for its runtime.
 
 AgentCore limits a code package to 250 MB zipped and 750 MB unzipped. To choose the files in the package, use `package.patterns` as for [Lambda function packaging](../packaging.md); `package.include` and `package.exclude` are also accepted. The Framework always leaves out `__pycache__`, `*.pyc`, `*.pyo`, `.pytest_cache` and `*.egg-info`:
 

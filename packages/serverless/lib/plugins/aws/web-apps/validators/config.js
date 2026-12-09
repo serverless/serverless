@@ -12,13 +12,23 @@ import {
   APPLICATION_LOG_LEVELS,
   AWS_RESERVED_ENV,
   BOOTSTRAP_FILE,
+  ENTRYPOINT_ENV,
   FRAMEWORK_RESERVED_ENV,
+  MIN_NODE_MAJOR_VERSION,
+  MIN_PYTHON_MINOR_VERSION,
+  NODE_ENTRYPOINT_ENV,
+  PYTHON_ENTRYPOINT_ENV,
   RATE_LIMIT_VALUES,
-  RUNTIME_RULE,
+  RUNTIME_RULES,
   SYSTEM_LOG_LEVELS,
   URL_AUTHORIZERS,
 } from '../constants.js'
-import { isSupportedRuntime } from '../runtime.js'
+import {
+  getWebAppLanguage,
+  isSupportedRuntime,
+  otherLanguage,
+} from '../runtime.js'
+import { parsePythonEntry } from '../packaging/bootstrap.js'
 
 const MAX_ENV_VALUE_CHARACTERS = 4096
 const MAX_ENV_TOTAL_BYTES = 32768
@@ -29,8 +39,14 @@ const MAX_MAX_CONCURRENCY = 128
 const MIN_MAX_ENVIRONMENTS = 2
 const MAX_MAX_ENVIRONMENTS = 10000
 
+/** The code of a message without one of its own. */
+const GENERIC_CODE = 'WEB_APPS_VALIDATION_ERROR'
+
 const awsReserved = new Set(AWS_RESERVED_ENV)
-const frameworkReserved = new Set(FRAMEWORK_RESERVED_ENV)
+const frameworkReserved = {
+  node: new Set(FRAMEWORK_RESERVED_ENV.node),
+  python: new Set(FRAMEWORK_RESERVED_ENV.python),
+}
 
 const JS_TS_EXTENSIONS = new Set([
   'js',
@@ -200,6 +216,15 @@ const VALUE_TYPE_RULES = [
     message: 'must be false or the name of a build tool, for example esbuild.',
   },
   {
+    field: 'module',
+    isValid: (module) =>
+      typeof module === 'string' &&
+      module.trim() !== '' &&
+      !isOutsideServiceDir(module),
+    message:
+      'must be the path of a directory inside the service directory, for example web.',
+  },
+  {
     field: 'logs',
     isValid: isPlainObject,
     message: 'must be an object, for example applicationLogLevel: info.',
@@ -355,30 +380,92 @@ export const getInvalidWebAppMessage = (name) =>
  * only a warning, and these values would otherwise deploy a public endpoint
  * the user asked not to have, or a template Lambda rejects. An intrinsic `url`
  * is left to deploy time; `runtime` must be literal, because packaging reads
- * it (esbuild picks the dependencies to leave out by Node.js version).
+ * it (esbuild picks the dependencies to leave out by Node.js version). A
+ * runtime of the other language than the entry's has a message of its own.
  */
-function validateLiteralValues(name, webApp) {
+function validateLiteralValues(name, webApp, language) {
   const messages = []
   if (webApp.url === false) {
     messages.push(
       `webApps.${name}.url cannot be false: every web app has an endpoint, and requests reach it only over HTTP. Remove url, or set url.authorizer: aws_iam to require signed requests.`,
     )
   }
-  if (webApp.runtime != null && !isSupportedRuntime(webApp.runtime)) {
-    messages.push(`webApps.${name}.runtime must be ${RUNTIME_RULE}.`)
+  if (webApp.runtime != null && !isSupportedRuntime(webApp.runtime, language)) {
+    if (isSupportedRuntime(webApp.runtime, otherLanguage(language))) {
+      const rule =
+        language === 'python'
+          ? `a .py entry runs on python3.${MIN_PYTHON_MINOR_VERSION} or newer`
+          : `an entry that isn't a .py file runs on nodejs${MIN_NODE_MAJOR_VERSION}.x or newer`
+      messages.push({
+        message: `webApps.${name}.runtime "${webApp.runtime}" doesn't match entry "${webApp.entry}": ${rule}.`,
+        code: 'WEB_APPS_RUNTIME_MISMATCH',
+      })
+    } else {
+      messages.push(
+        `webApps.${name}.runtime must be ${RUNTIME_RULES[language]}.`,
+      )
+    }
   }
   return messages
 }
 
-function validateEnvironment(name, webApp, providerEnvironment) {
+/**
+ * The rules only Python web apps have: `entry` is `<path>.py:<callable>`, and
+ * `build` names no JavaScript build tool. Only called with a string `entry`
+ * (a Python one).
+ */
+function validatePythonRules(name, webApp) {
+  const messages = []
+  // No colon, or nothing after the only one
+  const colon = webApp.entry.indexOf(':')
+  if (colon === -1 || colon === webApp.entry.length - 1) {
+    const file = colon === -1 ? webApp.entry : webApp.entry.slice(0, colon)
+    messages.push({
+      message: `webApps.${name}.entry "${webApp.entry}" needs the application object after a colon, for example "${file}:app".`,
+      code: 'WEB_APPS_PYTHON_ENTRY_INVALID',
+    })
+  } else if (!parsePythonEntry(webApp.entry)) {
+    messages.push({
+      message: `webApps.${name}.entry "${webApp.entry}" must be <path>.py:<name>, for example "src/main.py:app"; each directory, the file name and the application name must be Python identifiers.`,
+      code: 'WEB_APPS_PYTHON_ENTRY_INVALID',
+    })
+  }
+  // `true` reaches here as "true" in warn mode, and has its own message
+  if (typeof webApp.build === 'string' && webApp.build !== 'true') {
+    messages.push({
+      message: `webApps.${name}.build "${webApp.build}" bundles JavaScript; a Python web app takes build: false (dependencies already in place) or no build.`,
+      code: 'WEB_APPS_BUILD_NOT_PYTHON',
+    })
+  }
+  return messages
+}
+
+/**
+ * The value of the entrypoint variable the Framework sets: for Node.js the
+ * bootstrap, or `entry` itself for a package.artifact zip; for Python the
+ * application object, `<module>:<callable>`.
+ */
+function getEntrypointValue(webApp, language) {
+  if (language === 'python') {
+    const parsed = parsePythonEntry(webApp.entry)
+    return parsed ? `${parsed.module}:${parsed.callable}` : webApp.entry
+  }
+  return webApp.package?.artifact ? webApp.entry : BOOTSTRAP_FILE
+}
+
+function validateEnvironment(name, webApp, providerEnvironment, language) {
   const messages = []
 
   for (const key of Object.keys(webApp.environment || {})) {
-    if (key === 'AWS_LAMBDA_NODEJS_ENTRYPOINT') {
+    if (language === 'python' && key === PYTHON_ENTRYPOINT_ENV) {
+      messages.push(
+        `webApps.${name}.environment can't set ${key}: the Framework sets it from entry.`,
+      )
+    } else if (language === 'node' && key === NODE_ENTRYPOINT_ENV) {
       messages.push(
         `webApps.${name}.environment.${key} is set by the Framework from webApps.${name}.entry. Remove it and set entry instead.`,
       )
-    } else if (frameworkReserved.has(key)) {
+    } else if (frameworkReserved[language].has(key)) {
       messages.push(
         `webApps.${name}.environment.${key} is set by the Framework from the Lambda listen address. Remove it and read process.env.${key} in your server.`,
       )
@@ -399,14 +486,12 @@ function validateEnvironment(name, webApp, providerEnvironment) {
   }
 
   // Lambda limits the environment the web function receives: the entry's
-  // values merged over provider.environment, plus the start file the Framework
-  // sets (the bootstrap, or `entry` itself for a package.artifact zip).
+  // values merged over provider.environment, plus the entrypoint variable the
+  // Framework sets for the language.
   const merged = {
     ...providerEnvironment,
     ...webApp.environment,
-    AWS_LAMBDA_NODEJS_ENTRYPOINT: webApp.package?.artifact
-      ? webApp.entry
-      : BOOTSTRAP_FILE,
+    [ENTRYPOINT_ENV[language]]: getEntrypointValue(webApp, language),
   }
   const totalBytes = literalEntries(merged).reduce(
     (sum, [key, value]) => sum + Buffer.byteLength(`${key}${value}`),
@@ -424,6 +509,19 @@ function validateEnvironment(name, webApp, providerEnvironment) {
 /**
  * Validate rules that need the whole service (the schema covers each entry's
  * shape). Returns every message; the caller throws them as one error.
+ * `findWebAppProblems` returns the same with each message's error code.
+ *
+ * @param {Parameters<typeof findWebAppProblems>[0]} params
+ * @returns {string[]}
+ */
+export function validateWebApps(params) {
+  return findWebAppProblems(params).map(({ message }) => message)
+}
+
+/**
+ * Every problem `validateWebApps` reports, each with its error code: for the
+ * Python rules, the code the error table on the Web Apps docs page ("Python
+ * packaging errors") gives it, else `WEB_APPS_VALIDATION_ERROR`.
  *
  * @param {object} params
  * @param {object} params.webApps - `webApps` block
@@ -434,9 +532,22 @@ function validateEnvironment(name, webApp, providerEnvironment) {
  * @param {string} [params.serviceDir] - directory `entry` paths resolve against
  * @param {boolean} [params.iamRolesPerFunctionPluginLoaded] - whether the
  *   serverless-iam-roles-per-function plugin is loaded
- * @returns {string[]}
+ * @param {boolean} [params.pythonRequirementsPluginListed] - whether the
+ *   community serverless-python-requirements plugin is listed in plugins,
+ *   which replaces the built-in Python packaging and knows nothing about web
+ *   apps
+ * @returns {{ message: string, code: string }[]}
  */
-export function validateWebApps({
+export function findWebAppProblems(params) {
+  return collectMessages(params).map((problem) =>
+    typeof problem === 'string'
+      ? { message: problem, code: GENERIC_CODE }
+      : problem,
+  )
+}
+
+/** The messages of `findWebAppProblems`: a string, or one with its code. */
+function collectMessages({
   webApps,
   functions,
   provider = {},
@@ -444,8 +555,10 @@ export function validateWebApps({
   stage,
   serviceDir,
   iamRolesPerFunctionPluginLoaded = false,
+  pythonRequirementsPluginListed = false,
 }) {
   const messages = []
+  let hasPythonWebApp = false
   const functionNames = new Set(Object.keys(functions || {}))
   const providerTimeout =
     provider.timeout == null ? null : Number(provider.timeout)
@@ -471,11 +584,14 @@ export function validateWebApps({
       continue
     }
 
-    if (typeof webApp.entry !== 'string' || webApp.entry === '') {
+    const hasEntry = typeof webApp.entry === 'string' && webApp.entry !== ''
+    if (!hasEntry) {
       messages.push(
         `webApps.${name}.entry must be a file path, for example src/server.js.`,
       )
     }
+    const language = getWebAppLanguage(webApp)
+    if (language === 'python') hasPythonWebApp = true
     messages.push(...validateValueTypes(name, webApp))
     messages.push(
       ...validateIam(
@@ -517,12 +633,22 @@ export function validateWebApps({
       )
     }
 
-    if (typeof webApp.entry === 'string' && isOutsideServiceDir(webApp.entry)) {
+    if (language === 'python') {
+      // The entry's own syntax keeps it inside the service directory
+      messages.push(...validatePythonRules(name, webApp))
+    } else if (webApp.module != null) {
+      messages.push({
+        message: `webApps.${name}.module applies only to Python web apps (an entry ending in .py).`,
+        code: 'WEB_APPS_MODULE_NOT_PYTHON',
+      })
+    }
+    if (language === 'node' && hasEntry && isOutsideServiceDir(webApp.entry)) {
       messages.push(
         `webApps.${name}.entry must be a path inside the service directory, for example src/server.js.`,
       )
     } else if (
-      typeof webApp.entry === 'string' &&
+      language === 'node' &&
+      hasEntry &&
       !webApp.package?.artifact &&
       looksLikeFileExport(webApp.entry, serviceDir)
     ) {
@@ -541,11 +667,21 @@ export function validateWebApps({
       )
     }
 
-    messages.push(...validateLiteralValues(name, webApp))
+    messages.push(...validateLiteralValues(name, webApp, language))
     messages.push(...validateEnumValues(name, webApp))
     if (webApp.environment == null || isPlainObject(webApp.environment)) {
-      messages.push(...validateEnvironment(name, webApp, provider.environment))
+      messages.push(
+        ...validateEnvironment(name, webApp, provider.environment, language),
+      )
     }
+  }
+
+  if (hasPythonWebApp && pythonRequirementsPluginListed) {
+    messages.push({
+      message:
+        "The serverless-python-requirements plugin doesn't package web apps. Remove it from plugins: the Framework's built-in Python packaging reads the same custom.pythonRequirements settings.",
+      code: 'WEB_APPS_PYTHON_COMMUNITY_PLUGIN',
+    })
   }
 
   return messages

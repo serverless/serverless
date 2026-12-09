@@ -2274,17 +2274,21 @@ sandboxes:
 
 ## Web Apps (Lambda Web Functions)
 
-The `webApps` top-level property defines [Web Apps](./web-apps.md): HTTP servers (Express, Fastify, Hono, Next.js) that run as AWS Lambda Web Functions, each listening on `process.env.PORT`. `serverless deploy` packages each one, deploys it with its own HTTPS endpoint and log groups, and prints the URL; `serverless invoke` and `logs` take `--web-app <name>`, and `serverless dev` runs web apps locally. Web apps take these provider settings as defaults: `environment`, `iam`, `vpc`, `tags`, `kmsKeyArn`, `logRetentionInDays`, `logDataProtectionPolicy`, the `logs.lambda` log levels, an explicitly set `timeout`, and `runtime` when it is `nodejs24.x` or newer. Only `entry` is required:
+The `webApps` top-level property defines [Web Apps](./web-apps.md): HTTP servers (Express, Fastify, Hono, Next.js) that run as AWS Lambda Web Functions, each listening on `process.env.PORT`, and [Python ASGI and WSGI apps](./web-apps.md#python-web-apps) (FastAPI, Flask, Django), whose `entry` names the application object. `serverless deploy` packages each one, deploys it with its own HTTPS endpoint and log groups, and prints the URL; `serverless invoke` and `logs` take `--web-app <name>`, and `serverless dev` runs web apps locally. Web apps take these provider settings as defaults: `environment`, `iam`, `vpc`, `tags`, `kmsKeyArn`, `logRetentionInDays`, `logDataProtectionPolicy`, the `logs.lambda` log levels, an explicitly set `timeout`, and `runtime` when it is a runtime of the web app's language. Only `entry` is required:
 
 ```yml
 # serverless.yml
 
 webApps:
   orders: # web app name: letters, digits, - and _, ending in a letter or digit
-    # required, the file that starts the HTTP server, inside the service directory (the path inside the zip with package.artifact)
+    # required, the file that starts the HTTP server, inside the service directory (the path inside the zip with package.artifact).
+    # A Python web app names its application object instead: <path>.py:<name>, for example src/main.py:app
     entry: src/server.ts
-    # optional, Node.js 24 or newer as nodejsNN.x (default: provider.runtime when it is nodejs24.x or newer, otherwise nodejs24.x)
+    # optional, Node.js 24 or newer as nodejsNN.x (default: provider.runtime when it is nodejs24.x or newer, otherwise nodejs24.x).
+    # For a .py entry, Python 3.15 or newer as python3.NN (default: provider.runtime when it is python3.15 or newer, otherwise python3.15)
     runtime: nodejs24.x
+    # optional, Python web apps only: the directory that becomes the package root; entry and the dependency files are read from it
+    # module: web
     # optional, deployed name: letters, digits, - and _, up to 64 characters (default: <service>-<stage>-<name>)
     name: ${sls:stage}-orders
     # optional, description to publish to AWS
@@ -2293,7 +2297,8 @@ webApps:
     timeout: 60
     # optional, the most concurrent requests per execution environment, 1-128 (Lambda's default: 64)
     maxConcurrency: 64
-    # optional, merged over provider.environment; PORT, HOSTNAME and AWS_LAMBDA_NODEJS_ENTRYPOINT are set by the Framework
+    # optional, merged over provider.environment; PORT, HOSTNAME and AWS_LAMBDA_NODEJS_ENTRYPOINT (Node.js)
+    # or AWS_LAMBDA_PYTHON_ENTRYPOINT (Python) are set by the Framework
     environment:
       TABLE_NAME: !Ref OrdersTable
     # optional, log levels, case-insensitive (default: the provider.logs.lambda levels, otherwise Lambda's default, info)
@@ -2352,7 +2357,8 @@ webApps:
     # optional, merged over provider.tags
     tags:
       team: orders
-    # optional, false skips esbuild for this web app; esbuild bundles any entry (default: esbuild for a TypeScript entry)
+    # optional, false skips esbuild for this web app; esbuild bundles any entry (default: esbuild for a TypeScript entry).
+    # A Python web app takes only false, which skips installing its dependencies
     build: esbuild
     package:
       # optional, applied after the service-level package.patterns
@@ -3012,7 +3018,7 @@ custom:
 
 ### Python requirements
 
-[Install Python requirements into the package](./python.md) from `requirements.txt`, Pipenv, Poetry or uv. The Framework installs requirements only when `custom.pythonRequirements` is set, even as `{}`:
+[Install Python requirements into the package](./python.md) from `requirements.txt`, Pipenv, Poetry or uv. The Framework installs the requirements of functions and agents only when `custom.pythonRequirements` is set, even as `{}`; [Python web apps](./web-apps.md#python-dependencies) get theirs without it, and the block configures them too (except `layer` and `zip`):
 
 ```yml
 # serverless.yml

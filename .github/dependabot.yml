@@ -193,6 +193,8 @@ updates:
   # pyproject.toml. dependabot-coverage.test.js keeps both lists complete.
   - package-ecosystem: 'pip'
     directories:
+      - '/packages/sf-core/tests/integration/web-apps-python/fixture'
+      - '/packages/sf-core/tests/integration/web-apps-python/fixture/web'
       - '/packages/sf-core/tests/python/tests/base'
       - '/packages/sf-core/tests/python/tests/base/fn2'
       - '/packages/sf-core/tests/python/tests/function_level_individually_all_individual/module1'

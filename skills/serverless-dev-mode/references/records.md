@@ -84,7 +84,7 @@ left out.
 | `credentials.refreshed`     | —                                                                                                                       |
 | `function.lost`             | `function`, `state` (below)                                                                                             |
 | `web_app.lost`              | `web_app`, `state` (`detached`, `taken_over`, `taken_over_by_you`, `function_deleted`), `owner` (with `taken_over`)     |
-| `server.started`            | `web_app`, `port`, `source` (`config`, `entry`)                                                                         |
+| `server.started`            | `web_app`, `port`, `source` (`config`, `entry`, `python-entry`)                                                         |
 | `server.exited`             | `web_app`, `code`, `signal`                                                                                             |
 | `request.start`             | `web_app`, `request_id`, `method`, `path`, `source` (`relay`, `local`, `replay`)                                        |
 | `request.end`               | `web_app`, `request_id`, `source`, `method`, `path`, `outcome`, `status_code`, `duration_ms`, `bytes`, `reason`, `file` |

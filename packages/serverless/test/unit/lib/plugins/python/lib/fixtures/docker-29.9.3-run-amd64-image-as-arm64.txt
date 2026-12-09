@@ -1,0 +1,7 @@
+Unable to find image 'public.ecr.aws/sam/build-python3.13:latest-x86_64' locally
+latest-x86_64: Pulling from sam/build-python3.13
+Digest: sha256:48157ae30785edad98291728a3ddf61b948bcf801b39464eed72d5ad6af67cbf
+Status: Image is up to date for public.ecr.aws/sam/build-python3.13:latest-x86_64
+docker: Error response from daemon: image with reference public.ecr.aws/sam/build-python3.13:latest-x86_64 was found but does not provide the specified platform (linux/arm64)
+
+Run 'docker run --help' for more information

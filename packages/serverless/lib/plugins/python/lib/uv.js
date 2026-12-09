@@ -4,6 +4,23 @@ import spawn from 'child-process-ext/spawn.js'
 import semver from 'semver'
 import { ServerlessError } from '@serverless/util'
 
+/**
+ * Where a Pipfile or uv.lock export is written: `.serverless/requirements.txt`
+ * for the service directory (functions, agents), or
+ * `.serverless/<module>/requirements.txt` for a web app's module directory.
+ * @param {string} servicePath
+ * @param {string} [modulePath] - set only for a web app
+ * @return {string}
+ */
+function generatedRequirementsPath(servicePath, modulePath) {
+  return path.join(
+    servicePath,
+    '.serverless',
+    modulePath || '.',
+    'requirements.txt',
+  )
+}
+
 async function getUvVersion(pluginInstance) {
   try {
     const res = await spawn('uv', ['--version'], {
@@ -42,12 +59,21 @@ async function getUvVersion(pluginInstance) {
   }
 }
 
-async function uvToRequirements(pluginInstance) {
+/**
+ * Export uv.lock as a requirements.txt for the install: from the service
+ * directory to `.serverless/requirements.txt`, or, for a web app (`modulePath`
+ * given), from its module directory to `.serverless/<module>/requirements.txt`.
+ * @param {Object} pluginInstance
+ * @param {Object} [opts]
+ * @param {string} [opts.modulePath] - a web app's module directory, relative
+ *   to the service ('.' for the service directory)
+ */
+async function uvToRequirements(pluginInstance, { modulePath } = {}) {
   const { servicePath, options, serverless, log, progress } = pluginInstance
 
   if (!options.useUv) return
 
-  const moduleProjectPath = servicePath
+  const moduleProjectPath = path.join(servicePath, modulePath || '.')
   const uvLockPath = path.join(moduleProjectPath, 'uv.lock')
   if (!fse.existsSync(uvLockPath)) return
 
@@ -66,8 +92,8 @@ async function uvToRequirements(pluginInstance) {
 
   try {
     await getUvVersion(pluginInstance)
-    fse.ensureDirSync(path.join(servicePath, '.serverless'))
-    const outPath = path.join(servicePath, '.serverless', 'requirements.txt')
+    const outPath = generatedRequirementsPath(servicePath, modulePath)
+    fse.ensureDirSync(path.dirname(outPath))
     const args = [
       'export',
       '--no-dev',
@@ -96,4 +122,4 @@ async function uvToRequirements(pluginInstance) {
   }
 }
 
-export { uvToRequirements, getUvVersion }
+export { uvToRequirements, getUvVersion, generatedRequirementsPath }

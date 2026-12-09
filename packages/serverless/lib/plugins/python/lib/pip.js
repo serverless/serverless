@@ -4,18 +4,34 @@ import spawn from 'child-process-ext/spawn.js'
 import shellQuote from 'shell-quote'
 import os from 'os'
 import { ServerlessError } from '@serverless/util'
-import { buildImage, getBindPath, getDockerUid } from './docker.js'
+import {
+  buildImage,
+  dockerImageForTarget,
+  dockerPlatformForTarget,
+  getBindPath,
+  getDockerUid,
+  isPlatformMismatch,
+} from './docker.js'
 import { deleteFiles, getStripCommand, getStripMode } from './slim.js'
 import { isPoetryProject, pyprojectTomlToRequirements } from './poetry.js'
-import { getUvVersion } from './uv.js'
+import {
+  generatedRequirementsPath,
+  getUvVersion,
+  uvToRequirements,
+} from './uv.js'
+import { pipfileToRequirements } from './pipenv.js'
 import tomlParse from '@iarna/toml/parse-string.js'
 import {
   checkForAndDeleteMaxCacheVersions,
+  explicitPythonBin,
   getRequirementsWorkingPath,
   getSourceDateEpoch,
   getUserCachePath,
+  resolveInstallTarget,
   sha256Path,
+  targetPythonVersion,
 } from './shared.js'
+import { pythonCandidates } from '../../aws/dev/local/adapters/python.js'
 
 const { quote } = shellQuote
 
@@ -70,6 +86,21 @@ function mergeCommands(commands) {
 }
 
 /**
+ * Where an install reads a Pipfile or uv.lock (`dir`) and where their export
+ * is written (`generated`): the service directory for functions and agents,
+ * as always; a web app's module directory for a web app.
+ * @param {string} servicePath
+ * @param {string} [webAppModule] - a web app's module path ('.' for none)
+ * @return {{ dir: string, generated: string }}
+ */
+function lockFileLocation(servicePath, webAppModule) {
+  return {
+    dir: path.join(servicePath, webAppModule || '.'),
+    generated: generatedRequirementsPath(servicePath, webAppModule),
+  }
+}
+
+/**
  * Just generate the requirements file in the .serverless folder
  * @param {string} requirementsPath
  * @param {string} targetFile
@@ -82,8 +113,10 @@ function generateRequirementsFile(
   requirementsPath,
   targetFile,
   pluginInstance,
+  lockFiles = lockFileLocation(pluginInstance.servicePath),
 ) {
-  const { serverless, servicePath, options, log } = pluginInstance
+  const { serverless, options, log } = pluginInstance
+  const { dir: lockDir, generated } = lockFiles
   const modulePath = path.dirname(requirementsPath)
   if (options.usePoetry && isPoetryProject(modulePath)) {
     filterRequirementsFile(targetFile, targetFile, pluginInstance)
@@ -96,13 +129,9 @@ function generateRequirementsFile(
     }
   } else if (
     options.usePipenv &&
-    fse.existsSync(path.join(servicePath, 'Pipfile'))
+    fse.existsSync(path.join(lockDir, 'Pipfile'))
   ) {
-    filterRequirementsFile(
-      path.join(servicePath, '.serverless/requirements.txt'),
-      targetFile,
-      pluginInstance,
-    )
+    filterRequirementsFile(generated, targetFile, pluginInstance)
     if (log) {
       log.info(`Parsed requirements.txt from Pipfile in ${targetFile}`)
     } else {
@@ -110,15 +139,8 @@ function generateRequirementsFile(
         `Parsed requirements.txt from Pipfile in ${targetFile}...`,
       )
     }
-  } else if (
-    options.useUv &&
-    fse.existsSync(path.join(servicePath, 'uv.lock'))
-  ) {
-    filterRequirementsFile(
-      path.join(servicePath, '.serverless/requirements.txt'),
-      targetFile,
-      pluginInstance,
-    )
+  } else if (options.useUv && fse.existsSync(path.join(lockDir, 'uv.lock'))) {
+    filterRequirementsFile(generated, targetFile, pluginInstance)
     if (log) {
       log.info(`Parsed requirements.txt from uv.lock in ${targetFile}`)
     } else {
@@ -168,6 +190,278 @@ async function pipAcceptsSystem(pythonBin, pluginInstance) {
 // (python3.13 for python3.13), which is often installed only as `python3`.
 function pythonNotFoundMessage(pythonBin) {
   return `"${pythonBin}" was not found. Python requirements are installed with the interpreter named after the runtime unless custom.pythonRequirements.pythonBin names another; install ${pythonBin}, or set pythonBin to the interpreter you have (for example "python3"), which must be the runtime's Python version.`
+}
+
+/**
+ * Who a target install is for, as error messages name it.
+ * @param {Object} funcOptions
+ * @return {string}
+ */
+function targetSubject(funcOptions) {
+  if (funcOptions.isWebApp) return `Web app "${funcOptions.name}"`
+  if (funcOptions.isAgent) return `Agent "${funcOptions.name}"`
+  return 'This service'
+}
+
+function targetPythonNotFoundError(funcOptions, tried) {
+  return new ServerlessError(
+    `${targetSubject(funcOptions)} needs a local Python 3 with pip to download its dependencies, and none was found (tried ${tried.join(', ')}). Install Python 3, activate a virtual environment, or set custom.pythonRequirements.pythonBin.`,
+    funcOptions.isWebApp
+      ? 'WEB_APPS_PYTHON_NOT_FOUND'
+      : 'PYTHON_REQUIREMENTS_PYTHON_NOT_FOUND',
+    { stack: false },
+  )
+}
+
+function wheelMissingError(funcOptions, requirement) {
+  const { target } = funcOptions
+  const remedies = funcOptions.isWebApp
+    ? 'Use a version that publishes one, remove it, build in Docker (custom.pythonRequirements.dockerizePip: true), or bring your own dependencies with build: false.'
+    : 'Use a version that publishes one, remove it, or build in Docker (custom.pythonRequirements.dockerizePip: true).'
+  return new ServerlessError(
+    `${targetSubject(funcOptions)} needs ${requirement}, which publishes no wheel for Linux ${target.architecture} and Python ${targetPythonVersion(target.runtime)} (it may ship source only). ${remedies}`,
+    funcOptions.isWebApp
+      ? 'WEB_APPS_PYTHON_WHEEL_MISSING'
+      : 'PYTHON_REQUIREMENTS_WHEEL_MISSING',
+    { stack: false },
+  )
+}
+
+function dockerArm64Error(funcOptions) {
+  const hostArch =
+    { x64: 'x86_64', arm64: 'arm64' }[process.arch] || process.arch
+  return new ServerlessError(
+    `Docker can't run the Linux arm64 build image on this ${hostArch} machine. Turn on arm64 emulation in Docker (Docker Desktop has it; on Linux, install QEMU binfmt handlers), or remove dockerizePip to download arm64 wheels without Docker.`,
+    funcOptions.isWebApp
+      ? 'WEB_APPS_PYTHON_DOCKER_ARM64'
+      : 'PYTHON_REQUIREMENTS_DOCKER_ARM64',
+    { stack: false },
+  )
+}
+
+/**
+ * A user dockerImage or dockerFile that Docker can't run as the target's
+ * platform because the image has no variant for it.
+ * @param {Object} funcOptions
+ * @param {Object} options - custom.pythonRequirements
+ * @return {ServerlessError}
+ */
+function dockerImageNotArm64Error(funcOptions, options) {
+  const image = options.dockerFile
+    ? `the Docker image built from "${options.dockerFile}"`
+    : `Docker image "${options.dockerImage}"`
+  return new ServerlessError(
+    `${targetSubject(funcOptions)} installs its Python packages in ${image}, which has no linux/arm64 variant. Use an arm64 or multi-arch image (for example ${dockerImageForTarget(funcOptions.target)}), or remove dockerImage/dockerFile to use the default.`,
+    funcOptions.isWebApp
+      ? 'WEB_APPS_PYTHON_DOCKER_IMAGE_NOT_ARM64'
+      : 'PYTHON_REQUIREMENTS_DOCKER_IMAGE_NOT_ARM64',
+    { stack: false },
+  )
+}
+
+// Written to stderr by the version check that runs before pip in a user
+// dockerImage or dockerFile, followed by the image's major.minor.
+const PYTHON_MISMATCH_MARKER = 'SLS_PYTHON_VERSION_MISMATCH'
+
+/**
+ * A command that exits 0 when pythonBin is the target runtime's Python and
+ * otherwise fails with PYTHON_MISMATCH_MARKER and the version it found. It
+ * runs first in the same container as pip, so it costs no extra container.
+ * @param {string} pythonBin
+ * @param {InstallTarget} target
+ * @return {string[]}
+ */
+function pythonVersionCheckCommand(pythonBin, target) {
+  const [major, minor] = targetPythonVersion(target.runtime).split('.')
+  return [
+    pythonBin,
+    '-c',
+    `import sys; v=sys.version_info[:2]; sys.exit(0 if v==(${Number(major)}, ${Number(minor)}) else '${PYTHON_MISMATCH_MARKER} %d.%d' % v)`,
+  ]
+}
+
+/**
+ * A user dockerImage or dockerFile whose Python isn't the target runtime's:
+ * pip there installs packages built for another Python, which deploy but fail
+ * to import on Lambda.
+ * @param {Object} funcOptions
+ * @param {Object} options - custom.pythonRequirements
+ * @param {string} found - the image's Python version, e.g. 3.13
+ * @param {string} pythonBin
+ * @return {ServerlessError}
+ */
+function dockerPythonMismatchError(funcOptions, options, found, pythonBin) {
+  const version = targetPythonVersion(funcOptions.target.runtime)
+  const image = options.dockerFile
+    ? `the Docker image built from "${options.dockerFile}"`
+    : `the Docker image "${options.dockerImage}"`
+  return new ServerlessError(
+    `${targetSubject(funcOptions)} runs on python${version}, but ${image} runs Python ${found} (${pythonBin}), so its packages would not load on Lambda. Use an image with Python ${version}, for example ${dockerImageForTarget(funcOptions.target)}, or set custom.pythonRequirements.pythonBin to its Python ${version}.`,
+    funcOptions.isWebApp
+      ? 'WEB_APPS_PYTHON_DOCKER_PYTHON_MISMATCH'
+      : 'PYTHON_REQUIREMENTS_DOCKER_PYTHON_MISMATCH',
+    { stack: false },
+  )
+}
+
+function processOutput(e) {
+  return [e && e.message, e && e.stderrBuffer, e && e.stdoutBuffer]
+    .filter(Boolean)
+    .map(String)
+    .join('\n')
+}
+
+// pip and uv also report "no version" when the index can't be reached; that
+// isn't a missing wheel.
+const NETWORK_FAILURE =
+  /NewConnectionError|Failed to establish a new connection|ProxyError|SSLError|ConnectTimeout|ReadTimeout|Max retries exceeded|Name or service not known|Temporary failure in name resolution|nodename nor servname|error sending request|dns error/i
+
+/**
+ * The requirement a binary-only install found no wheel for, from pip's or
+ * uv's output, or null.
+ * @param {string} output
+ * @return {string|null}
+ */
+function missingWheelRequirement(output) {
+  const text = output.replace(/\s+/g, ' ')
+  if (NETWORK_FAILURE.test(text)) return null
+  const pip =
+    /Could not find a version that satisfies the requirement (.+?) \(from versions: none\)/.exec(
+      text,
+    )
+  if (pip) return pip[1]
+  // uv names the package in a hint when no version of it has a usable wheel
+  // (an unpinned requirement explains itself over several "and because"
+  // clauses that carry version ranges, not the requirement).
+  const uvHint =
+    /Wheels are required for `([^`]+)` because building from source is disabled/.exec(
+      text,
+    )
+  if (uvHint) return uvHint[1]
+  const uv = /Because (\S+) has no (?:usable )?wheels/.exec(text)
+  return uv ? uv[1] : null
+}
+
+/**
+ * Whether `pythonBin -m pip` runs, on Python 3.
+ * @param {string} pythonBin
+ * @return {Promise<boolean>}
+ */
+async function runsPython3WithPip(pythonBin) {
+  try {
+    const res = await spawn(pythonBin, ['-m', 'pip', '--version'])
+    const stdout = (res.stdoutBuffer && res.stdoutBuffer.toString()) || ''
+    return /\(python 3\.\d+\)/.test(stdout)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The interpreter that runs pip for a cross-target download. pip only
+ * downloads wheels for the target there, so any local Python 3 with pip
+ * works: the user's pythonBin when set, else the first of Dev Mode's
+ * candidates (active virtual environment, .venv in the requirements'
+ * directory, then in the service directory, python3, python), and on
+ * Windows the interpreter the py launcher picks. Never the one named after
+ * provider.runtime, which may not exist and has nothing to do with the target.
+ * @param {Object} pluginInstance
+ * @param {Object} funcOptions
+ * @return {Promise<string>}
+ */
+async function resolveTargetPython(pluginInstance, funcOptions) {
+  const { options, serverless, servicePath } = pluginInstance
+  const explicit = explicitPythonBin(options, serverless)
+  const tried = explicit
+    ? [explicit]
+    : pythonCandidates({
+        serviceDir: servicePath,
+        codeRoot: path.join(servicePath, funcOptions.module || '.'),
+      })
+  // On Windows, then the Python 3 the py launcher picks, as Dev Mode does: a
+  // python.org install doesn't put python on PATH by default.
+  const useLauncher = !explicit && process.platform === 'win32'
+  pluginInstance.targetPythonBins ??= new Map()
+  const key = tried.join('\0')
+  if (!pluginInstance.targetPythonBins.get(key)) {
+    for (const candidate of tried) {
+      if (await runsPython3WithPip(candidate)) {
+        pluginInstance.targetPythonBins.set(key, candidate)
+        break
+      }
+    }
+  }
+  if (!pluginInstance.targetPythonBins.get(key) && useLauncher) {
+    const launched = await pyLauncherPython()
+    if (launched && (await runsPython3WithPip(launched))) {
+      pluginInstance.targetPythonBins.set(key, launched)
+    }
+  }
+  const found = pluginInstance.targetPythonBins.get(key)
+  if (!found) {
+    throw targetPythonNotFoundError(
+      funcOptions,
+      useLauncher ? [...tried, 'py -3'] : tried,
+    )
+  }
+  return found
+}
+
+/**
+ * The interpreter the Windows py launcher starts for `py -3` (its own path,
+ * so the launcher itself never runs pip), or null.
+ * @return {Promise<string|null>}
+ */
+async function pyLauncherPython() {
+  try {
+    const res = await spawn('py', [
+      '-3',
+      '-c',
+      'import sys; print(sys.executable)',
+    ])
+    const executable = (
+      (res.stdoutBuffer && res.stdoutBuffer.toString()) ||
+      ''
+    ).trim()
+    return executable || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The installer flags that make pip or uv download for a binary-only target,
+ * placed before the user's pipCmdExtraArgs. Both manylinux tags: wheels
+ * built for glibc 2.28 (numpy 2.3 and later, for example) carry only the
+ * second, and the Lambda runtimes (Amazon Linux 2023) load both.
+ * @param {Object} target
+ * @param {boolean} usingUv
+ * @return {string[]}
+ */
+function targetInstallArgs(target, usingUv) {
+  if (!target || !target.binaryOnly) return []
+  const machine = target.architecture === 'arm64' ? 'aarch64' : 'x86_64'
+  const pythonVersion = targetPythonVersion(target.runtime)
+  if (usingUv) {
+    return [
+      '--python-platform',
+      `${machine}-manylinux_2_28`,
+      '--python-version',
+      pythonVersion,
+      '--only-binary=:all:',
+    ]
+  }
+  return [
+    '--platform',
+    `manylinux2014_${machine}`,
+    '--platform',
+    `manylinux_2_28_${machine}`,
+    '--implementation',
+    'cp',
+    '--python-version',
+    pythonVersion,
+    '--only-binary=:all:',
+  ]
 }
 
 // Each item is one pip argument (or an option and its value, split on the
@@ -222,9 +516,43 @@ async function installRequirements(targetFolder, pluginInstance, funcOptions) {
       await getUvVersion(pluginInstance)
     }
 
+    // An install for a target (web apps, agents). Functions have none and
+    // install exactly as before.
+    const target = funcOptions.target
+    let pythonBin = options.pythonBin
+    if (target && options.dockerizePip) {
+      // The default build image's own interpreter, whatever pythonBin names
+      // locally. In a user dockerImage or dockerFile, the pythonBin the user
+      // set (it may have only python3.x), else python.
+      const userImage = Boolean(options.dockerImage || options.dockerFile)
+      pythonBin =
+        (userImage && explicitPythonBin(options, serverless)) || 'python'
+    } else if (target && target.binaryOnly && !usingUv) {
+      pythonBin = await resolveTargetPython(pluginInstance, funcOptions)
+    }
+
     const pipCmd = usingUv
       ? ['uv', 'pip', 'install']
-      : [options.pythonBin, '-m', 'pip', 'install']
+      : [pythonBin, '-m', 'pip', 'install']
+    // In a user image, uv would pick the first Python on PATH; install for
+    // the interpreter the version check runs.
+    if (
+      usingUv &&
+      target &&
+      options.dockerizePip &&
+      (options.dockerImage || options.dockerFile)
+    ) {
+      pipCmd.push('--python', pythonBin)
+    }
+
+    if (target && target.binaryOnly) {
+      if (log) {
+        log.info(
+          `Downloading wheels for Linux ${target.architecture} and Python ${targetPythonVersion(target.runtime)}`,
+        )
+      }
+      pipCmd.push(...targetInstallArgs(target, usingUv))
+    }
 
     const extraArgs = options.pipCmdExtraArgs
     assertPipCmdExtraArgs(extraArgs)
@@ -287,32 +615,6 @@ async function installRequirements(targetFolder, pluginInstance, funcOptions) {
       }
     }
 
-    // Add ARM64 platform flags for AgentCore agents
-    // AgentCore always runs on Linux ARM64, so we need cross-platform binaries
-    if (funcOptions.isAgent && funcOptions.architecture === 'arm64') {
-      if (log) {
-        log.info('Using ARM64 platform for AgentCore agent requirements')
-      }
-      // Extract Python version from agent runtime for cross-compilation.
-      // Handles both user-facing format (python3.13) and CF format (PYTHON_3_13).
-      const agentRuntime = funcOptions.config?.runtime || 'python3.13'
-      const pythonVersion = agentRuntime
-        .toLowerCase()
-        .replace(/^python/, '')
-        .replace(/^_/, '')
-        .replace(/_/g, '.')
-
-      pipCmd.push(
-        '--platform',
-        'manylinux2014_aarch64',
-        '--implementation',
-        'cp',
-        '--python-version',
-        pythonVersion,
-        '--only-binary=:all:',
-      )
-    }
-
     if (!options.dockerizePip) {
       // Push our local OS-specific paths for requirements and target directory
       pipCmd.push(
@@ -339,7 +641,7 @@ async function installRequirements(targetFolder, pluginInstance, funcOptions) {
       }
 
       if (!usingUv) {
-        if (await pipAcceptsSystem(options.pythonBin, pluginInstance)) {
+        if (await pipAcceptsSystem(pythonBin, pluginInstance)) {
           pipCmd.push('--system')
         }
       }
@@ -365,14 +667,30 @@ async function installRequirements(targetFolder, pluginInstance, funcOptions) {
           )
         }
         try {
+          // For a target, built as the target's platform, like the default
+          // image runs.
           dockerImage = await buildImage(
             options.dockerFile,
             options.dockerBuildCmdExtraArgs,
             pluginInstance,
+            target && dockerPlatformForTarget(target),
           )
+        } catch (e) {
+          if (target) {
+            const output = processOutput(e)
+            if (output.includes('exec format error'))
+              throw dockerArm64Error(funcOptions)
+            if (isPlatformMismatch(output))
+              throw dockerImageNotArm64Error(funcOptions, options)
+          }
+          throw e
         } finally {
           buildDockerImageProgress && buildDockerImageProgress.remove()
         }
+      } else if (target) {
+        // A user dockerImage or the default build image, run as the target's
+        // platform.
+        dockerImage = options.dockerImage || dockerImageForTarget(target)
       } else {
         dockerImage = dockerImageForFunction(funcOptions)
       }
@@ -389,7 +707,13 @@ async function installRequirements(targetFolder, pluginInstance, funcOptions) {
         await getBindPath(targetFolder, pluginInstance),
       )
 
-      dockerCmd.push('docker', 'run', '--rm', '-v', `${bindPath}:/var/task:z`)
+      dockerCmd.push('docker', 'run', '--rm')
+      // For a target, any image (default or the user's) runs as the target's
+      // platform, so pip can build from source in it.
+      if (target) {
+        dockerCmd.push('--platform', dockerPlatformForTarget(target))
+      }
+      dockerCmd.push('-v', `${bindPath}:/var/task:z`)
       if (options.dockerSsh) {
         const homePath = os.homedir()
         const sshKeyPath = options.dockerPrivateKey || `${homePath}/.ssh/id_rsa`
@@ -504,6 +828,12 @@ async function installRequirements(targetFolder, pluginInstance, funcOptions) {
       }
 
       dockerCmd.push(dockerImage)
+
+      // A user image may have any Python; the default one is named after the
+      // runtime. Check first, so a mismatch stops before pip installs.
+      if (target && (options.dockerImage || options.dockerFile)) {
+        pipCmds.unshift(pythonVersionCheckCommand(pythonBin, target))
+      }
     }
 
     // If enabled slimming, strip so files
@@ -557,6 +887,45 @@ async function installRequirements(targetFolder, pluginInstance, funcOptions) {
             'PYTHON_REQUIREMENTS_COMMAND_NOT_FOUND',
             { stack: false },
           )
+        }
+
+        if (
+          cmd === 'docker' &&
+          target &&
+          target.architecture === 'arm64' &&
+          `${stderr}\n${stdout}`.includes('exec format error')
+        ) {
+          throw dockerArm64Error(funcOptions)
+        }
+
+        const versionMismatch =
+          cmd === 'docker' &&
+          target &&
+          (options.dockerImage || options.dockerFile) &&
+          new RegExp(`${PYTHON_MISMATCH_MARKER} (\\d+\\.\\d+)`).exec(
+            `${stderr}\n${stdout}`,
+          )
+        if (versionMismatch) {
+          throw dockerPythonMismatchError(
+            funcOptions,
+            options,
+            versionMismatch[1],
+            pythonBin,
+          )
+        }
+
+        if (
+          cmd === 'docker' &&
+          target &&
+          (options.dockerImage || options.dockerFile) &&
+          isPlatformMismatch(`${stderr}\n${stdout}`)
+        ) {
+          throw dockerImageNotArm64Error(funcOptions, options)
+        }
+
+        if (cmd !== 'docker' && target && target.binaryOnly) {
+          const requirement = missingWheelRequirement(`${stderr}\n${stdout}`)
+          if (requirement) throw wheelMissingError(funcOptions, requirement)
         }
 
         if (cmd === 'docker') {
@@ -762,29 +1131,43 @@ function copyVendors(vendorFolder, targetFolder, { serverless, log }) {
 }
 
 /**
- * This checks if requirements file exists.
- * @param {string} servicePath
- * @param {Object} options
- * @param {string} fileName
+ * Which file an install reads its requirements from, checked in the order
+ * the install itself uses (generateRequirementsFile): a Poetry pyproject.toml
+ * next to `fileName`, a Pipfile or uv.lock in `lockDir`, then `fileName`
+ * itself. The usage analytics count web apps by this too.
+ * @param {string} lockDir where a Pipfile or uv.lock is looked for
+ * @param {Object} options - usePoetry, usePipenv and useUv
+ * @param {string} fileName - the requirements file's absolute path
+ * @return {'poetry'|'pipenv'|'uv'|'pip'|null} null without requirements
  */
-function requirementsFileExists(servicePath, options, fileName) {
+function requirementsSource(lockDir, options, fileName) {
   if (options.usePoetry && isPoetryProject(path.dirname(fileName))) {
-    return true
+    return 'poetry'
   }
 
-  if (options.usePipenv && fse.existsSync(path.join(servicePath, 'Pipfile'))) {
-    return true
+  if (options.usePipenv && fse.existsSync(path.join(lockDir, 'Pipfile'))) {
+    return 'pipenv'
   }
 
-  if (options.useUv && fse.existsSync(path.join(servicePath, 'uv.lock'))) {
-    return true
+  if (options.useUv && fse.existsSync(path.join(lockDir, 'uv.lock'))) {
+    return 'uv'
   }
 
   if (fse.existsSync(fileName)) {
-    return true
+    return 'pip'
   }
 
-  return false
+  return null
+}
+
+/**
+ * This checks if requirements file exists.
+ * @param {string} lockDir where a Pipfile or uv.lock is looked for
+ * @param {Object} options
+ * @param {string} fileName
+ */
+function requirementsFileExists(lockDir, options, fileName) {
+  return requirementsSource(lockDir, options, fileName) !== null
 }
 
 /**
@@ -809,8 +1192,15 @@ async function installRequirementsIfNeeded(
 
   await pyprojectTomlToRequirements(modulePath, pluginInstance)
 
+  // A web app reads its Pipfile and uv.lock from its module directory;
+  // functions and agents from the service directory.
+  const lockFiles = lockFileLocation(
+    servicePath,
+    funcOptions.isWebApp ? modulePath : undefined,
+  )
+
   // Skip requirements generation, if requirements file doesn't exist
-  if (!requirementsFileExists(servicePath, options, fileName)) {
+  if (!requirementsFileExists(lockFiles.dir, options, fileName)) {
     return false
   }
 
@@ -824,7 +1214,7 @@ async function installRequirementsIfNeeded(
   fse.ensureDirSync(requirementsTxtDirectory)
   const slsReqsTxt = path.join(requirementsTxtDirectory, 'requirements.txt')
 
-  generateRequirementsFile(fileName, slsReqsTxt, pluginInstance)
+  generateRequirementsFile(fileName, slsReqsTxt, pluginInstance, lockFiles)
 
   // If no requirements file or an empty requirements file, then do nothing
   if (!fse.existsSync(slsReqsTxt) || fse.statSync(slsReqsTxt).size == 0) {
@@ -843,18 +1233,14 @@ async function installRequirementsIfNeeded(
   // Then generate our MD5 Sum of this requirements file to determine where it should "go" to and/or pull cache from
   const reqChecksum = sha256Path(slsReqsTxt)
 
-  // For agents, use ARM64 architecture override to ensure separate cache from Lambda functions
-  const architectureOverride = funcOptions.isAgent
-    ? funcOptions.architecture
-    : undefined
-
-  // Then figure out where this cache should be, if we're caching, if we're in a module, etc
+  // Then figure out where this cache should be, if we're caching, if we're in a module, etc.
+  // An install for a target (web apps, agents) gets a folder of its own.
   const workingReqsFolder = getRequirementsWorkingPath(
     reqChecksum,
     requirementsTxtDirectory,
     options,
     serverless,
-    architectureOverride,
+    funcOptions.target,
   )
 
   // Check if our static cache is present and is valid
@@ -1038,38 +1424,123 @@ async function installAllRequirements() {
 
       const reqsInstalledAt = await installRequirementsIfNeeded(
         agent.module,
-        { ...agent, architecture: 'arm64', isAgent: true },
+        {
+          ...agent,
+          architecture: 'arm64',
+          isAgent: true,
+          target: resolveInstallTarget(
+            { runtime: agent.runtime, architecture: 'arm64', binaryOnly: true },
+            this.options,
+          ),
+        },
         this,
       )
 
       // Add requirements into .serverless/agent-{name}/requirements
-      let modulePath = path.join(
-        this.servicePath,
-        '.serverless',
-        `agent-${agent.name}`,
-        'requirements',
+      linkRequirements(
+        reqsInstalledAt,
+        path.join(
+          this.servicePath,
+          '.serverless',
+          `agent-${agent.name}`,
+          'requirements',
+        ),
+        this.options,
       )
-
-      if (
-        reqsInstalledAt &&
-        !fse.existsSync(modulePath) &&
-        reqsInstalledAt != modulePath
-      ) {
-        // Ensure parent directory exists
-        fse.ensureDirSync(path.dirname(modulePath))
-
-        if (this.options.useStaticCache) {
-          if (process.platform == 'win32') {
-            fse.copySync(reqsInstalledAt, modulePath)
-          } else {
-            fse.symlinkSync(reqsInstalledAt, modulePath)
-          }
-        } else {
-          fse.renameSync(reqsInstalledAt, modulePath)
-        }
-      }
     }
   }
 }
 
-export { assertPipCmdExtraArgs, installAllRequirements, pipAcceptsSystem }
+/**
+ * Make an install available at `requirementsPath` (where injection reads it):
+ * a link to the static cache folder (a copy on Windows), or the folder itself
+ * moved there without the static cache. Nothing happens when it is already
+ * there.
+ * @param {string|false} reqsInstalledAt
+ * @param {string} requirementsPath
+ * @param {Object} options
+ * @return {undefined}
+ */
+function linkRequirements(reqsInstalledAt, requirementsPath, options) {
+  if (
+    !reqsInstalledAt ||
+    fse.existsSync(requirementsPath) ||
+    reqsInstalledAt == requirementsPath
+  ) {
+    return
+  }
+  // Ensure parent directory exists
+  fse.ensureDirSync(path.dirname(requirementsPath))
+
+  if (options.useStaticCache) {
+    if (process.platform == 'win32') {
+      fse.copySync(reqsInstalledAt, requirementsPath)
+    } else {
+      fse.symlinkSync(reqsInstalledAt, requirementsPath)
+    }
+  } else {
+    fse.renameSync(reqsInstalledAt, requirementsPath)
+  }
+}
+
+/**
+ * Install a web app's dependencies for its target and return the folder to
+ * inject into its zip: `.serverless/webapp-<name>/requirements`, or null when
+ * the source directory holds no requirements (requirements.txt, Pipfile,
+ * uv.lock, or pyproject.toml with Poetry, all read from the source
+ * directory).
+ *
+ * Uses the plugin's custom.pythonRequirements options (installer, Docker,
+ * pipCmdExtraArgs, slim, vendor, noDeploy, caches). The install is keyed by
+ * the target, so it never shares a folder with a function's or an agent's.
+ * @param {Object} pluginInstance - The Python requirements plugin instance
+ * @param {Object} webApp
+ * @param {string} webApp.name - The web app's name in webApps
+ * @param {string} webApp.sourceDir - Where its requirements are: the module
+ *   directory, or the service directory; absolute, or relative to the service
+ * @param {import('./shared.js').InstallTarget} webApp.target - e.g.
+ *   webAppInstallTarget('python3.15')
+ * @return {Promise<string|null>}
+ */
+async function installWebAppRequirements(
+  pluginInstance,
+  { name, sourceDir, target },
+) {
+  const { servicePath, options } = pluginInstance
+  const modulePath =
+    path.relative(servicePath, path.resolve(servicePath, sourceDir || '.')) ||
+    '.'
+  // As the function path does before installing: export a Pipfile or uv.lock
+  // in the source directory to a requirements.txt.
+  await pipfileToRequirements.call(pluginInstance, { modulePath })
+  await uvToRequirements(pluginInstance, { modulePath })
+  const reqsInstalledAt = await installRequirementsIfNeeded(
+    modulePath,
+    {
+      name,
+      module: modulePath,
+      isWebApp: true,
+      target: resolveInstallTarget(target, options),
+    },
+    pluginInstance,
+  )
+  if (!reqsInstalledAt) return null
+  const requirementsPath = path.join(
+    servicePath,
+    '.serverless',
+    `webapp-${name}`,
+    'requirements',
+  )
+  // A link left from an earlier install in this .serverless points elsewhere.
+  if (reqsInstalledAt !== requirementsPath) fse.removeSync(requirementsPath)
+  linkRequirements(reqsInstalledAt, requirementsPath, options)
+  return requirementsPath
+}
+
+export {
+  assertPipCmdExtraArgs,
+  installAllRequirements,
+  installWebAppRequirements,
+  pipAcceptsSystem,
+  requirementsSource,
+}

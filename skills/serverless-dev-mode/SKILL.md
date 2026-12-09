@@ -12,7 +12,7 @@ description: >-
   or `--mode agents` sessions.
 metadata:
   managed-by: serverless-framework
-  version: '3'
+  version: '4'
   author: Serverless Inc.
 ---
 
@@ -215,6 +215,8 @@ Red flags — stop and re-read the rules when you are about to:
   server (`next dev --hostname 127.0.0.1`: `next dev` ignores `HOSTNAME`).
   One with the note `local_server_down` has a server not
   listening on `PORT`: requests to its real URL run the deployed code.
+  A Python web app with `python_server_missing` needs uvicorn installed in
+  the interpreter its `why` names (usually the service's `.venv`).
 - Hot reload works on the local URL only; on the real URL a refresh shows
   changes. The local URL answers `127.0.0.1`, `localhost` and `[::1]`
   only (403 for any other host).

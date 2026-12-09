@@ -319,7 +319,7 @@ class PluginManager {
     let errorMessage = `The "${pluginName}" plugin is now included by default in the Serverless Framework. You can remove it from the plugins list of your configuration file and from your package.json.`
     if (pluginName === 'serverless-python-requirements') {
       errorMessage +=
-        ' Built-in integration activates whenever `custom.pythonRequirements` is present (even `{}`), so keep or add that block.\nIt ships with uv support for fast, repeatable installs.'
+        ' Built-in integration activates for Python functions and agents whenever `custom.pythonRequirements` is present (even `{}`), so keep or add that block; Python web apps use it without the block.\nIt ships with uv support for fast, repeatable installs.'
     } else if (pluginName === 'serverless-apigateway-service-proxy') {
       errorMessage +=
         ' Built-in integration activates whenever `custom.apiGatewayServiceProxies` is present and non-empty, so you can remove the legacy plugin entry and keep just the `custom` block.'

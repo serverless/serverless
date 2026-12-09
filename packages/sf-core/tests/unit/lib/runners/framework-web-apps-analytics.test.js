@@ -11,6 +11,9 @@ beforeAll(() => {
   )
   fs.mkdirSync(path.join(serviceDir, 'src'))
   fs.writeFileSync(path.join(serviceDir, 'src', 'server.ts'), '')
+  fs.mkdirSync(path.join(serviceDir, 'api'))
+  fs.writeFileSync(path.join(serviceDir, 'api', 'main.py'), '')
+  fs.writeFileSync(path.join(serviceDir, 'api', 'uv.lock'), '')
 })
 
 afterAll(() => {
@@ -45,6 +48,27 @@ test('attaches webApps block when config defines web apps', () => {
     url: { public: 1 },
     explicit: { timeout: 1 },
   })
+})
+
+test('reports Python web apps with the installer read from the service directory', () => {
+  const details = detailsFor({
+    service: 'svc',
+    provider: { name: 'aws' },
+    webApps: { api: { entry: 'main.py:app', module: 'api', build: false } },
+  })
+  expect(details.webApps).toEqual({
+    count: 1,
+    entryKinds: { py: 1 },
+    url: { public: 1 },
+    explicit: { buildFalse: 1 },
+    python: { installer: { noInstall: 1 }, module: 1 },
+  })
+  const withInstall = detailsFor({
+    service: 'svc',
+    provider: { name: 'aws' },
+    webApps: { api: { entry: 'main.py:app', module: 'api' } },
+  })
+  expect(withInstall.webApps.python.installer.uv).toBe(1)
 })
 
 test('isEsbuildEnabled resolves entries against the service directory', () => {

@@ -334,6 +334,11 @@ const improveMessages = (resultErrorsSet) => {
           error.message = LAMBDA_RUNTIME_MESSAGE
           break
         }
+        // One pattern per language: name both rules, as the pattern case does
+        if (isWebAppRuntimeInstancePath(error.instancePath)) {
+          error.message = `must be ${RUNTIME_RULE}`
+          break
+        }
         // A literal or an intrinsic: word the error for the literal, as before intrinsics passed
         if (isWebAppRateLimitInstancePath(error.instancePath)) {
           error.message = `must be equal to one of the allowed values. ${WEB_APP_RATE_LIMIT_HINT}`

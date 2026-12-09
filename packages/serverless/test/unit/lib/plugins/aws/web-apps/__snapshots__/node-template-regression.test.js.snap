@@ -1,0 +1,928 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`Node web app templates are unchanged with a Node.js 26 provider.runtime 1`] = `
+{
+  "Outputs": {
+    "ApiWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "ApiWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+    "PrebuiltWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "PrebuiltWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+    "SiteWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "SiteWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+  },
+  "Resources": {
+    "ApiWebFunction": {
+      "DependsOn": [
+        "ApiWebFunctionLogGroup",
+        "ApiWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-api",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "ApiWebFunctionEndpoint": {
+      "DependsOn": [
+        "ApiWebFunction",
+        "ApiWebFunctionLogGroup",
+        "ApiWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-api",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "ApiWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "ApiWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-api.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "ApiWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-api",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "ApiWebFunctionRevision": {
+      "DependsOn": [
+        "ApiWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/api-d72cb559e36745d894d596b22ce319dba15d8379991f47488c18a1204fe554b4.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs26.x",
+          },
+        },
+        "FunctionName": "shop-dev-api",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "__sls_web_bootstrap.mjs",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+    "PrebuiltWebFunction": {
+      "DependsOn": [
+        "PrebuiltWebFunctionLogGroup",
+        "PrebuiltWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-prebuilt",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "PrebuiltWebFunctionEndpoint": {
+      "DependsOn": [
+        "PrebuiltWebFunction",
+        "PrebuiltWebFunctionLogGroup",
+        "PrebuiltWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-prebuilt",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "PrebuiltWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "PrebuiltWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-prebuilt.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "PrebuiltWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-prebuilt",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "PrebuiltWebFunctionRevision": {
+      "DependsOn": [
+        "PrebuiltWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/prebuilt-579ba444f31e9cbf9c3d571af6313a5176c265ba708b552a02a47e5cabcdf4c0.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs26.x",
+          },
+        },
+        "FunctionName": "shop-dev-prebuilt",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "server/index.mjs",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+    "SiteWebFunction": {
+      "DependsOn": [
+        "SiteWebFunctionLogGroup",
+        "SiteWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-site",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "SiteWebFunctionEndpoint": {
+      "DependsOn": [
+        "SiteWebFunction",
+        "SiteWebFunctionLogGroup",
+        "SiteWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-site",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "SiteWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "SiteWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-site.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "SiteWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-site",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "SiteWebFunctionRevision": {
+      "DependsOn": [
+        "SiteWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/site-86138b958b5fcbaeadedead206a23aedf381aad1510b564ebdf67421b9914d50.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs26.x",
+          },
+        },
+        "FunctionName": "shop-dev-site",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "__sls_web_bootstrap.mjs",
+            "TABLE": "orders",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+          "MaxConcurrencyPerEnvironment": 16,
+          "TelemetryConfig": {
+            "LoggingConfig": {
+              "ApplicationLogLevel": "DEBUG",
+            },
+          },
+          "TimeoutSeconds": 60,
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+  },
+}
+`;
+
+exports[`Node web app templates are unchanged with a Python provider.runtime and provider.environment 1`] = `
+{
+  "Outputs": {
+    "ApiWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "ApiWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+    "PrebuiltWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "PrebuiltWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+    "SiteWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "SiteWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+  },
+  "Resources": {
+    "ApiWebFunction": {
+      "DependsOn": [
+        "ApiWebFunctionLogGroup",
+        "ApiWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-api",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "ApiWebFunctionEndpoint": {
+      "DependsOn": [
+        "ApiWebFunction",
+        "ApiWebFunctionLogGroup",
+        "ApiWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-api",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "ApiWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "ApiWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-api.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "ApiWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-api",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "ApiWebFunctionRevision": {
+      "DependsOn": [
+        "ApiWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/api-d72cb559e36745d894d596b22ce319dba15d8379991f47488c18a1204fe554b4.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs24.x",
+          },
+        },
+        "FunctionName": "shop-dev-api",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "__sls_web_bootstrap.mjs",
+            "SHARED": "yes",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+    "PrebuiltWebFunction": {
+      "DependsOn": [
+        "PrebuiltWebFunctionLogGroup",
+        "PrebuiltWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-prebuilt",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "PrebuiltWebFunctionEndpoint": {
+      "DependsOn": [
+        "PrebuiltWebFunction",
+        "PrebuiltWebFunctionLogGroup",
+        "PrebuiltWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-prebuilt",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "PrebuiltWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "PrebuiltWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-prebuilt.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "PrebuiltWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-prebuilt",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "PrebuiltWebFunctionRevision": {
+      "DependsOn": [
+        "PrebuiltWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/prebuilt-579ba444f31e9cbf9c3d571af6313a5176c265ba708b552a02a47e5cabcdf4c0.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs24.x",
+          },
+        },
+        "FunctionName": "shop-dev-prebuilt",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "server/index.mjs",
+            "SHARED": "yes",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+    "SiteWebFunction": {
+      "DependsOn": [
+        "SiteWebFunctionLogGroup",
+        "SiteWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-site",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "SiteWebFunctionEndpoint": {
+      "DependsOn": [
+        "SiteWebFunction",
+        "SiteWebFunctionLogGroup",
+        "SiteWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-site",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "SiteWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "SiteWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-site.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "SiteWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-site",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "SiteWebFunctionRevision": {
+      "DependsOn": [
+        "SiteWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/site-86138b958b5fcbaeadedead206a23aedf381aad1510b564ebdf67421b9914d50.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs26.x",
+          },
+        },
+        "FunctionName": "shop-dev-site",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "__sls_web_bootstrap.mjs",
+            "SHARED": "yes",
+            "TABLE": "orders",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+          "MaxConcurrencyPerEnvironment": 16,
+          "TelemetryConfig": {
+            "LoggingConfig": {
+              "ApplicationLogLevel": "DEBUG",
+            },
+          },
+          "TimeoutSeconds": 60,
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+  },
+}
+`;
+
+exports[`Node web app templates are unchanged with no provider.runtime 1`] = `
+{
+  "Outputs": {
+    "ApiWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "ApiWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+    "PrebuiltWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "PrebuiltWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+    "SiteWebFunctionUrl": {
+      "Description": "Lambda Web Function URL",
+      "Value": {
+        "Fn::Join": [
+          "",
+          [
+            "https://",
+            {
+              "Fn::GetAtt": [
+                "SiteWebFunctionEndpoint",
+                "DomainName",
+              ],
+            },
+          ],
+        ],
+      },
+    },
+  },
+  "Resources": {
+    "ApiWebFunction": {
+      "DependsOn": [
+        "ApiWebFunctionLogGroup",
+        "ApiWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-api",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "ApiWebFunctionEndpoint": {
+      "DependsOn": [
+        "ApiWebFunction",
+        "ApiWebFunctionLogGroup",
+        "ApiWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-api",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "ApiWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "ApiWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-api.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "ApiWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-api",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "ApiWebFunctionRevision": {
+      "DependsOn": [
+        "ApiWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/api-d72cb559e36745d894d596b22ce319dba15d8379991f47488c18a1204fe554b4.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs24.x",
+          },
+        },
+        "FunctionName": "shop-dev-api",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "__sls_web_bootstrap.mjs",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+    "PrebuiltWebFunction": {
+      "DependsOn": [
+        "PrebuiltWebFunctionLogGroup",
+        "PrebuiltWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-prebuilt",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "PrebuiltWebFunctionEndpoint": {
+      "DependsOn": [
+        "PrebuiltWebFunction",
+        "PrebuiltWebFunctionLogGroup",
+        "PrebuiltWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-prebuilt",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "PrebuiltWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "PrebuiltWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-prebuilt.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "PrebuiltWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-prebuilt",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "PrebuiltWebFunctionRevision": {
+      "DependsOn": [
+        "PrebuiltWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/prebuilt-579ba444f31e9cbf9c3d571af6313a5176c265ba708b552a02a47e5cabcdf4c0.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs24.x",
+          },
+        },
+        "FunctionName": "shop-dev-prebuilt",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "server/index.mjs",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+    "SiteWebFunction": {
+      "DependsOn": [
+        "SiteWebFunctionLogGroup",
+        "SiteWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "FunctionName": "shop-dev-site",
+      },
+      "Type": "AWS::Lambda::WebFunction",
+    },
+    "SiteWebFunctionEndpoint": {
+      "DependsOn": [
+        "SiteWebFunction",
+        "SiteWebFunctionLogGroup",
+        "SiteWebFunctionLocalLogGroup",
+      ],
+      "Properties": {
+        "AuthType": "ApplicationManaged",
+        "EndpointName": "main",
+        "EndpointType": "HomeRegion",
+        "FunctionName": "shop-dev-site",
+        "RevisionWeights": [
+          {
+            "RevisionId": {
+              "Fn::GetAtt": [
+                "SiteWebFunctionRevision",
+                "RevisionId",
+              ],
+            },
+            "Weight": 100,
+          },
+        ],
+      },
+      "Type": "AWS::Lambda::WebFunctionEndpoint",
+    },
+    "SiteWebFunctionLocalLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-site.local",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "SiteWebFunctionLogGroup": {
+      "Properties": {
+        "LogGroupName": "/aws/lambda/web/shop-dev-site",
+      },
+      "Type": "AWS::Logs::LogGroup",
+    },
+    "SiteWebFunctionRevision": {
+      "DependsOn": [
+        "SiteWebFunction",
+      ],
+      "Properties": {
+        "BuildConfig": {
+          "CodeConfig": {
+            "S3Object": {
+              "Bucket": {
+                "Ref": "ServerlessDeploymentBucket",
+              },
+              "Key": "serverless/shop/dev/webapps/site-86138b958b5fcbaeadedead206a23aedf381aad1510b564ebdf67421b9914d50.zip",
+            },
+          },
+          "RuntimeConfig": {
+            "Runtime": "nodejs26.x",
+          },
+        },
+        "FunctionName": "shop-dev-site",
+        "ServiceConfig": {
+          "EnvironmentVariables": {
+            "AWS_LAMBDA_NODEJS_ENTRYPOINT": "__sls_web_bootstrap.mjs",
+            "TABLE": "orders",
+          },
+          "ExecutionRoleArn": {
+            "Fn::GetAtt": [
+              "IamRoleLambdaExecution",
+              "Arn",
+            ],
+          },
+          "MaxConcurrencyPerEnvironment": 16,
+          "TelemetryConfig": {
+            "LoggingConfig": {
+              "ApplicationLogLevel": "DEBUG",
+            },
+          },
+          "TimeoutSeconds": 60,
+        },
+      },
+      "Type": "AWS::Lambda::WebFunctionRevision",
+    },
+  },
+}
+`;

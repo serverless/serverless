@@ -1,11 +1,11 @@
 {
   "serverless-dev-mode": {
-    "version": 3,
-    "hash": "75ace21cb68cd680efc97577fe11e9468d7ce75a3ed71cdc5dd70675df6c4208"
+    "version": 4,
+    "hash": "f60a4478f7da45cc6659d814e03b28cbfdb325d153ff67f5e2ae8b88a37836ec"
   },
   "serverless-framework": {
-    "version": 6,
-    "hash": "7096fe799f0d2289b6c4fb1aa20dfc3b91ef98fb3c8ee2d1d1d8e0674771b6c0"
+    "version": 7,
+    "hash": "22dbfebe31592ca01cd20984527b506745e6bdd0bf527e6dc24d251edea8bef4"
   },
   "serverless-mcp": {
     "version": 5,

@@ -55,20 +55,105 @@ function checkForAndDeleteMaxCacheVersions({ serverless, options, log }) {
 }
 
 /**
+ * An install target: the Lambda runtime, the architecture and whether pip may
+ * only take wheels (a cross-target download, which can't build from source).
+ * Web apps and agents install for their own target; Python functions have
+ * none and install as they always have, for provider.runtime and
+ * provider.architecture with the interpreter named after the runtime.
+ * @typedef {{ runtime: string, architecture: string, binaryOnly: boolean }} InstallTarget
+ */
+
+/**
+ * The target a web app installs for: Linux arm64 wheels for its runtime.
+ * @param  {string} runtime e.g. python3.15
+ * @return {InstallTarget}
+ */
+function webAppInstallTarget(runtime) {
+  return { runtime, architecture: 'arm64', binaryOnly: true }
+}
+
+/**
+ * The target an install actually runs for. With dockerizePip the install runs
+ * natively in a Linux image of the target's architecture (the default build
+ * image, or the user's dockerImage or dockerFile run with --platform), so it
+ * can build from source and isn't binary-only.
+ * @param  {InstallTarget|undefined} target
+ * @param  {Object} options
+ * @return {InstallTarget|undefined}
+ */
+function resolveInstallTarget(target, options) {
+  if (!target) return undefined
+  return {
+    runtime: target.runtime,
+    architecture: target.architecture,
+    binaryOnly: Boolean(target.binaryOnly && !options?.dockerizePip),
+  }
+}
+
+/**
+ * The Python version of a runtime: python3.15 and PYTHON_3_15 give 3.15.
+ * @param  {string} runtime
+ * @return {string}
+ */
+function targetPythonVersion(runtime) {
+  return String(runtime)
+    .toLowerCase()
+    .replace(/^python/, '')
+    .replace(/^_/, '')
+    .replace(/_/g, '.')
+}
+
+/**
+ * The folder-name part that tells installs for different targets apart, for
+ * example arm64_python3.15_binary.
+ * @param  {InstallTarget} target
+ * @return {string}
+ */
+function getTargetKey(target) {
+  return [
+    target.architecture,
+    String(target.runtime).toLowerCase(),
+    ...(target.binaryOnly ? ['binary'] : []),
+  ].join('_')
+}
+
+/**
+ * The pythonBin the user set in custom.pythonRequirements (as the options
+ * getter normalises it), or null when it is the default named after
+ * provider.runtime.
+ * @param  {Object} options
+ * @param  {Object} serverless
+ * @return {string|null}
+ */
+function explicitPythonBin(options, serverless) {
+  const config = serverless?.service?.custom?.pythonRequirements
+  return config && typeof config === 'object' && config.pythonBin
+    ? options.pythonBin
+    : null
+}
+
+/**
  * A short hash of the settings that change what an install of a given
  * requirements.txt produces: the interpreter and runtime, where and how pip
  * runs and with which extra arguments, and what is stripped from or added to
  * the result. Every static cache name includes it, so changing one of them
  * installs afresh instead of reusing an install made another way (for
  * example macOS wheels cached before switching to Docker or to Linux wheels).
+ *
+ * Without a target the list, and so the hash, is exactly what it was before
+ * targets existed, so existing caches stay valid. For a target, its runtime
+ * replaces provider.runtime, the interpreter counts only when the user named
+ * one (a cross-target download never runs provider.runtime), and the
+ * architecture and binary-only mode are added.
  * @param  {Object} options
  * @param  {Object} serverless
+ * @param  {InstallTarget} [target]
  * @return {string}
  */
-function installSettingsHash(options, serverless) {
+function installSettingsHash(options, serverless, target) {
   const settings = [
-    options.pythonBin,
-    serverless?.service?.provider?.runtime,
+    target ? explicitPythonBin(options, serverless) : options.pythonBin,
+    target ? target.runtime : serverless?.service?.provider?.runtime,
     options.installer,
     options.dockerizePip,
     options.dockerImage,
@@ -79,6 +164,7 @@ function installSettingsHash(options, serverless) {
     options.slimPatterns,
     options.slimPatternsAppendDefaults,
     options.vendor,
+    ...(target ? [target.architecture, target.binaryOnly] : []),
   ]
   return createHash('sha256')
     .update(JSON.stringify(settings))
@@ -92,7 +178,8 @@ function installSettingsHash(options, serverless) {
  * @param  {string} requirementsTxtDirectory
  * @param  {Object} options
  * @param  {Object} serverless
- * @param  {string} [architectureOverride] - Optional architecture override (e.g., 'arm64' for AgentCore agents)
+ * @param  {InstallTarget} [target] - The install's target (web apps, agents).
+ *   Without one the path is a function install's, as it always was.
  * @return {string}
  */
 function getRequirementsWorkingPath(
@@ -100,24 +187,30 @@ function getRequirementsWorkingPath(
   requirementsTxtDirectory,
   options,
   serverless,
-  architectureOverride,
+  target,
 ) {
   // If we want to use the static cache
   if (options && options.useStaticCache) {
     if (subfolder) {
-      // Use architecture override if provided (for agents), otherwise use provider architecture
-      const architecture =
-        architectureOverride ||
-        serverless.service.provider.architecture ||
-        'x86_64'
-      subfolder = `${subfolder}_${installSettingsHash(options, serverless)}_${architecture}_slspyc`
+      const suffix = target
+        ? getTargetKey(target)
+        : serverless.service.provider.architecture || 'x86_64'
+      subfolder = `${subfolder}_${installSettingsHash(options, serverless, target)}_${suffix}_slspyc`
     }
     // If we have max number of cache items...
 
     return path.join(getUserCachePath(options), subfolder)
   }
 
-  // If we don't want to use the static cache, then fallback to the way things used to work
+  // If we don't want to use the static cache, then fallback to the way things used to work.
+  // A target gets a folder of its own, so it never installs over a function's requirements.
+  if (target) {
+    return path.join(
+      requirementsTxtDirectory,
+      getTargetKey(target),
+      'requirements',
+    )
+  }
   return path.join(requirementsTxtDirectory, 'requirements')
 }
 
@@ -234,4 +327,9 @@ export {
   installSettingsHash,
   getSourceDateEpoch,
   sha256Path,
+  explicitPythonBin,
+  getTargetKey,
+  resolveInstallTarget,
+  targetPythonVersion,
+  webAppInstallTarget,
 }

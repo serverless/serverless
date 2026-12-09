@@ -190,6 +190,11 @@
       "seconds": 214,
       "pin": "serverless-compose-state-bucket-integration-test prerequisite"
     },
+    "tests/integration/web-apps-python/web-apps-python.test.js": {
+      "shard": 1,
+      "seconds": 600,
+      "pin": "python3.15 Web Functions are an AWS preview, verified in us-east-1 only"
+    },
     "tests/integration/web-apps/web-apps-vpc.test.js": {
       "shard": 1,
       "seconds": 360,

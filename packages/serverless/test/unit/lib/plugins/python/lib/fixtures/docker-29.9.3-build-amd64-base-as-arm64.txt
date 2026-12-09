@@ -1,0 +1,32 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.x86run
+#1 transferring dockerfile: 120B done
+#1 WARN: InvalidBaseImagePlatform: Base image public.ecr.aws/sam/build-python3.13:latest-x86_64 was pulled with platform "linux/amd64", expected "linux/arm64" for current build (line 1)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for public.ecr.aws/sam/build-python3.13:latest-x86_64
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [1/2] FROM public.ecr.aws/sam/build-python3.13:latest-x86_64@sha256:48157ae30785edad98291728a3ddf61b948bcf801b39464eed72d5ad6af67cbf
+#4 resolve public.ecr.aws/sam/build-python3.13:latest-x86_64@sha256:48157ae30785edad98291728a3ddf61b948bcf801b39464eed72d5ad6af67cbf done
+#4 DONE 0.0s
+
+#5 [2/2] RUN python --version
+#5 CACHED
+
+#6 exporting to image
+#6 exporting layers done
+#6 exporting manifest sha256:ce7335e14a455370ae562ca0f0b88bf892715411bbc0ae17073bb20841982eb8 done
+#6 exporting config sha256:bebc97b2125050600005e0c7eb1dbc05f19ae617661fc9950574fa6dcdccac98 done
+#6 exporting attestation manifest sha256:49efb7b699551fd36fd83e33b6f89c850edafd6e812e6ed6ac3fc838a5a383e4 done
+#6 exporting manifest list sha256:13e4b5b2ea3cdef745ddd9eaad3b95eb8f3e7a3eb2a647be83bca4396d3a068d done
+#6 naming to docker.io/library/sls-test-x86run:latest done
+#6 DONE 0.0s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - InvalidBaseImagePlatform: Base image public.ecr.aws/sam/build-python3.13:latest-x86_64 was pulled with platform "linux/amd64", expected "linux/arm64" for current build (line 1)

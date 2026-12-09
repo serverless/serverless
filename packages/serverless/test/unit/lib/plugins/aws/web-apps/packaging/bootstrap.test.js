@@ -7,6 +7,8 @@ import { pathToFileURL } from 'url'
 import {
   generateBootstrap,
   normalizeEntryPath,
+  normalizeModulePath,
+  parsePythonEntry,
 } from '../../../../../../../lib/plugins/aws/web-apps/packaging/bootstrap.js'
 import { BOOTSTRAP_FILE } from '../../../../../../../lib/plugins/aws/web-apps/constants.js'
 
@@ -244,6 +246,81 @@ describe('web app bootstrap', () => {
       expect(normalizeEntryPath('.next/standalone/server.js')).toBe(
         '.next/standalone/server.js',
       )
+    })
+  })
+
+  describe('normalizeModulePath', () => {
+    it.each([
+      [undefined, ''],
+      ['', ''],
+      ['.', ''],
+      ['./', ''],
+      ['web', 'web'],
+      ['./web/', 'web'],
+      ['web\\api', 'web/api'],
+      ['web//api/', 'web/api'],
+    ])('reads %p as %p', (module, expected) => {
+      expect(normalizeModulePath(module)).toBe(expected)
+    })
+  })
+
+  describe('parsePythonEntry', () => {
+    it('splits the file, the callable and the module path', () => {
+      expect(parsePythonEntry('src/main.py:app')).toEqual({
+        file: 'src/main.py',
+        callable: 'app',
+        module: 'src.main',
+      })
+      expect(parsePythonEntry('app.py:application')).toEqual({
+        file: 'app.py',
+        callable: 'application',
+        module: 'app',
+      })
+    })
+
+    it('drops a leading ./ and reads backslashes as slashes', () => {
+      expect(parsePythonEntry('./src/api/main.py:app')).toEqual({
+        file: 'src/api/main.py',
+        callable: 'app',
+        module: 'src.api.main',
+      })
+      expect(parsePythonEntry('src\\main.py:app')).toEqual({
+        file: 'src/main.py',
+        callable: 'app',
+        module: 'src.main',
+      })
+    })
+
+    it('accepts identifiers with underscores, digits and non-ASCII letters', () => {
+      expect(parsePythonEntry('_pkg/v2_api/main_1.py:_App2')).toEqual({
+        file: '_pkg/v2_api/main_1.py',
+        callable: '_App2',
+        module: '_pkg.v2_api.main_1',
+      })
+      expect(parsePythonEntry('café/main.py:app').module).toBe('café.main')
+    })
+
+    it.each([
+      'src/main.py',
+      'src/main.py:',
+      'src/main.py:app:extra',
+      'asgi:src/main.py:app',
+      'src/main.js:app',
+      'src/main.py:app-1',
+      'src/main.py:1app',
+      'src/main.py:app.factory',
+      'my-app/main.py:app',
+      'src/2main.py:app',
+      'src/main.test.py:app',
+      'src//main.py:app',
+      '/srv/main.py:app',
+      '../main.py:app',
+      'src/../main.py:app',
+      '.py:app',
+      ':app',
+      '',
+    ])('rejects %p', (entry) => {
+      expect(parsePythonEntry(entry)).toBeNull()
     })
   })
 })

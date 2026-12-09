@@ -2,12 +2,15 @@
 
 Read this when a service has Python functions: packaging their dependencies,
 building them for Lambda from macOS or Windows, and iterating locally.
+Python web apps (`webApps` with a `.py` entry) follow other rules: see
+[web-apps.md](web-apps.md) (Python web apps).
 
 ## Dependencies
 
-The Framework packages `requirements.txt` (or a Pipfile, Poetry, or uv
-project) only when `serverless.yml` has a `custom.pythonRequirements` block;
-an empty one is enough:
+The Framework packages the requirements of functions and agents
+(`requirements.txt`, or a Pipfile, Poetry, or uv project) only when
+`serverless.yml` has a `custom.pythonRequirements` block; an empty one is
+enough (Python web apps install theirs without it):
 
 ```yaml
 provider:

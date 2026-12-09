@@ -163,6 +163,42 @@ describe('webApps schema', () => {
     },
   )
 
+  it.each(['python3.15', 'python3.16', 'python3.100'])(
+    'accepts runtime %s',
+    async (runtime) => {
+      expect(
+        await validate({ api: { entry: 'src/main.py:app', runtime } }),
+      ).toBeNull()
+    },
+  )
+
+  it.each(['python3.14', 'python3.12', 'python3', 'python4.0'])(
+    'rejects runtime %s with the rule for both languages',
+    async (runtime) => {
+      const message = await validate({
+        api: { entry: 'src/main.py:app', runtime },
+      })
+      expect(message).toContain(
+        "'webApps.api.runtime': must be nodejs24.x or newer (nodejsNN.x), or python3.15 or newer (python3.NN) for a .py entry",
+      )
+      expect(message.match(/webApps\.api\.runtime/g)).toHaveLength(1)
+    },
+  )
+
+  it('accepts a Python web app with module', async () => {
+    expect(
+      await validate({
+        api: { entry: 'app.py:app', module: 'web', build: false },
+      }),
+    ).toBeNull()
+  })
+
+  it('rejects an empty module', async () => {
+    expect(
+      await validate({ api: { entry: 'app.py:app', module: '' } }),
+    ).toMatch(/'webApps\.api\.module'/)
+  })
+
   it('rejects timeout above 900 and below 3', async () => {
     expect(
       await validate({ api: { entry: 'src/server.ts', timeout: 901 } }),

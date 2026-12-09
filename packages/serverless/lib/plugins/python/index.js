@@ -15,12 +15,37 @@ import {
   packRequirements,
   removeVendorHelper,
 } from './lib/zip.js'
-import { injectAllRequirements } from './lib/inject.js'
+import {
+  injectAllRequirements,
+  injectWebAppsRequirements,
+} from './lib/inject.js'
 import { layerRequirements } from './lib/layer.js'
 import { installAllRequirements } from './lib/pip.js'
 import { pipfileToRequirements } from './lib/pipenv.js'
 import { uvToRequirements } from './lib/uv.js'
 import { cleanup, cleanupCache } from './lib/clean.js'
+import { getWebAppsConfig } from '../aws/lib/web-apps.js'
+import { getWebAppLanguage, getWebAppRuntime } from '../aws/web-apps/runtime.js'
+import { normalizeModulePath } from '../aws/web-apps/packaging/bootstrap.js'
+
+/**
+ * Whether the service sets custom.pythonRequirements (any value but
+ * null/undefined; `false` and `enabled: false` keep the plugin from loading).
+ * @param {Object} serverless
+ * @return {boolean}
+ */
+const hasRequirementsBlock = (serverless) =>
+  serverless.service.custom?.pythonRequirements != null
+
+/**
+ * Whether the service has a Python web app (an entry naming a .py file).
+ * @param {Object} serverless
+ * @return {boolean}
+ */
+const hasPythonWebApp = (serverless) =>
+  Object.values(getWebAppsConfig(serverless)).some(
+    (webApp) => getWebAppLanguage(webApp) === 'python',
+  )
 
 class ServerlessPythonRequirements {
   /**
@@ -127,7 +152,18 @@ class ServerlessPythonRequirements {
     return options
   }
 
+  /**
+   * Python functions, agents and the layer install only with a
+   * custom.pythonRequirements block. Without it the plugin loads only for
+   * Python web apps, and function and agent zips stay as they are.
+   * @return {boolean}
+   */
+  get hasRequirementsConfig() {
+    return hasRequirementsBlock(this.serverless)
+  }
+
   get targetFuncs() {
+    if (!this.hasRequirementsConfig) return []
     let inputOpt = this.serverless.processedInput.options
     return inputOpt.function
       ? [this.serverless.service.functions[inputOpt.function]]
@@ -140,6 +176,7 @@ class ServerlessPythonRequirements {
    * Get agents that need Python requirements installation (code deployment)
    */
   get targetAgents() {
+    if (!this.hasRequirementsConfig) return []
     const aiConfig =
       this.serverless.service.ai || this.serverless.configurationInput?.ai || {}
     const agents = aiConfig.agents || {}
@@ -178,6 +215,31 @@ class ServerlessPythonRequirements {
           runtime: lambdaRuntime,
         }
       })
+  }
+
+  /**
+   * Python web apps whose zip the Framework packages and whose dependencies
+   * this plugin installs, with or without custom.pythonRequirements: not
+   * `package.artifact` (shipped as supplied) and not `build: false` (code and
+   * dependencies already in place).
+   * @return {{ name: string, module: string, runtime: string }[]} `module` is
+   *   the directory requirements come from, relative to the service ('.' for
+   *   the service directory)
+   */
+  get targetWebApps() {
+    const providerRuntime = this.serverless.service.provider?.runtime
+    return Object.entries(getWebAppsConfig(this.serverless))
+      .filter(
+        ([, webApp]) =>
+          getWebAppLanguage(webApp) === 'python' &&
+          !webApp.package?.artifact &&
+          webApp.build !== false,
+      )
+      .map(([name, webApp]) => ({
+        name,
+        module: normalizeModulePath(webApp.module) || '.',
+        runtime: getWebAppRuntime(webApp, providerRuntime),
+      }))
   }
 
   /**
@@ -254,6 +316,9 @@ class ServerlessPythonRequirements {
     }
 
     const isFunctionRuntimePython = (args) => {
+      // Loaded only for Python web apps: functions, agents and the layer
+      // aren't this plugin's without the block.
+      if (!this.hasRequirementsConfig) return false
       const providerRuntime = this.serverless.service.provider.runtime
 
       // If this is a function-level hook (functionObj exists), check that specific function
@@ -325,6 +390,16 @@ class ServerlessPythonRequirements {
       )
     }
 
+    this.installWebAppsRequirements = async () =>
+      injectWebAppsRequirements.call(this)
+
+    // Web app zips exist after package:createDeploymentArtifacts and are
+    // hashed on package:compileFunctions, so their dependencies go in here.
+    const afterArtifacts = async () => {
+      await after()
+      await this.installWebAppsRequirements()
+    }
+
     const invalidateCaches = async () => {
       if (this.options.invalidateCaches) return clean
       return
@@ -335,7 +410,7 @@ class ServerlessPythonRequirements {
     this.hooks = {
       'after:package:cleanup': invalidateCaches,
       'before:package:createDeploymentArtifacts': before,
-      'after:package:createDeploymentArtifacts': after,
+      'after:package:createDeploymentArtifacts': afterArtifacts,
       'before:deploy:function:packageFunction': before,
       'after:deploy:function:packageFunction': after,
       'requirements:requirements': async () => {
@@ -349,14 +424,21 @@ class ServerlessPythonRequirements {
   }
 }
 
+/**
+ * Load with a custom.pythonRequirements block (Python functions, agents and
+ * layers), or for a Python web app without one, whose dependencies always
+ * install. `pythonRequirements: false` or `enabled: false` keeps it off for
+ * both.
+ */
 ServerlessPythonRequirements.shouldLoad = ({ serverless, log }) => {
-  const pythonRequirementsConfig = serverless.service.custom?.pythonRequirements
+  const pythonRequirementsConfig =
+    serverless.service?.custom?.pythonRequirements
 
   if (
     pythonRequirementsConfig === undefined ||
     pythonRequirementsConfig === null
   )
-    return false
+    return hasPythonWebApp(serverless)
 
   const emitDisabledLog = () => {
     const message =

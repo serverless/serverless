@@ -17,6 +17,59 @@ export function normalizeEntryPath(entry) {
 }
 
 /**
+ * A Python identifier, as `str.isidentifier()` reads one (approximated with
+ * Unicode properties). Keywords pass, as they do for `importlib`, which Lambda
+ * imports the module with.
+ */
+const PYTHON_IDENTIFIER =
+  /^[\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*$/u
+
+/**
+ * Read a Python web app's `entry`, `<path>.py:<callable>`: exactly one colon,
+ * and every directory, the file name (without `.py`) and the callable are
+ * Python identifiers. The path is normalised first: a leading `./` is dropped
+ * and backslashes read as slashes.
+ *
+ * @param {string} entry - `webApps.<name>.entry` as configured
+ * @returns {{ file: string, callable: string, module: string } | null} the
+ *   POSIX path of the file, the application object, and the dotted module
+ *   path Lambda imports (`AWS_LAMBDA_PYTHON_ENTRYPOINT` is
+ *   `<module>:<callable>`); null when the entry is not of that form
+ */
+export function parsePythonEntry(entry) {
+  if (typeof entry !== 'string') return null
+  const parts = entry
+    .replace(/\\/g, '/')
+    .replace(/^(\.\/)+/, '')
+    .split(':')
+  if (parts.length !== 2) return null
+  const [file, callable] = parts
+  if (!file.endsWith('.py') || !PYTHON_IDENTIFIER.test(callable)) return null
+  const segments = file.slice(0, -'.py'.length).split('/')
+  if (!segments.every((segment) => PYTHON_IDENTIFIER.test(segment))) {
+    return null
+  }
+  return { file, callable, module: segments.join('.') }
+}
+
+/**
+ * A Python web app's `module` as a POSIX path relative to the service
+ * directory (no leading `./`, no trailing slash), or an empty string when the
+ * web app has none or it names the service directory itself. The module
+ * directory becomes the root of the web app's zip.
+ *
+ * @param {unknown} module - `webApps.<name>.module` as configured
+ * @returns {string}
+ */
+export function normalizeModulePath(module) {
+  if (typeof module !== 'string' || module.trim() === '') return ''
+  const normalized = path.posix
+    .normalize(module.trim().replace(/\\/g, '/'))
+    .replace(/\/+$/, '')
+  return normalized === '.' ? '' : normalized
+}
+
+/**
  * V8's errors for ES module syntax in a script, as Node's own detection reads
  * them: `import`, `export`, `import.meta` and top-level `await`.
  */

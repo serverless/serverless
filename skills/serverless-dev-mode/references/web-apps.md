@@ -55,8 +55,23 @@ address; the real host is in `X-Forwarded-Host`, `-Proto` and `-For`.
    server did not listen again) comes after the 30 s ready timeout. A
    `dev.command` server reloads its own code and writes no reload record.
 
+3. A Python web app's `entry` (`src/main.py:app`): run with the Python a
+   Python function would use (active venv, the code root's `.venv`, then
+   the service's `.venv`, `python3` on `PATH`; 3.9 or later), from the code
+   root (`module` when set),
+   restarted on a save inside it. Before the attach the app is imported once
+   (without the developer's AWS credentials) to tell ASGI from WSGI. ASGI runs
+   as `python -m uvicorn <module>:<name> --host 127.0.0.1 --port <port>`, so
+   uvicorn must be installed in that Python (`pip install uvicorn` in the
+   `.venv`); WSGI runs on a stdlib `wsgiref` server the CLI ships.
+   `server.started` has `source: "python-entry"`. An import error shows as a
+   traceback after `web <app> │` plus `could not import <module>:<name>`, and
+   the real URL runs the deployed code until a save fixes it.
+
 An `entry` under `.next/`, `.output/`, `dist/`, `build/` or `.serverless/`,
-or a web app with `build: false`, without `dev.command`: `build_output_entry`.
+or a web app with `build: false`, without `dev.command`: `build_output_entry`
+(also a Python entry whose file isn't on this machine).
+A Python `build: false` row says `build: false; set webApps.<app>.dev.command`.
 
 A server not listening within 30 s gets `local_server_down` and its real URL
 runs the deployed code until it listens (tried every second). A server that
@@ -83,18 +98,20 @@ not from these lines.
 `skipped`. In `dev status --json` and `--detach --json`: `web_apps` with
 `name`, `mode`, `reason`, `why`, `notes`, `url` (real URL), `local_url`.
 
-| Reason                   | Mode       | Meaning, and what helps                                                                                      |
-| ------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------ |
-| `not_selected`           | `deployed` | Left out by `--web-app` or `--skip-web-app`.                                                                 |
-| `not_deployed`           | `skipped`  | Not deployed yet: `serverless deploy`.                                                                       |
-| `build_output_entry`     | `deployed` | `entry` is a build output: set `dev.command`.                                                                |
-| `owned_by_other_session` | `skipped`  | Another live session holds it: `--take-over` takes it.                                                       |
-| `revision_quota`         | `deployed` | The web function is near AWS's 50 revisions; Dev Mode needs 2 (1 with `--local-only`).                       |
-| `endpoint_quota`         | `deployed` | The web function has AWS's 10 endpoints; Dev Mode needs 1.                                                   |
-| `lambda_web_denied`      | `deployed` | The credentials may not read its web function; the person grants the actions the warning names.              |
-| `broker_update_denied`   | `deployed` | The IAM role's trust does not list web functions yet: an administrator runs `serverless dev setup --region`. |
-| `attach_failed`          | `deployed` | `attach failed: <message>`; the session runs on and ends with exit 3.                                        |
-| `not_attached`           | `deployed` | The session stopped while it attached it.                                                                    |
+| Reason                   | Mode       | Meaning, and what helps                                                                                                |
+| ------------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `not_selected`           | `deployed` | Left out by `--web-app` or `--skip-web-app`.                                                                           |
+| `not_deployed`           | `skipped`  | Not deployed yet: `serverless deploy`.                                                                                 |
+| `build_output_entry`     | `deployed` | `entry` is a build output (or a Python `build: false` entry): set `dev.command`.                                       |
+| `python_not_found`       | `deployed` | Python web app, no Python 3.9+ here: create `.venv` in the code root or service directory, or put `python3` on `PATH`. |
+| `python_server_missing`  | `deployed` | Python ASGI app, no uvicorn in the interpreter the `why` names: `pip install uvicorn` there, or `dev.command`.         |
+| `owned_by_other_session` | `skipped`  | Another live session holds it: `--take-over` takes it.                                                                 |
+| `revision_quota`         | `deployed` | The web function is near AWS's 50 revisions; Dev Mode needs 2 (1 with `--local-only`).                                 |
+| `endpoint_quota`         | `deployed` | The web function has AWS's 10 endpoints; Dev Mode needs 1.                                                             |
+| `lambda_web_denied`      | `deployed` | The credentials may not read its web function; the person grants the actions the warning names.                        |
+| `broker_update_denied`   | `deployed` | The IAM role's trust does not list web functions yet: an administrator runs `serverless dev setup --region`.           |
+| `attach_failed`          | `deployed` | `attach failed: <message>`; the session runs on and ends with exit 3.                                                  |
+| `not_attached`           | `deployed` | The session stopped while it attached it.                                                                              |
 
 Notes: `local_server_down` (above), `no_role_credentials` (`--local-only`
 without the permission below), `reattached`, `taken_over`. `web_app.lost`

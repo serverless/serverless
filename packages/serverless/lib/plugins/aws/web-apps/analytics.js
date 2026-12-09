@@ -16,8 +16,12 @@
  *    abort finalization and drop the billing usage event.
  */
 
+import path from 'path'
 import Esbuild, { isTypeScriptFile } from '../../esbuild/index.js'
+import { requirementsSource } from '../../python/lib/pip.js'
 import { listDomainEntries } from '../domains/utils.js'
+import { normalizeModulePath } from './packaging/bootstrap.js'
+import { getWebAppLanguage } from './runtime.js'
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -37,6 +41,55 @@ const EXPLICIT_KNOBS = {
   vpc: (webApp) => webApp.vpc,
   kmsKeyArn: (webApp) => webApp.kmsKeyArn,
   devCommand: (webApp) => (isObj(webApp.dev) ? webApp.dev.command : undefined),
+  buildFalse: (webApp) => (webApp.build === false ? true : undefined),
+  artifact: (webApp) =>
+    isObj(webApp.package) ? webApp.package.artifact : undefined,
+}
+
+/** How a Python web app's dependencies install: the closed vocabulary. */
+const PYTHON_INSTALLERS = ['uv', 'poetry', 'pipenv', 'pip', 'noInstall']
+
+/**
+ * The `custom.pythonRequirements` settings the installer checks read, with
+ * the Python packaging's defaults, and whether installs are turned off
+ * (`false` or `enabled: false`, as the packaging's `shouldLoad` reads them).
+ */
+const pythonInstallSettingsOf = (custom) => {
+  const block = isObj(custom) ? custom.pythonRequirements : undefined
+  const options = isObj(block) ? block : {}
+  return {
+    disabled: block === false || options.enabled === false,
+    options: {
+      usePoetry: options.usePoetry ?? true,
+      usePipenv: options.usePipenv ?? true,
+      useUv: options.useUv ?? true,
+    },
+    fileName:
+      typeof options.fileName === 'string'
+        ? options.fileName
+        : 'requirements.txt',
+  }
+}
+
+/**
+ * How a Python web app's dependencies install, as the Python packaging
+ * decides it (`requirementsSource`, run on the module directory when set):
+ * `noInstall` when it installs nothing (no requirements, `build: false`,
+ * `package.artifact`, installs turned off). Throws when a file can't be read
+ * (an invalid pyproject.toml); the caller leaves that web app uncounted.
+ */
+const pythonInstallerOf = (webApp, serviceDir, settings) => {
+  if (settings.disabled || webApp.build === false) return 'noInstall'
+  if (isObj(webApp.package) && webApp.package.artifact != null)
+    return 'noInstall'
+  const sourceDir = path.join(serviceDir, normalizeModulePath(webApp.module))
+  return (
+    requirementsSource(
+      sourceDir,
+      settings.options,
+      path.join(sourceDir, settings.fileName),
+    ) ?? 'noInstall'
+  )
 }
 
 /**
@@ -87,7 +140,7 @@ const webAppDomainEntriesOf = (provider) =>
  *
  * @param {object} config - the service configuration
  * @param {string} [serviceDir] - the directory web app entries are relative
- *   to; without it, `bundled` is omitted
+ *   to; without it, `bundled` and `python.installer` are omitted
  * @returns {{ webApps?: object }}
  */
 export const buildWebAppsAnalytics = (config, serviceDir) => {
@@ -102,12 +155,17 @@ export const buildWebAppsAnalytics = (config, serviceDir) => {
       domainEntries.map((entry) => entry.webApp),
     )
 
-    const entryKinds = { ts: 0, js: 0 }
+    const entryKinds = { ts: 0, js: 0, py: 0 }
     const url = { public: 0, aws_iam: 0, domain: 0 }
     const explicit = Object.fromEntries(
       Object.keys(EXPLICIT_KNOBS).map((knob) => [knob, 0]),
     )
     let bundled = 0
+    const pythonSettings = pythonInstallSettingsOf(config.custom)
+    const python = {
+      installer: Object.fromEntries(PYTHON_INSTALLERS.map((kind) => [kind, 0])),
+      module: 0,
+    }
 
     // Malformed entries count toward `count` (they exist in config) but
     // contribute nothing else.
@@ -115,8 +173,24 @@ export const buildWebAppsAnalytics = (config, serviceDir) => {
       const webApp = webApps[name]
       if (!isObj(webApp)) continue
 
+      const isPython = getWebAppLanguage(webApp) === 'python'
       if (typeof webApp.entry === 'string') {
-        entryKinds[isTypeScriptFile(webApp.entry) ? 'ts' : 'js'] += 1
+        entryKinds[
+          isPython ? 'py' : isTypeScriptFile(webApp.entry) ? 'ts' : 'js'
+        ] += 1
+      }
+      if (isPython) {
+        if (webApp.module != null) python.module += 1
+        if (typeof serviceDir === 'string') {
+          try {
+            python.installer[
+              pythonInstallerOf(webApp, serviceDir, pythonSettings)
+            ] += 1
+          } catch {
+            // An unreadable pyproject.toml: packaging reports it; leave this
+            // web app out of the installer counts only.
+          }
+        }
       }
       if (
         typeof serviceDir === 'string' &&
@@ -138,6 +212,11 @@ export const buildWebAppsAnalytics = (config, serviceDir) => {
     add('bundled', bundled > 0 ? bundled : undefined)
     add('url', positiveCounts(url))
     add('explicit', positiveCounts(explicit))
+    const pythonBlock = {}
+    const installer = positiveCounts(python.installer)
+    if (installer) pythonBlock.installer = installer
+    if (python.module > 0) pythonBlock.module = python.module
+    add('python', Object.keys(pythonBlock).length > 0 ? pythonBlock : undefined)
     add(
       'domains',
       positiveCounts({

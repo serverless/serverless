@@ -3,8 +3,9 @@
 import { caseInsensitive, getEntryIamSchema } from '../../provider.js'
 import {
   APPLICATION_LOG_LEVELS,
+  NODE_RUNTIME_PATTERN,
+  PYTHON_RUNTIME_PATTERN,
   RATE_LIMIT_VALUES,
-  RUNTIME_PATTERN,
   SYSTEM_LOG_LEVELS,
   URL_AUTHORIZERS,
 } from '../constants.js'
@@ -24,16 +25,25 @@ const webAppConfigSchema = {
   type: 'object',
   properties: {
     entry: {
-      description: `The file that starts the HTTP server, relative to the service directory (or the path inside a package.artifact zip).
-@example entry: src/server.ts`,
+      description: `The file that starts the HTTP server, relative to the service directory (or the path inside a package.artifact zip). For Python, the file and the ASGI or WSGI application object: <path>.py:<name>, relative to module when set.
+@example entry: src/server.ts
+@example entry: src/main.py:app`,
       type: 'string',
       minLength: 1,
     },
     runtime: {
-      description: `Lambda runtime: Node.js 24 or newer. Defaults to provider.runtime when that is nodejs24.x or newer, else nodejs24.x.
+      description: `Lambda runtime: Node.js 24 or newer, or Python 3.15 or newer for a .py entry. Defaults to provider.runtime when that is a supported runtime of the entry's language, else nodejs24.x (python3.15 for a .py entry).
 @default 'nodejs24.x'`,
+      anyOf: [
+        { type: 'string', pattern: NODE_RUNTIME_PATTERN },
+        { type: 'string', pattern: PYTHON_RUNTIME_PATTERN },
+      ],
+    },
+    module: {
+      description: `Python only: the directory that becomes the root of the web app's zip, as module does for Python functions. entry and the requirements file are read from it.
+@example module: web`,
       type: 'string',
-      pattern: RUNTIME_PATTERN,
+      minLength: 1,
     },
     name: {
       description: `Lambda function name override: letters, digits, hyphens and underscores, up to 64 characters.

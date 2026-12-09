@@ -42,7 +42,7 @@ The AWS guide explains how to build and deploy services on AWS with the Serverle
 - [CloudWatch alerts](./alerts.md): create CloudWatch alarms for your functions.
 - [API Gateway AWS service proxy](./api-gateway-aws-proxy.md): connect API Gateway straight to AWS services without a function.
 - [AppSync](./appsync/README.md): deploy GraphQL APIs with resolvers, data sources and authentication.
-- [Web Apps (Lambda Web Functions)](./web-apps.md): deploy HTTP servers such as Express, Fastify and Next.js to Lambda.
+- [Web Apps (Lambda Web Functions)](./web-apps.md): deploy HTTP servers such as Express, Fastify and Next.js, and Python apps such as FastAPI and Flask, to Lambda.
 - [Sandboxes (Lambda MicroVMs)](./sandboxes.md): run container workloads in isolated MicroVMs.
 - [MCP Servers](./mcp.md): deploy Model Context Protocol servers.
 - [AI Agents](./agents/README.md): deploy agents on Amazon Bedrock AgentCore.
