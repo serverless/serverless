@@ -1206,6 +1206,11 @@ vpc:
     - subnet-yyyyyyyy`,
             type: 'object',
             properties: {
+              // Accepted here only so that the function compiler's error, which says where the key
+              // goes, is the one message a user sees (elastic-ip-placement.js rejects any value)
+              elasticIp: {
+                description: `Not supported for functions or provider.vpc: set elasticIp on webApps.<name>.vpc or sandboxes.<name>.vpc.`,
+              },
               ipv6AllowedForDualStack: { type: 'boolean' },
               securityGroupIds: {
                 description: `Security group IDs for the Lambda network interfaces.`,

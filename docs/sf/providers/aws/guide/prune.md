@@ -21,7 +21,7 @@ keywords:
 
 # Lambda Version Pruning
 
-Version pruning deletes old published versions of your Lambda functions, and optionally old layer versions, [sandbox](./sandboxes.md) image versions and unused deployment artifacts. Lambda keeps every published version until you delete it, and each one counts toward the account's Lambda code storage quota; with the default `versionFunctions: true`, every `serverless deploy` publishes a new version of each changed function. Prune after every deploy with `custom.prune`, or on demand with `serverless prune`.
+Version pruning deletes old published versions of your Lambda functions, and optionally old layer versions, [sandbox](./sandboxes.md) image versions and unused deployment artifacts. It also deletes unused [network connector versions](#network-connector-versions) of web apps and sandboxes. Lambda keeps every published version until you delete it, and each one counts toward the account's Lambda code storage quota; with the default `versionFunctions: true`, every `serverless deploy` publishes a new version of each changed function. Prune after every deploy with `custom.prune`, or on demand with `serverless prune`.
 
 To keep the three newest versions of each function after every deploy, add:
 
@@ -125,6 +125,22 @@ If a deploy reaches the limit, the error says so and shows the commands to recov
 Sandbox "echo" has reached the maximum number of image versions AWS allows.
 Remove old versions with "serverless prune -n 5", then deploy again.
 ```
+
+## Network connector versions
+
+Web apps and sandboxes with a `vpc` reach it through a Lambda network connector, and each change to the connector's settings publishes a new connector version with its own network interfaces, and its own [Elastic IP addresses](./web-apps.md#elastic-ips) when it has them. After every `serverless deploy` that updates the stack, whatever `custom.prune` says, and on every `serverless prune`, the Framework deletes the versions nothing uses any more. `number` doesn't apply to connector versions.
+
+Pruning never deletes:
+
+- the connector's latest version, nor a version that is still being created,
+- a version that a revision of any of the service's web apps uses,
+- a version that a MicroVM of the sandbox may use, in any state but terminated.
+
+Each deleted version is logged at `--verbose`; `outbound ips` in the deploy output already shows the addresses that remain.
+
+When pruning can't tell which versions are in use, it keeps every version it hasn't deleted yet: for example without permission to read them, or when a web app in `serverless.yml` isn't deployed under that name. For a connector with Elastic IPs, which are billed while they exist, kept versions and that failure are warnings. For other connectors, kept versions are logged at `--verbose`, and the failure at `--debug` after a deploy and as a warning on `serverless prune`. `serverless prune --dryRun` lists the versions it would delete, and `serverless prune --sandbox <name>` prunes only that sandbox's connector.
+
+Pruning connector versions needs `cloudformation:DescribeStackResource`, `lambda:GetNetworkConnector`, `lambda:ListNetworkConnectorVersions`, `lambda:DeleteNetworkConnector`, `lambda:ListWebFunctionRevisions` and `lambda:GetWebFunctionRevision` for web apps, and `lambda:ListMicrovms` and `lambda:GetMicrovm` for sandboxes.
 
 ## Delete unused deployment artifacts
 

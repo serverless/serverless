@@ -22,6 +22,18 @@ import {
   sweepArtifacts,
 } from './artifact-sweep.js'
 import {
+  CONNECTOR_PRUNE_PERMISSIONS,
+  deleteConnectorVersion,
+  describeConnectorVersions,
+  listSandboxInUseVersions,
+  listWebAppPinnedVersions,
+  parseConnectorArn,
+  selectConnectorVersionsToDelete,
+} from './network-connectors.js'
+import { listServiceConnectors } from '../aws/lib/service-connectors.js'
+import { getWebAppFunctionName } from '../aws/web-apps/compilers/function.js'
+import { getWebAppsConfig } from '../aws/lib/web-apps.js'
+import {
   deleteImageVersion,
   getLiveImageVersion,
   isAccessDenied,
@@ -185,6 +197,7 @@ class Prune {
     }
     if (sandbox || (!fn && !layer)) {
       await this.pruneSandboxes()
+      await this.pruneNetworkConnectors()
     }
 
     if (this.shouldSweepArtifacts()) {
@@ -198,6 +211,13 @@ class Prune {
 
     if (this.options.noDeploy === true) {
       return
+    }
+
+    // Old network connector versions only cost money (Elastic IPs) or hold
+    // subnet addresses once a deploy is done, so they are pruned after every
+    // deploy that updated the stack, whatever custom.prune says.
+    if (!this.serverless.service.provider.shouldNotDeploy) {
+      await this.pruneNetworkConnectors({ automatic: true })
     }
 
     if (
@@ -671,6 +691,193 @@ class Prune {
     this.logSuccess('Pruning of sandbox image versions complete')
   }
 
+  /**
+   * Delete the network connector versions of the service's web apps and
+   * sandboxes that nothing uses any more (see ./network-connectors.js). On a
+   * `--sandbox` run, only that sandbox's connector. A connector whose checks
+   * fail keeps every version: after a deploy that is a warning for a
+   * connector with Elastic IPs (they are billed) and a debug line for the
+   * rest; on `serverless prune` it is a warning.
+   */
+  async pruneNetworkConnectors({ automatic = false } = {}) {
+    let connectors = listServiceConnectors(this.serverless)
+    if (this.options.sandbox) {
+      connectors = connectors.filter(
+        (c) => c.kind === 'sandbox' && c.name === this.options.sandbox,
+      )
+    }
+    if (connectors.length === 0) return
+    // Connectors left with only their latest version: the addresses of the
+    // others are being released, and the deploy summary leaves them out
+    const latestOnly = new Set()
+    this.serverless.networkConnectorsWithLatestVersionOnly = latestOnly
+
+    this.createProgress(
+      'prune-plugin-prune-connectors',
+      'Pruning network connector versions',
+    )
+    try {
+      const sandboxNames = connectors
+        .filter((c) => c.kind === 'sandbox')
+        .map((c) => c.name)
+      // Without the stack outputs, sandbox connectors keep every version and
+      // web app connectors are still pruned
+      let imageArns = new Map()
+      if (sandboxNames.length) {
+        try {
+          imageArns = await this.resolveSandboxImageArns(sandboxNames)
+        } catch (error) {
+          imageArns = error
+        }
+      }
+      for (const connector of connectors) {
+        try {
+          if (await this.pruneNetworkConnector(connector, imageArns)) {
+            latestOnly.add(`${connector.kind}:${connector.name}`)
+          }
+        } catch (error) {
+          const message = `Could not prune old versions of the network connector of ${connector.name}, so the versions not deleted yet are kept: ${error.message} Pruning needs ${CONNECTOR_PRUNE_PERMISSIONS}.`
+          if (!automatic || connector.elasticIp) this.logWarning(message)
+          else this.logDebug(message)
+        }
+      }
+    } finally {
+      this.clearProgress('prune-plugin-prune-connectors')
+    }
+    if (!automatic) {
+      this.logSuccess('Pruning of network connector versions complete')
+    }
+  }
+
+  // The connector's unqualified ARN, from the stack; undefined when the
+  // stack doesn't hold it (not deployed yet)
+  async resolveConnectorArn(logicalId) {
+    try {
+      const { StackResourceDetail: detail } = await this.provider.request(
+        'CloudFormation',
+        'describeStackResource',
+        {
+          StackName: this.provider.naming.getStackName(),
+          LogicalResourceId: logicalId,
+        },
+      )
+      const physicalId = detail?.PhysicalResourceId
+      return parseConnectorArn(physicalId)
+        ? physicalId.replace(/:\d+$/, '')
+        : undefined
+    } catch (error) {
+      if (/does not exist/.test(error?.message ?? '')) return undefined
+      throw error
+    }
+  }
+
+  // Versions in use by the connector's web apps or its sandbox's MicroVMs
+  async listConnectorVersionsInUse(
+    connector,
+    { connectorId, versions },
+    imageArns,
+  ) {
+    if (connector.kind === 'sandbox') {
+      if (imageArns instanceof Error) throw imageArns
+      const imageArn = imageArns.get(connector.name)
+      // The stack holds the connector, so it should hold the image too
+      if (!imageArn) {
+        throw new Error(
+          `The stack has no image output for sandbox ${connector.name}, so its MicroVMs can't be checked.`,
+        )
+      }
+      return listSandboxInUseVersions(this.provider, {
+        connectorId,
+        imageArn,
+        name: connector.name,
+        versions,
+      })
+    }
+    const ctx = {
+      serviceName: this.serverless.service.service,
+      stage: this.provider.getStage(),
+    }
+    // Every web app of the service, not only those on this connector now: a
+    // web app moved to another connector may still have revisions on this one
+    const webApps = getWebAppsConfig(this.serverless)
+    return listWebAppPinnedVersions(
+      this.provider,
+      connectorId,
+      Object.keys(webApps).map((name) => ({
+        name,
+        functionName: getWebAppFunctionName(ctx, name, webApps[name] || {}),
+      })),
+    )
+  }
+
+  // Resolves to true when the connector is left with its latest version only
+  async pruneNetworkConnector(connector, imageArns) {
+    const connectorArn = await this.resolveConnectorArn(connector.logicalId)
+    if (!connectorArn) return
+    const connectorId = parseConnectorArn(connectorArn).id
+    const { latestVersion, versions } = await describeConnectorVersions(
+      this.provider,
+      connectorArn,
+    )
+    if (versions.filter((v) => v.Version !== latestVersion).length === 0) {
+      return true
+    }
+    const inUse = () =>
+      this.listConnectorVersionsInUse(
+        connector,
+        { connectorId, versions },
+        imageArns,
+      )
+    const { candidates, retained } = selectConnectorVersionsToDelete({
+      versions,
+      latestVersion,
+      keep: await inUse(),
+    })
+    for (const { version, reason } of retained) {
+      this.logRetainedConnectorVersion(connector, version, reason)
+    }
+    if (candidates.length === 0) return retained.length === 0
+    if (this.options.dryRun) {
+      this.printPruningCandidates(
+        `network connector of ${connector.name}`,
+        candidates,
+      )
+      return false
+    }
+    this.updateProgress(
+      'prune-plugin-prune-connectors',
+      `Pruning network connector versions (${connector.name})`,
+    )
+    let latestOnly = retained.length === 0
+    for (const version of candidates) {
+      // Checked again right before each delete: a revision or MicroVM may
+      // have started using it since
+      const reason = (await inUse()).get(version)
+      if (reason) {
+        latestOnly = false
+        this.logRetainedConnectorVersion(connector, version, reason)
+        continue
+      }
+      await deleteConnectorVersion(this.provider, connectorArn, version)
+      const message = `Pruned network connector version ${version} of ${connector.name}${
+        connector.elasticIp
+          ? '; Lambda releases the Elastic IP addresses no other version uses'
+          : ''
+      }.`
+      // outbound ips already lists the addresses to allow-list
+      this.logInfo(message)
+    }
+    return latestOnly
+  }
+
+  logRetainedConnectorVersion(connector, version, reason) {
+    const message = `The network connector of ${connector.name} keeps version ${version} (${reason}); its network interfaces${
+      connector.elasticIp ? ' and Elastic IP addresses' : ''
+    } stay until it is deleted.`
+    if (connector.elasticIp) this.logWarning(message)
+    else this.logInfo(message)
+  }
+
   async pruneSandboxImage(name, imageArn) {
     const [liveVersion, versions, inUseVersions] = await Promise.all([
       getLiveImageVersion(this.provider, imageArn),
@@ -941,6 +1148,10 @@ class Prune {
   logWarning(message) {
     if (this.log.warning) this.log.warning(message)
     else if (this.log) this.log(`Prune: ${message}`)
+  }
+
+  logDebug(message) {
+    if (this.log.debug) this.log.debug(message)
   }
 
   logSuccess(message) {

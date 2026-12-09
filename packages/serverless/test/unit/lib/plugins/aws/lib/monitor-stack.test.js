@@ -1143,6 +1143,107 @@ describe('monitorStack', () => {
     })
   })
 
+  describe('network connector failures', () => {
+    const connectorArn =
+      'arn:aws:lambda:us-east-1:123456789012:network-connector:nc-0123'
+
+    const runFailure = async (getNetworkConnector) => {
+      awsPlugin.serverless = { service: {}, configurationInput: {} }
+      awsPlugin.provider.request.mockImplementation(async (service, method) => {
+        if (service === 'LambdaCore' && method === 'getNetworkConnector') {
+          return getNetworkConnector()
+        }
+        throw new Error(`unexpected ${service}.${method}`)
+      })
+      awsPlugin.provider.request
+        .mockResolvedValueOnce({
+          StackEvents: [
+            {
+              EventId: '1',
+              StackName: 'shop-dev',
+              LogicalResourceId: 'shop-dev',
+              ResourceType: 'AWS::CloudFormation::Stack',
+              ResourceStatus: 'UPDATE_IN_PROGRESS',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          StackEvents: [
+            {
+              EventId: '2',
+              StackName: 'shop-dev',
+              LogicalResourceId: 'ApiWebFunctionNetworkConnector',
+              PhysicalResourceId: connectorArn,
+              ResourceType: 'AWS::Lambda::NetworkConnector',
+              ResourceStatus: 'CREATE_FAILED',
+              ResourceStatusReason: `Resource of type 'AWS::Lambda::NetworkConnector' with identifier '${connectorArn}' did not stabilize.`,
+            },
+          ],
+        })
+      return awsPlugin
+        .monitorStack('update', { StackId: 'shop-dev' }, { frequency: 10 })
+        .catch((error) => error)
+    }
+
+    it("adds Lambda's reason, and what to change, when the VPC has no internet gateway", async () => {
+      const error = await runFailure(async () => ({
+        State: 'FAILED',
+        StateReasonCode: 'InternetGatewayNotAttached',
+        StateReason:
+          'The VPC of the specified subnets does not have an internet gateway attached. Service-managed Elastic IPs require an internet gateway.',
+      }))
+      expect(error.code).toBe('ELASTIC_IP_NO_INTERNET_GATEWAY')
+      expect(error.message).toBe(
+        `An error occurred: ApiWebFunctionNetworkConnector - Resource of type 'AWS::Lambda::NetworkConnector' with identifier '${connectorArn}' did not stabilize..\nLambda reports: The VPC of the specified subnets does not have an internet gateway attached. Service-managed Elastic IPs require an internet gateway.\nvpc.elasticIp needs an internet gateway attached to the VPC of the subnets, and a route to it from each subnet. Attach one, or remove elasticIp.`,
+      )
+      expect(awsPlugin.provider.request).toHaveBeenCalledWith(
+        'LambdaCore',
+        'getNetworkConnector',
+        { Identifier: connectorArn },
+        { sdkVersion: 3 },
+      )
+    })
+
+    it('gives the internet gateway advice for a failed connector update too', async () => {
+      const error = await runFailure(async () => ({
+        State: 'ACTIVE',
+        LastUpdateStatus: 'FAILED',
+        LastUpdateStatusReasonCode: 'InternetGatewayNotAttached',
+        LastUpdateStatusReason:
+          'The VPC of the specified subnets does not have an internet gateway attached.',
+      }))
+      expect(error.code).toBe('ELASTIC_IP_NO_INTERNET_GATEWAY')
+      expect(error.message).toContain(
+        'Lambda reports: The VPC of the specified subnets does not have an internet gateway attached.\nvpc.elasticIp needs an internet gateway',
+      )
+    })
+
+    it("adds Lambda's reason for other connector failures and keeps the code", async () => {
+      const error = await runFailure(async () => ({
+        State: 'FAILED',
+        StateReasonCode: 'SubnetOutOfIPAddresses',
+        StateReason: 'The subnet has no free IP addresses.',
+      }))
+      expect(error.code).toBe(
+        'AWS_CLOUD_FORMATION_UPDATE_STACK_INTERNAL_LAMBDA_NETWORK_CONNECTOR_CREATE_FAILED',
+      )
+      expect(
+        error.message.endsWith(
+          '\nLambda reports: The subnet has no free IP addresses.',
+        ),
+      ).toBe(true)
+    })
+
+    it('keeps the CloudFormation message when the connector cannot be read', async () => {
+      const error = await runFailure(async () => {
+        throw new Error('AccessDenied')
+      })
+      expect(error.message).toBe(
+        `An error occurred: ApiWebFunctionNetworkConnector - Resource of type 'AWS::Lambda::NetworkConnector' with identifier '${connectorArn}' did not stabilize..`,
+      )
+    })
+  })
+
   describe('Web Function quota failures', () => {
     const quotaContext =
       "Check this account's Web Function quotas with: aws lambda-web get-web-account-settings"

@@ -8,6 +8,7 @@ import { getSandboxVersionLimitContext } from '../sandboxes/utils/failure-contex
 import { getFunctionReplacementContext } from './function-replacement-context.js'
 import { getEventSourceMappingReplacementContext } from './event-source-mapping-replacement-context.js'
 import { getCloudExtensionsFailureContext } from '../cloud-extensions/hints.js'
+import { getNetworkConnectorFailureContext } from './network-connector-failure.js'
 
 const mainProgress = progress.get('main')
 const validStatuses = new Set([
@@ -77,7 +78,7 @@ export default {
             StackName: cfData.StackId,
           })
           .then(
-            ({ StackEvents: stackEvents }) => {
+            async ({ StackEvents: stackEvents }) => {
               if (!stackEvents.length) return
 
               // Resolve only events applicable to current deployment
@@ -166,10 +167,14 @@ export default {
                         'DELETE_COMPLETE',
                       ].includes(stackStatus))))
               ) {
-                const failureContext = getFailureContext(
-                  this.serverless,
-                  stackLatestError,
-                )
+                const connectorFailure =
+                  await getNetworkConnectorFailureContext(
+                    this.provider,
+                    stackLatestError,
+                  )
+                const failureContext =
+                  connectorFailure?.context ??
+                  getFailureContext(this.serverless, stackLatestError)
                 const contextSuffix = failureContext
                   ? `\n${failureContext}`
                   : ''
@@ -189,6 +194,7 @@ export default {
                 }.`
                 errorMessage += contextSuffix
                 const errorCode = (() => {
+                  if (connectorFailure?.code) return connectorFailure.code
                   if (stackLatestError.ResourceStatusReason) {
                     if (
                       stackLatestError.ResourceStatusReason.startsWith(

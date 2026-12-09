@@ -325,6 +325,69 @@ describe('orchestrate', () => {
     })
   })
 
+  describe('sandbox vpc with elasticIp', () => {
+    const compileWith = async (vpcExtra, iam) => {
+      const template = makeTemplate()
+      await orchestrate({
+        sandboxesConfig: {
+          runner: {
+            artifact: 's3://my-bucket/artifact.zip',
+            vpc: {
+              subnetIds: ['subnet-aaa'],
+              securityGroupIds: ['sg-111'],
+              ...vpcExtra,
+            },
+            ...(iam && { iam }),
+          },
+        },
+        ctx: makeCtx(),
+        template,
+        provider: makeProvider(),
+        serverless: makeServerless(),
+        log: { debug: jest.fn() },
+        _zipDir: stubZipDir,
+      })
+      return template
+    }
+    const sids = (template) =>
+      template.Resources.RunnerConnectorOperatorRole.Properties.Policies[0].PolicyDocument.Statement.map(
+        (s) => s.Sid,
+      ).filter(Boolean)
+
+    test('true gives the connector Elastic IPs and the operator role the permissions', async () => {
+      const template = await compileWith({ elasticIp: true })
+      expect(
+        template.Resources.RunnerConnector.Properties.Configuration
+          .VpcEgressConfiguration.ElasticIpConfiguration,
+      ).toEqual({ Type: 'ServiceManaged' })
+      expect(sids(template)).toEqual([
+        'AllocateEIP',
+        'AssociateConnectorEIP',
+        'ManageEIPOnConnectorENI',
+      ])
+    })
+
+    test('false compiles the same template as no key', async () => {
+      expect(await compileWith({ elasticIp: false })).toEqual(
+        await compileWith({}),
+      )
+    })
+
+    test('an operator role given as an ARN is used as is', async () => {
+      const roleArn = 'arn:aws:iam::123456789012:role/my-operator'
+      const template = await compileWith(
+        { elasticIp: true },
+        { operatorRole: roleArn },
+      )
+      expect(template.Resources).not.toHaveProperty(
+        'RunnerConnectorOperatorRole',
+      )
+      expect(template.Resources.RunnerConnector.Properties.OperatorRole).toBe(
+        roleArn,
+      )
+    })
+  })
+
   describe('orchestrate returns pendingUploads Map', () => {
     test('returns a Map with one entry for a local-dir sandbox', async () => {
       const template = makeTemplate()
