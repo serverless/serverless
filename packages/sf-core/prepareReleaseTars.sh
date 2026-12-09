@@ -94,7 +94,6 @@ node updateReleasesJson.cjs
 aws s3 cp ./releases.json s3://${s3_bucket}/releases.json
 
 if [ "$is_canary" = false ]; then
-    npm run -w=@serverlessinc/release-scripts publish:release ${version}
     npm run -w=@serverlessinc/release-scripts publish:release-metadata ${version}
     tag="sf-core-installer@${version}"
     if ! git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
