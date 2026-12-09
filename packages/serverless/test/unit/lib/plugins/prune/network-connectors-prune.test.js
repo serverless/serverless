@@ -140,6 +140,23 @@ describe('network connector pruning', () => {
     ).toBe(true)
   })
 
+  it('does not record latest-only when a newer version appeared meanwhile', async () => {
+    const { plugin, deleted, serverless } = given({
+      revisions: [{ revisionId: 'r2', version: 2 }],
+      overrides: {
+        // Read as version 2, while the listing already has version 3
+        'LambdaCore.getNetworkConnector': async ({ Identifier }) => ({
+          LatestVersion: Identifier === ARN ? 2 : 1,
+        }),
+      },
+    })
+    await plugin.hooks['after:deploy:deploy']()
+    expect(deleted).toEqual([`${ARN}:1`])
+    expect(
+      serverless.networkConnectorsWithLatestVersionOnly.has('webApp:api'),
+    ).toBe(false)
+  })
+
   it('logs pruning of a connector without Elastic IPs at info level only', async () => {
     const { plugin, deleted, log } = given({
       elasticIp: false,

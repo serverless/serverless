@@ -836,7 +836,12 @@ class Prune {
     for (const { version, reason } of retained) {
       this.logRetainedConnectorVersion(connector, version, reason)
     }
-    if (candidates.length === 0) return retained.length === 0
+    // A version newer than the one read as latest (another update published
+    // it meanwhile) means the latest isn't the only version left
+    const newerPublished = versions.some((v) => v.Version > latestVersion)
+    if (candidates.length === 0) {
+      return retained.length === 0 && !newerPublished
+    }
     if (this.options.dryRun) {
       this.printPruningCandidates(
         `network connector of ${connector.name}`,
@@ -848,7 +853,7 @@ class Prune {
       'prune-plugin-prune-connectors',
       `Pruning network connector versions (${connector.name})`,
     )
-    let latestOnly = retained.length === 0
+    let latestOnly = retained.length === 0 && !newerPublished
     for (const version of candidates) {
       // Checked again right before each delete: a revision or MicroVM may
       // have started using it since

@@ -190,9 +190,18 @@ describe('Serverless Framework Service - Web Apps in a VPC', () => {
       arn,
       addresses: associated.map((a) => ({
         ip: a.PublicIp,
+        allocationId: a.AllocationId,
         subnet: subnetOf[a.NetworkInterfaceId],
       })),
     }
+  }
+
+  // Every Elastic IP allocation in the account and region, tagged or not
+  const allAllocationIds = async () => {
+    const { Addresses = [] } = await ec2Client.send(
+      new DescribeAddressesCommand({}),
+    )
+    return new Set(Addresses.map((a) => a.AllocationId))
   }
 
   beforeAll(async () => {
@@ -312,6 +321,10 @@ describe('Serverless Framework Service - Web Apps in a VPC', () => {
 
   test('Redeploy on other subnets: the old connector version is pruned and its addresses released', async () => {
     const subnetB = process.env.WEB_APPS_TEST_OWN_SUBNET_B
+    const oldAllocations = (await ownConnector()).addresses
+      .filter((a) => a.subnet === subnetB)
+      .map((a) => a.allocationId)
+    expect(oldAllocations.length).toBeGreaterThan(0)
     process.env.WEB_APPS_TEST_OWN_SUBNET_B = subnetC
     await run(['deploy'])
 
@@ -326,19 +339,22 @@ describe('Serverless Framework Service - Web Apps in a VPC', () => {
       ),
     ).toEqual([2])
 
-    // Lambda releases the old subnet's address minutes after the delete
+    // Lambda releases the old subnet's addresses minutes after the delete:
+    // their allocations leave the account, not only their interface
     const deadline = Date.now() + 600_000
-    let addresses
     for (;;) {
-      addresses = (await ownConnector()).addresses
-      if (!addresses.some((a) => a.subnet === subnetB)) break
+      const existing = await allAllocationIds()
+      const left = oldAllocations.filter((id) => existing.has(id))
+      if (left.length === 0) break
       if (Date.now() > deadline) {
         throw new Error(
-          `An address in ${subnetB} is still on the connector: ${JSON.stringify(addresses)}`,
+          `Allocations of ${subnetB} still exist: ${left.join(', ')}`,
         )
       }
       await sleep(15_000)
     }
+    const { addresses } = await ownConnector()
+    expect(addresses.some((a) => a.subnet === subnetB)).toBe(false)
     expect(addresses.some((a) => a.subnet === subnetC)).toBe(true)
 
     const outputs = await stackOutputs()

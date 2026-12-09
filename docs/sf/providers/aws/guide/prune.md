@@ -140,7 +140,7 @@ Each deleted version is logged at `--verbose`; `outbound ips` in the deploy outp
 
 When pruning can't tell which versions are in use, it keeps every version it hasn't deleted yet: for example without permission to read them, or when a web app in `serverless.yml` isn't deployed under that name. For a connector with Elastic IPs, which are billed while they exist, kept versions and that failure are warnings. For other connectors, kept versions are logged at `--verbose`, and the failure at `--debug` after a deploy and as a warning on `serverless prune`. `serverless prune --dryRun` lists the versions it would delete, and `serverless prune --sandbox <name>` prunes only that sandbox's connector.
 
-Pruning connector versions needs `cloudformation:DescribeStackResource`, `lambda:GetNetworkConnector`, `lambda:ListNetworkConnectorVersions`, `lambda:DeleteNetworkConnector`, `lambda:ListWebFunctionRevisions` and `lambda:GetWebFunctionRevision` for web apps, and `lambda:ListMicrovms` and `lambda:GetMicrovm` for sandboxes.
+Pruning connector versions needs `cloudformation:DescribeStackResource`, `lambda:GetNetworkConnector`, `lambda:ListNetworkConnectorVersions`, `lambda:DeleteNetworkConnector`, `lambda:ListWebFunctionRevisions` and `lambda:GetWebFunctionRevision` for web apps, and `cloudformation:DescribeStacks`, `lambda:ListMicrovms` and `lambda:GetMicrovm` for sandboxes.
 
 ## Delete unused deployment artifacts
 
