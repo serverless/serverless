@@ -263,6 +263,7 @@ export default async function agentSetup({
         relativize: (dir) => toDisplayPath(site.relative(dir)),
       }),
       ...project.pluginCopies.map(pluginCopyNote),
+      ...(lines.pluginOff ? [lines.pluginOff] : []),
       ...(lines.duplicate ? [lines.duplicate] : []),
     )
     if (lines.fallback) skillEntries.push(lines.fallback)

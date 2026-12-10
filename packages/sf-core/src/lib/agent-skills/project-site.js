@@ -7,7 +7,8 @@
  */
 import { existsSync, realpathSync } from 'fs'
 import path from 'path'
-import { hasManagedSkills } from './engine.js'
+import { hasManagedSkills, syncSkills } from './engine.js'
+import { findClaudePluginSkill } from './plugin-skills.js'
 import { DIR_MAP, resolveTargetDirs } from './resolve-targets.js'
 import { syncProjectSkills } from './user-skills.js'
 
@@ -154,9 +155,11 @@ const unwritableDirs = ({ report }) => {
  * service instead and names it in `fellBack`; when the service can't be
  * written either, it names it in `unwritable` and reports both failures.
  *
- * @returns {Promise<{report: {changes: Array, skipped: Array}, dirs: string[], pluginCopies: Array, fellBack: string[], unwritable: string[]}>}
+ * @returns {Promise<{report: {changes: Array, skipped: Array}, dirs: string[], pluginCopies: Array, fellBack: string[], unwritable: string[], pluginOff: string[]}>}
  *   `fellBack` and `unwritable` hold skills folders relative to their home
  *   (`.claude/skills`); `fellBack` is empty when nothing fell back.
+ *   `pluginOff` names the skills installed in the service's .claude/skills
+ *   because its settings turn off the plugin that provides them.
  */
 export const syncProjectSite = async ({
   site,
@@ -164,6 +167,7 @@ export const syncProjectSite = async ({
   mode = 'install',
   dirFlags,
   homeDir,
+  findPluginSkill = findClaudePluginSkill, // test seam
 }) => {
   const syncAt = async (serviceDir, only) => {
     let targetDirs = await resolveTargetDirs({
@@ -184,6 +188,7 @@ export const syncProjectSite = async ({
       serviceDir,
       homeDir,
       dirFlags,
+      findPluginSkill,
     })
     // Name the .claude/skills folder of this home in the plugin note.
     const claudeDir = site
@@ -203,7 +208,12 @@ export const syncProjectSite = async ({
   const folderOf = (home, dir) =>
     path.relative(home, dir).split(path.sep).join('/')
 
-  const merged = { ...emptyResult(), fellBack: [], unwritable: [] }
+  const merged = {
+    ...emptyResult(),
+    fellBack: [],
+    unwritable: [],
+    pluginOff: [],
+  }
   const add = (result, { except = [], pluginCopies = true } = {}) => {
     const keep = (entry) => !except.includes(entry.dir)
     merged.report.changes.push(...result.report.changes.filter(keep))
@@ -213,12 +223,56 @@ export const syncProjectSite = async ({
         merged.dirs.push(dir)
     if (pluginCopies) merged.pluginCopies.push(...result.pluginCopies)
   }
+  /**
+   * A shared copy follows the Claude Code settings of the folder it lives in,
+   * so it leaves out a skill a plugin provides there. When this service's own
+   * settings turn that plugin off, Claude Code started here would find the
+   * skill nowhere: it goes into the service's .claude/skills instead, which
+   * no session with the plugin on reads.
+   */
+  const addWithPluginOff = async (home, result) => {
+    const leftOut =
+      mode === 'install' &&
+      !dirFlags?.length &&
+      homeDir &&
+      home !== site.startDir
+        ? result.pluginCopies.filter((copy) => !copy.alsoInstalled)
+        : []
+    const pluginOff = []
+    for (const copy of leftOut) {
+      const plugin = await findPluginSkill({
+        homeDir,
+        skillName: copy.skill,
+        projectDir: site.startDir,
+      })
+      if (!plugin) pluginOff.push(copy.skill)
+    }
+    add({
+      ...result,
+      pluginCopies: result.pluginCopies.filter(
+        (copy) => !pluginOff.includes(copy.skill),
+      ),
+    })
+    if (!pluginOff.length) return
+    const claudeDir = path.join(site.startDir, ...DIR_MAP.claude.split('/'))
+    add({
+      report: await syncSkills({
+        bundledSkills: projectSkills.filter((skill) =>
+          pluginOff.includes(skill.name),
+        ),
+        targetDirs: [claudeDir],
+      }),
+      dirs: [claudeDir],
+      pluginCopies: [],
+    })
+    merged.pluginOff.push(...pluginOff)
+  }
   for (const home of site.homes) {
     const result = await syncAt(home)
     const failed =
       site.kind === 'root-from-service' ? unwritableDirs(result) : []
     if (!failed.length) {
-      add(result)
+      await addWithPluginOff(home, result)
       continue
     }
     const retried = failed.map((dir) => folderOf(home, dir))

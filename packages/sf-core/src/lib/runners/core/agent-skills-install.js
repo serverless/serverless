@@ -39,6 +39,9 @@ export const toDisplayPath = (relativePath) =>
  *    so the service got it instead.
  *  - `unwritable`: neither the repository root nor the service could be
  *    written.
+ *  - `pluginOff`: skills installed in this service because its Claude Code
+ *    settings turn off the plugin that provides them, which the shared copy
+ *    leaves out.
  *  - `duplicate`: this service holds its own managed copy of skills that a
  *    shared copy above it also holds, which some agents then list twice.
  */
@@ -78,6 +81,11 @@ export const describeProjectSite = ({ site, result, projectSkills }) => {
         ? `the ${unwritable.join(' and ')} copy was`
         : 'they were'
     } not installed`
+  }
+  if (result.pluginOff?.length) {
+    lines.pluginOff = `${result.pluginOff.join(', ')}: this service's Claude Code settings turn off the plugin that provides ${
+      result.pluginOff.length > 1 ? 'them' : 'it'
+    }, so ${result.pluginOff.length > 1 ? 'they are' : 'it is'} installed in .claude/skills here rather than in the shared copy`
   }
   if (
     site.kind === 'existing' &&
@@ -244,6 +252,7 @@ export default async function agentSkillsInstall({
     for (const copy of project.pluginCopies) {
       logger.notice(`  · ${pluginCopyNote(copy)}`)
     }
+    if (lines.pluginOff) logger.notice(`  · ${lines.pluginOff}`)
     if (lines.duplicate) logger.notice(`  · ${lines.duplicate}`)
     siteLines = [lines.rootInstall, lines.fallback, lines.unwritable].filter(
       Boolean,

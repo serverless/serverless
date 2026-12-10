@@ -55,7 +55,7 @@ Each skill is a folder named after the skill, with its `SKILL.md` and reference 
   3. else, the agents found in your home directory: `~/.claude` selects `.claude/skills/`; `~/.agents`, `~/.codex` or `~/.cursor` select `.agents/skills/`;
   4. else, both.
 
-  A project skill that an installed Claude Code plugin already provides at the bundled version or newer isn't added to the service's `.claude/skills/`, unless you pass `--dir claude`.
+  A project skill that an installed Claude Code plugin already provides at the bundled version or newer isn't added to the service's `.claude/skills/`, unless you pass `--dir claude`. The same goes for a shared copy at the repository root, which follows the root's Claude Code settings; when the service's own settings turn the plugin off, the skill goes into the service's `.claude/skills/` instead.
 
 - **The user-level `serverless-framework` skill** goes into `~/.claude/skills/` and `~/.agents/skills/`: with `--dir`, the directories it names; without it, those of the agents found in your home directory (the home-directory markers above), or both when none is found. When the environment has no home directory, the user-level install is skipped and the output says so. When an installed Claude Code plugin already provides the skill at the bundled version or newer, the command doesn't add a copy to `~/.claude/skills/`, unless you pass `--dir claude`; see [Skills that Claude Code loads from a plugin](../../../guides/agent-skills.md#skills-that-claude-code-loads-from-a-plugin).
 

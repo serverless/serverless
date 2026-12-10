@@ -1301,6 +1301,84 @@ describe('a repository with several services', () => {
     expect(messages.some((m) => m.includes('delete sls-project'))).toBe(false)
   })
 
+  // The user turns on a Claude Code plugin that provides sls-project.
+  const seedProjectPlugin = async () => {
+    const dir = path.join(
+      home,
+      '.claude',
+      'plugins',
+      'cache',
+      'acme',
+      'tools',
+      '1.0.0',
+      'skills',
+      'sls-project',
+    )
+    await mkdir(dir, { recursive: true })
+    await writeFile(
+      path.join(dir, 'SKILL.md'),
+      managedMd('sls-project', 'project'),
+    )
+    await writeFile(
+      path.join(home, '.claude', 'settings.json'),
+      JSON.stringify({ enabledPlugins: { 'tools@acme': true } }),
+    )
+  }
+  const PLUGIN_OFF =
+    "sls-project: this service's Claude Code settings turn off the plugin that provides it, so it is installed in .claude/skills here rather than in the shared copy"
+
+  it('installs a plugin-provided skill in a service that turns the plugin off', async () => {
+    await seedProjectPlugin()
+    await mkdir(path.join(svcA, '.claude'), { recursive: true })
+    await writeFile(
+      path.join(svcA, '.claude', 'settings.json'),
+      JSON.stringify({ enabledPlugins: { 'tools@acme': false } }),
+    )
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(existsSync(skillMd(svcA, '.claude', 'sls-project'))).toBe(true)
+    expect(existsSync(skillMd(repo, '.claude', 'sls-project'))).toBe(false)
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        '  + sls-project v1 (.claude/skills)',
+        `  · ${PLUGIN_OFF}`,
+      ]),
+    )
+    expect(
+      messages.some((m) => m.includes('loads it from an installed plugin')),
+    ).toBe(false)
+  })
+
+  it('agent setup says why a plugin-provided skill went into the service', async () => {
+    await seedProjectPlugin()
+    await mkdir(path.join(svcA, '.claude'), { recursive: true })
+    await writeFile(
+      path.join(svcA, '.claude', 'settings.json'),
+      JSON.stringify({ enabledPlugins: { 'tools@acme': false } }),
+    )
+    const { output } = await runSetup({
+      configFilePath: inService.configFilePath(),
+      options: {},
+      homeDir: home,
+    })
+    expect(existsSync(skillMd(svcA, '.claude', 'sls-project'))).toBe(true)
+    expect(output).toContain(PLUGIN_OFF)
+  })
+
+  it('leaves a plugin-provided skill to the plugin when the service keeps it on', async () => {
+    await seedProjectPlugin()
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(existsSync(path.join(svcA, '.claude'))).toBe(false)
+    expect(existsSync(skillMd(repo, '.claude', 'sls-project'))).toBe(false)
+    expect(messages).toContain(
+      '  · sls-project: Claude Code loads it from an installed plugin, so it is not installed in ../../.claude/skills — teammates without the plugin get it from "serverless agent setup"',
+    )
+    expect(messages).not.toContain(`  · ${PLUGIN_OFF}`)
+  })
+
   it('agent skills install below the root with no config updates a copy above it', async () => {
     await install({ configFilePath: undefined, cwd: repo })
     const { messages } = await install({ configFilePath: undefined, cwd: docs })
