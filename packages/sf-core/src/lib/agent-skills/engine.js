@@ -12,7 +12,8 @@ export const MANAGED_BY = 'serverless-framework'
 
 /**
  * What is installed at `skillDir`: nothing, a skill this CLI manages (with its
- * version), or a skill without the managed-by marker (customized by the user).
+ * version and scope), or a skill without the managed-by marker (customized by
+ * the user).
  */
 export const readInstalledMeta = async (skillDir) => {
   let content
@@ -24,11 +25,15 @@ export const readInstalledMeta = async (skillDir) => {
   const fm = parseFrontmatter(content)
   const managed = fm?.metadata?.['managed-by'] === MANAGED_BY
   const version = parseInt(fm?.metadata?.version, 10) || 0
-  return { present: true, managed, version }
+  return { present: true, managed, version, scope: fm?.metadata?.scope }
 }
 
-/** True when the dir contains at least one skill we manage. */
-export const hasManagedSkills = async (skillsDir) => {
+/**
+ * True when the dir contains at least one skill we manage. With
+ * `projectOnly`, the user-level skill (`scope: user`) does not count: a home
+ * folder holds it, and must not look like a folder that holds project skills.
+ */
+export const hasManagedSkills = async (skillsDir, { projectOnly } = {}) => {
   let entries
   try {
     entries = await readdir(skillsDir, { withFileTypes: true })
@@ -38,7 +43,8 @@ export const hasManagedSkills = async (skillsDir) => {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const meta = await readInstalledMeta(path.join(skillsDir, entry.name))
-    if (meta.present && meta.managed) return true
+    if (meta.present && meta.managed && !(projectOnly && meta.scope === 'user'))
+      return true
   }
   return false
 }

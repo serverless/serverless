@@ -1,20 +1,24 @@
 /**
  * `serverless agent skills install` — install/refresh bundled Agent Skills.
- * Project-scope skills go into the service directory; user-scope skills (the
- * gateway) go into the home-rooted agent dirs. Outside a service only the
- * user-scope skills install. Idempotent: re-running = update.
+ * Project-scope skills go where project-site.js decides: the copy that
+ * already serves the service (in it, or above it up to the repository root),
+ * else the service directory, or the repository root when the service sits
+ * below it, so services in one repository share one copy. User-scope skills
+ * (the gateway) go into the home-rooted agent dirs. Outside a service and
+ * outside the repository root only the user-scope skills install.
+ * Idempotent: re-running = update.
  */
 import os from 'os'
 import path from 'path'
 import { log } from '@serverless/util'
 import { getBundledSkills } from '../../agent-skills/manifest.js'
+import { assertValidDirFlags } from '../../agent-skills/resolve-targets.js'
 import {
-  assertValidDirFlags,
-  resolveTargetDirs,
-} from '../../agent-skills/resolve-targets.js'
+  resolveProjectSite,
+  syncProjectSite,
+} from '../../agent-skills/project-site.js'
 import {
   pluginCopyNote,
-  syncProjectSkills,
   syncUserSkills,
 } from '../../agent-skills/user-skills.js'
 
@@ -35,6 +39,45 @@ export const toDisplayPath = (relativePath) =>
  * Shared with `agent setup`, which honors the same flag.
  * @returns {string[]|undefined} undefined when the flag was not given
  */
+/**
+ * The lines that explain where the project skills went, shared with `agent
+ * setup`. `result` is syncProjectSite's; `site` is resolveProjectSite's.
+ * `fallback` and `rootInstall` are set only when a first install happened at
+ * (or was meant for) the repository root; `duplicate` when this service holds
+ * its own copy below a shared one, which some agents then list twice.
+ */
+export const describeProjectSite = ({ site, result, projectSkills }) => {
+  const rel = (dir) => toDisplayPath(site.relative(dir))
+  const lines = {}
+  if (result.fellBack) {
+    lines.fallback = `project skills: the repository root (${rel(site.root)}) is not writable here, so they were installed for this service only; run this command at the repository root to share one copy`
+  } else if (
+    (site.kind === 'root' || site.kind === 'root-from-service') &&
+    result.report.changes.length
+  ) {
+    lines.rootInstall = `project skills: installed at the repository root${
+      site.kind === 'root' ? '' : ` (${rel(site.root)})`
+    }, shared by every service in this repository`
+  }
+  if (
+    site.kind === 'existing' &&
+    site.homes.length > 1 &&
+    site.homes[0] === site.startDir
+  ) {
+    const shared = site.homes[1]
+    const where =
+      shared === site.root
+        ? `at the repository root (${rel(shared)})`
+        : `in ${rel(shared)}`
+    const names = projectSkills.map((skill) => skill.name)
+    const own = result.dirs
+      .filter((dir) => path.dirname(path.dirname(dir)) === site.startDir)
+      .map(rel)
+    lines.duplicate = `this service also holds its own copy of the project skills, below the shared one ${where}, so some agents list each skill twice; delete ${names.join(', ')} from ${own.join(' and ')} here to keep one`
+  }
+  return lines
+}
+
 export const normalizeDirFlags = (dir) =>
   dir === undefined
     ? undefined
@@ -51,11 +94,14 @@ export default async function agentSkillsInstall({
   // evaluated before any try -- which would fail the whole command instead of
   // degrading to "user-level install skipped".
   homeDir,
+  // The working folder, where a run with no service config starts.
+  cwd,
   getBundled = getBundledSkills, // test seam
 }) {
   const logger = log.get('core:agent-skills')
-  // No serverless.yml here: install the user-level skills only.
-  const serviceDir = configFilePath ? path.dirname(configFilePath) : undefined
+  const startDir = configFilePath
+    ? path.dirname(configFilePath)
+    : (cwd ?? process.cwd())
   const dirFlags = normalizeDirFlags(options.dir)
   // Validated here too, so a bad --dir fails even when neither half runs.
   assertValidDirFlags(dirFlags)
@@ -84,30 +130,33 @@ export default async function agentSkillsInstall({
   const userSkills = bundledSkills.filter((s) => s.scope === 'user')
   const projectSkills = bundledSkills.filter((s) => s.scope !== 'user')
 
+  const site = await resolveProjectSite({
+    startDir,
+    hasConfig: Boolean(configFilePath),
+    homeDir: home,
+  })
   let report = { changes: [], skipped: [] }
-  if (serviceDir) {
+  // Where the project skills went, printed after the user half beside the
+  // other `project skills:` line.
+  let siteLine
+  if (site.homes.length) {
     // --dir narrows both halves: these project dirs and the user dirs below.
-    const targetDirs = await resolveTargetDirs({
-      mode: 'install',
-      dirFlags,
-      serviceDir,
-      homeDir: home,
-    })
-    const project = await syncProjectSkills({
+    const project = await syncProjectSite({
+      site,
       projectSkills,
-      targetDirs,
-      serviceDir,
-      homeDir: home,
       dirFlags,
+      homeDir: home,
     })
     report = project.report
+    const relativize = (dir) => toDisplayPath(site.relative(dir))
+    const lines = describeProjectSite({ site, result: project, projectSkills })
 
     // The dirs the skills went to: one a plugin took every skill from isn't one.
     for (const dir of project.dirs) {
-      logger.notice(`Target: ${toDisplayPath(path.relative(serviceDir, dir))}`)
+      logger.notice(`Target: ${relativize(dir)}`)
     }
     for (const c of report.changes) {
-      const rel = toDisplayPath(path.relative(serviceDir, c.dir))
+      const rel = relativize(c.dir)
       logger.notice(
         c.action === 'added'
           ? `  + ${c.skill} v${c.toVersion} (${rel})`
@@ -122,6 +171,8 @@ export default async function agentSkillsInstall({
     for (const copy of project.pluginCopies) {
       logger.notice(`  · ${pluginCopyNote(copy)}`)
     }
+    if (lines.duplicate) logger.notice(`  · ${lines.duplicate}`)
+    siteLine = lines.rootInstall ?? lines.fallback
   }
 
   if (userSkills.length) {
@@ -156,9 +207,12 @@ export default async function agentSkillsInstall({
     }
   }
 
-  if (!serviceDir && projectSkills.length) {
+  if (siteLine) logger.notice(siteLine)
+  if (site.kind === 'none' && projectSkills.length) {
     logger.notice(
-      'project skills: no serverless.yml in this directory; run this command in a service directory to install them there',
+      site.root
+        ? `project skills: no serverless.yml in this directory; run this command in a service directory, or at the repository root (${toDisplayPath(site.relative(site.root))}) to share one copy with every service`
+        : 'project skills: no serverless.yml in this directory; run this command in a service directory to install them there',
     )
   }
 

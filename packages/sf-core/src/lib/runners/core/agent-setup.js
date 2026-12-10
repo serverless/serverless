@@ -13,22 +13,26 @@
  * unauthenticated CLI and absent or rejected AWS credentials are all
  * reported, and the process still exits 0.
  */
-import { existsSync } from 'fs'
 import os from 'os'
 import path from 'path'
 import { log, style } from '@serverless/util'
 import readConfig from '@serverless/framework/lib/configuration/read.js'
 import { getBundledSkills } from '../../agent-skills/manifest.js'
+import { assertValidDirFlags } from '../../agent-skills/resolve-targets.js'
 import {
-  assertValidDirFlags,
-  resolveTargetDirs,
-} from '../../agent-skills/resolve-targets.js'
+  findRepoRoot,
+  resolveProjectSite,
+  syncProjectSite,
+} from '../../agent-skills/project-site.js'
 import {
   pluginCopyNote,
-  syncProjectSkills,
   syncUserSkills,
 } from '../../agent-skills/user-skills.js'
-import { normalizeDirFlags, toDisplayPath } from './agent-skills-install.js'
+import {
+  describeProjectSite,
+  normalizeDirFlags,
+  toDisplayPath,
+} from './agent-skills-install.js'
 import {
   detectServerlessAuth,
   detectAwsCredentials,
@@ -126,28 +130,16 @@ const gatewayDirOf = ({ userReport, userDirs, gatewayName, relativize }) => {
 
 const PROJECT_SKILLS_NOTE =
   "project skills: each loads only when a task involves its feature, including adding it to this service; commit them so teammates' agents get them (deployments leave them out)"
+const PROJECT_SKILLS_NOTE_AT_ROOT =
+  "each loads only when a task involves its feature; commit them so teammates' agents get them (deployments leave them out)"
 const PROJECT_SKILLS_NOTE_NO_REPO =
   "project skills: each loads only when a task involves its feature, including adding it to this service; keep them with the service's files, and commit them once it is under version control, so teammates' agents get them (deployments leave them out)"
 
 /**
  * Whether `dir` is inside a git repository: a `.git` entry in it or any
- * directory above it. A worktree or submodule has a `.git` file, not a
- * folder, so any entry counts. Only the note's wording depends on this, so an
- * error keeps the default.
+ * directory above it (findRepoRoot). Only the note's wording depends on this.
  */
-export const isInGitRepo = (dir) => {
-  try {
-    let current = path.resolve(dir)
-    for (;;) {
-      if (existsSync(path.join(current, '.git'))) return true
-      const parent = path.dirname(current)
-      if (parent === current) return false
-      current = parent
-    }
-  } catch {
-    return true
-  }
-}
+export const isInGitRepo = (dir) => findRepoRoot(dir) !== undefined
 
 /** The gateway among the user-scope skills: by name, else the only one. */
 const GATEWAY_NAME = 'serverless-framework'
@@ -164,6 +156,8 @@ export default async function agentSetup({
   // deploy would take credentials from (setCredentialResolver).
   resolverManager,
   options = {},
+  // The working folder, where a run with no service config starts.
+  cwd,
   // Resolved below, not as a default param: os.homedir() can throw (e.g. a
   // minimal container with no resolvable home), and a default param is
   // evaluated before any try -- which would fail the whole command instead of
@@ -238,40 +232,49 @@ export default async function agentSetup({
     }
   }
 
-  // 2. Project scope, only inside a service directory. `--dir` narrows it the
-  //    same way as `agent skills install` (and the user scope above).
-  if (configFilePath && projectSkills.length) {
-    const serviceDir = path.dirname(configFilePath)
-    const targetDirs = await resolveTargetDirs({
-      mode: 'install',
-      dirFlags,
-      serviceDir,
-      homeDir: home,
-    })
-    const { report: projectReport, pluginCopies } = await syncProjectSkills({
+  // 2. Project scope, where project-site.js puts it: in a service directory,
+  //    at the repository root, or in the shared copy above the service.
+  //    `--dir` narrows it the same way as `agent skills install` (and the
+  //    user scope above).
+  const site = await resolveProjectSite({
+    startDir: configFilePath
+      ? path.dirname(configFilePath)
+      : (cwd ?? process.cwd()),
+    hasConfig: Boolean(configFilePath),
+    homeDir: home,
+  })
+  // The environment report says that the folder is the repository root.
+  if (!configFilePath && site.atRoot) service.repositoryRoot = true
+  if (site.homes.length && projectSkills.length) {
+    const project = await syncProjectSite({
+      site,
       projectSkills,
-      targetDirs,
-      serviceDir,
-      homeDir: home,
       dirFlags,
+      homeDir: home,
     })
+    const projectReport = project.report
     tally(projectReport)
+    const lines = describeProjectSite({ site, result: project, projectSkills })
     skillEntries.push(
       ...renderSkillEntries({
         report: projectReport,
         skills: projectSkills,
         scope: 'project',
-        relativize: (dir) => toDisplayPath(path.relative(serviceDir, dir)),
+        relativize: (dir) => toDisplayPath(site.relative(dir)),
       }),
-      ...pluginCopies.map(pluginCopyNote),
+      ...project.pluginCopies.map(pluginCopyNote),
+      ...(lines.duplicate ? [lines.duplicate] : []),
     )
+    if (lines.fallback) skillEntries.push(lines.fallback)
     // New files in someone's repo need a reason and a next step: say why
     // they are there (they load on demand, so a service without the feature
     // still gets help adding it) and that they are meant to be committed.
     // Not repeated on a re-run that changed nothing.
-    if (projectReport.changes.length)
+    if (lines.rootInstall)
+      skillEntries.push(`${lines.rootInstall}; ${PROJECT_SKILLS_NOTE_AT_ROOT}`)
+    else if (projectReport.changes.length)
       skillEntries.push(
-        isInGitRepo(serviceDir)
+        isInGitRepo(site.startDir)
           ? PROJECT_SKILLS_NOTE
           : PROJECT_SKILLS_NOTE_NO_REPO,
       )

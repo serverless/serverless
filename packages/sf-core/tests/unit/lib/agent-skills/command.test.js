@@ -1,16 +1,30 @@
 import { jest } from '@jest/globals'
-import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'fs/promises'
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  realpath,
+  rm,
+  stat,
+} from 'fs/promises'
 import { existsSync } from 'fs'
 import os, { tmpdir } from 'os'
 import path from 'path'
 import { log } from '@serverless/util'
+import { syncSkills } from '../../../../src/lib/agent-skills/engine.js'
 import agentSkillsInstall from '../../../../src/lib/runners/core/agent-skills-install.js'
 import agentSetup, {
   isInGitRepo,
 } from '../../../../src/lib/runners/core/agent-setup.js'
 
-let svc, home
+let svc, home, work, originalCwd
 beforeEach(async () => {
+  // Runs with no config start in the working folder: keep it a scratch
+  // folder outside any repository, never this checkout.
+  originalCwd = process.cwd()
+  work = await mkdtemp(path.join(tmpdir(), 'work-'))
+  process.chdir(work)
   svc = await mkdtemp(path.join(tmpdir(), 'svc-'))
   home = await mkdtemp(path.join(tmpdir(), 'home-'))
   await writeFile(path.join(svc, 'serverless.yml'), 'service: test\n')
@@ -18,6 +32,8 @@ beforeEach(async () => {
   await mkdir(path.join(svc, '.git'))
 })
 afterEach(async () => {
+  process.chdir(originalCwd)
+  await rm(work, { recursive: true, force: true })
   await rm(svc, { recursive: true, force: true })
   await rm(home, { recursive: true, force: true })
 })
@@ -975,5 +991,219 @@ describe('a project skill Claude Code already loads from a plugin', () => {
     expect(existsSync(skillMd(svc, '.claude', 'sls-project'))).toBe(false)
     expect(messages).toContain(`  · ${NOT_INSTALLED_NOTE}`)
     expect(messages).not.toContain('Target: .claude/skills')
+  })
+})
+
+// --- a repository with several services ------------------------------------
+// repo/ (.git), repo/services/a (serverless.yml), repo/docs. Real paths, so
+// the expectations hold where the temporary folder is a symlink (macOS).
+describe('a repository with several services', () => {
+  let repo, svcA, docs
+  beforeEach(async () => {
+    repo = path.join(await realpath(work), 'repo')
+    svcA = path.join(repo, 'services', 'a')
+    docs = path.join(repo, 'docs')
+    await mkdir(path.join(repo, '.git'), { recursive: true })
+    await mkdir(svcA, { recursive: true })
+    await mkdir(docs)
+    await writeFile(path.join(svcA, 'serverless.yml'), 'service: a\n')
+  })
+  const install = async (args) => {
+    const notice = noticeSpy()
+    let report, messages
+    try {
+      report = await agentSkillsInstall({
+        options: {},
+        homeDir: home,
+        getBundled,
+        ...args,
+      })
+    } finally {
+      messages = noticedMessages(notice)
+      notice.mockRestore()
+    }
+    return { report, messages }
+  }
+  const inService = { configFilePath: () => path.join(svcA, 'serverless.yml') }
+  const ROOT_FROM_SERVICE =
+    'project skills: installed at the repository root (../..), shared by every service in this repository'
+  const FALLBACK =
+    'project skills: the repository root (../..) is not writable here, so they were installed for this service only; run this command at the repository root to share one copy'
+  const DUPLICATE =
+    'this service also holds its own copy of the project skills, below the shared one at the repository root (../..), so some agents list each skill twice; delete sls-project from .claude/skills and .agents/skills here to keep one'
+  const blockRoot = async () => {
+    // A file where the skills folders would go makes every write there fail,
+    // whoever runs the test.
+    await writeFile(path.join(repo, '.claude'), '')
+    await writeFile(path.join(repo, '.agents'), '')
+  }
+
+  it('agent skills install at the repository root installs the project skills there', async () => {
+    const { messages } = await install({ configFilePath: undefined, cwd: repo })
+    expect(existsSync(skillMd(repo, '.claude', 'sls-project'))).toBe(true)
+    expect(existsSync(skillMd(repo, '.agents', 'sls-project'))).toBe(true)
+    expect(existsSync(skillMd(repo, '.claude', 'sls-gateway'))).toBe(false)
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        'Target: .claude/skills',
+        'Target: .agents/skills',
+        'project skills: installed at the repository root, shared by every service in this repository',
+      ]),
+    )
+  })
+
+  it('agent skills install in a service below the root installs at the root', async () => {
+    const { report, messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(existsSync(skillMd(repo, '.claude', 'sls-project'))).toBe(true)
+    expect(existsSync(path.join(svcA, '.claude'))).toBe(false)
+    expect(existsSync(path.join(svcA, '.agents'))).toBe(false)
+    expect(report.changes.map((c) => c.dir)).toEqual([
+      path.join(repo, '.claude', 'skills'),
+      path.join(repo, '.agents', 'skills'),
+    ])
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        'Target: ../../.claude/skills',
+        '  + sls-project v1 (../../.agents/skills)',
+        ROOT_FROM_SERVICE,
+      ]),
+    )
+  })
+
+  it('agent skills install in a service updates the root copy and adds none', async () => {
+    await install({ configFilePath: undefined, cwd: repo })
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(existsSync(path.join(svcA, '.claude'))).toBe(false)
+    expect(messages).toContain('Target: ../../.claude/skills')
+    expect(messages).not.toContain(ROOT_FROM_SERVICE)
+  })
+
+  it('agent skills install in a service whose own copy sits below the root copy says so', async () => {
+    await install({ configFilePath: undefined, cwd: repo })
+    await syncSkills({
+      bundledSkills: [fixture('sls-project', 'project')],
+      targetDirs: [
+        path.join(svcA, '.claude', 'skills'),
+        path.join(svcA, '.agents', 'skills'),
+      ],
+    })
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        'Target: .claude/skills',
+        'Target: ../../.claude/skills',
+        `  · ${DUPLICATE}`,
+      ]),
+    )
+  })
+
+  it('agent skills install falls back to the service when the root is not writable', async () => {
+    await blockRoot()
+    const { report, messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(existsSync(skillMd(svcA, '.claude', 'sls-project'))).toBe(true)
+    expect(report.skipped).toEqual([])
+    expect(messages).toEqual(
+      expect.arrayContaining(['Target: .claude/skills', FALLBACK]),
+    )
+    expect(messages).not.toContain(ROOT_FROM_SERVICE)
+  })
+
+  it('agent skills install below the root with no config installs the user skill and points to the root', async () => {
+    const { messages } = await install({ configFilePath: undefined, cwd: docs })
+    expect(existsSync(path.join(docs, '.claude'))).toBe(false)
+    expect(existsSync(path.join(repo, '.claude'))).toBe(false)
+    expect(existsSync(skillMd(home, '.claude', 'sls-gateway'))).toBe(true)
+    expect(messages).toContain(
+      'project skills: no serverless.yml in this directory; run this command in a service directory, or at the repository root (..) to share one copy with every service',
+    )
+  })
+
+  it('agent setup at the repository root installs there and says so', async () => {
+    const { result, output } = await runSetup({
+      configFilePath: undefined,
+      cwd: repo,
+      options: {},
+      homeDir: home,
+    })
+    expect(existsSync(skillMd(repo, '.claude', 'sls-project'))).toBe(true)
+    expect(result.service).toEqual({ present: false, repositoryRoot: true })
+    expect(output).toContain(
+      'sls-project v1 (project) — installed in .claude/skills, .agents/skills',
+    )
+    expect(output).toContain(
+      "project skills: installed at the repository root, shared by every service in this repository; each loads only when a task involves its feature; commit them so teammates' agents get them (deployments leave them out)",
+    )
+    expect(output).toContain(
+      'service: no serverless.yml in this directory (the repository root) — run "serverless agent setup" in a service to check its stage and AWS credentials',
+    )
+    expect(output).not.toContain(PROJECT_SKILLS_NOTE)
+  })
+
+  it('agent setup in a service below the root installs at the root', async () => {
+    const { output } = await runSetup({
+      configFilePath: inService.configFilePath(),
+      options: {},
+      homeDir: home,
+    })
+    expect(existsSync(skillMd(repo, '.agents', 'sls-project'))).toBe(true)
+    expect(existsSync(path.join(svcA, '.claude'))).toBe(false)
+    expect(output).toContain(
+      'sls-project v1 (project) — installed in ../../.claude/skills, ../../.agents/skills',
+    )
+    expect(output).toContain(`${ROOT_FROM_SERVICE}; each loads only`)
+    expect(output).toContain('service: serverless.yml found')
+  })
+
+  it('agent setup falls back to the service when the root is not writable', async () => {
+    await blockRoot()
+    const { output } = await runSetup({
+      configFilePath: inService.configFilePath(),
+      options: {},
+      homeDir: home,
+    })
+    expect(existsSync(skillMd(svcA, '.agents', 'sls-project'))).toBe(true)
+    expect(output).toContain(
+      'sls-project v1 (project) — installed in .claude/skills, .agents/skills',
+    )
+    expect(output).toContain(FALLBACK)
+    expect(output).not.toContain('target not writable')
+  })
+
+  it('agent setup in a service with its own copy below the root copy says so', async () => {
+    await install({ configFilePath: undefined, cwd: repo })
+    await syncSkills({
+      bundledSkills: [fixture('sls-project', 'project')],
+      targetDirs: [
+        path.join(svcA, '.claude', 'skills'),
+        path.join(svcA, '.agents', 'skills'),
+      ],
+    })
+    const { output } = await runSetup({
+      configFilePath: inService.configFilePath(),
+      options: {},
+      homeDir: home,
+    })
+    expect(output).toContain('sls-project v1 (project) — up to date')
+    expect(output).toContain(DUPLICATE)
+  })
+
+  it('agent setup below the root with no config writes no project skills', async () => {
+    const { result } = await runSetup({
+      configFilePath: undefined,
+      cwd: docs,
+      options: {},
+      homeDir: home,
+    })
+    expect(result.service).toEqual({ present: false })
+    expect(existsSync(path.join(repo, '.claude'))).toBe(false)
+    expect(existsSync(path.join(docs, '.claude'))).toBe(false)
   })
 })

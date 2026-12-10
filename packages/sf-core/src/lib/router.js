@@ -185,7 +185,8 @@ const route = async ({ command, options, versions, compose }) => {
   }
 
   // Silently converge already-installed managed agent skills to the bundled
-  // set, in the user's home dirs and in the service. Internally guarded (CI,
+  // set, in the user's home dirs and in the service or the copy it shares
+  // up to the repository root. Internally guarded (CI,
   // `agent` command, no config skips the project half) and never throws.
   if (!runnerError) {
     await autoUpdateAgentSkills({ command, configFilePath })

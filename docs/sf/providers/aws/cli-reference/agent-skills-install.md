@@ -27,7 +27,7 @@ keywords:
 serverless agent skills install
 ```
 
-Run it in the service directory, where `serverless.yml` is. Anywhere else, `serverless agent skills install` installs only the user-level skill.
+Run it in the service directory, where `serverless.yml` is, or once at the repository root of a repository with several services (see [Monorepos: one copy for all services](../../../guides/agent-skills.md#monorepos-one-copy-for-all-services)). Anywhere else, `serverless agent skills install` installs only the user-level skill.
 
 ## Options
 
@@ -43,7 +43,13 @@ Any other `--dir` value exits 1 with `Unknown --dir value "<value>". Valid value
 
 Each skill is a folder named after the skill, with its `SKILL.md` and reference files, inside a skills directory:
 
-- **Project skills** go into `.claude/skills/` and `.agents/skills/` in the service directory (at a [Compose](../../../guides/compose.md) root, beside `serverless-compose.yml`). Without `--dir`, the first rule that matches picks the directories:
+- **Project skills** go into `.claude/skills/` and `.agents/skills/` of one or more folders, picked in this order:
+  1. every folder from the service directory up to the repository root (the nearest folder with `.git`) that already holds Framework-managed project skills, so that a copy shared by several services is updated rather than copied again;
+  2. else, the service directory (at a [Compose](../../../guides/compose.md) root, beside `serverless-compose.yml`) when it is the repository root or outside any repository;
+  3. else, the repository root, when the service directory is below it; when the repository root isn't writable, the service directory, and the output says why;
+  4. else, with no `serverless.yml`, the working directory when it is the repository root.
+
+  The home directory is never one of these folders. In each folder, without `--dir`, the first rule that matches picks the directories:
   1. the skills directories that already hold Framework-managed skills;
   2. else, the service's `.claude/` and `.agents/` directories that exist;
   3. else, the agents found in your home directory: `~/.claude` selects `.claude/skills/`; `~/.agents`, `~/.codex` or `~/.cursor` select `.agents/skills/`;
@@ -51,7 +57,7 @@ Each skill is a folder named after the skill, with its `SKILL.md` and reference 
 
   A project skill that an installed Claude Code plugin already provides at the bundled version or newer isn't added to the service's `.claude/skills/`, unless you pass `--dir claude`.
 
-- **The user-level `serverless-framework` skill** goes into `~/.claude/skills/` and `~/.agents/skills/`: with `--dir`, the directories it names; without it, those of the agents found in your home directory (the markers in rule 3), or both when none is found. When the environment has no home directory, the user-level install is skipped and the output says so. When an installed Claude Code plugin already provides the skill at the bundled version or newer, the command doesn't add a copy to `~/.claude/skills/`, unless you pass `--dir claude`; see [Skills that Claude Code loads from a plugin](../../../guides/agent-skills.md#skills-that-claude-code-loads-from-a-plugin).
+- **The user-level `serverless-framework` skill** goes into `~/.claude/skills/` and `~/.agents/skills/`: with `--dir`, the directories it names; without it, those of the agents found in your home directory (the home-directory markers above), or both when none is found. When the environment has no home directory, the user-level install is skipped and the output says so. When an installed Claude Code plugin already provides the skill at the bundled version or newer, the command doesn't add a copy to `~/.claude/skills/`, unless you pass `--dir claude`; see [Skills that Claude Code loads from a plugin](../../../guides/agent-skills.md#skills-that-claude-code-loads-from-a-plugin).
 
 Committing the project skills is optional: commit them when cloud or CI agents work from a fresh clone of the repository (see [Share the skills with your team](../../../guides/agent-skills.md#share-the-skills-with-your-team)). `serverless deploy` and `serverless package` leave `.claude/skills/serverless-*` and `.agents/skills/serverless-*` out of the function package.
 
@@ -80,7 +86,19 @@ Target: .claude/skills
 Skills auto-update when you use a newer CLI. To customize a skill, remove its metadata.managed-by line. To uninstall, delete the skill folders.
 ```
 
-Outside a service directory, the report adds `project skills: no serverless.yml in this directory; run this command in a service directory to install them there`. A CLI version that bundles no skills prints `No skills are bundled with this CLI version.` and writes nothing. A line such as `· serverless-mcp: Claude Code loads it from an installed plugin, so it is not installed in .claude/skills — teammates without the plugin get it from "serverless agent setup"` reports a skill that an installed Claude Code plugin provides ([Skills that Claude Code loads from a plugin](../../../guides/agent-skills.md#skills-that-claude-code-loads-from-a-plugin)).
+A first run in `services/api`, below a repository root that holds no project skills yet, installs them at the repository root and names the directories relative to the service:
+
+```text
+Target: ../../.claude/skills
+  + serverless-dev-mode v3 (../../.claude/skills)
+  + serverless-mcp v5 (../../.claude/skills)
+  + serverless-sandboxes v7 (../../.claude/skills)
+  + serverless-upgrade v1 (../../.claude/skills)
+project skills: installed at the repository root (../..), shared by every service in this repository
+Skills auto-update when you use a newer CLI. To customize a skill, remove its metadata.managed-by line. To uninstall, delete the skill folders.
+```
+
+When the repository root isn't writable, the project skills go into the service, and the report says `project skills: the repository root (../..) is not writable here, so they were installed for this service only; run this command at the repository root to share one copy`. Outside a service directory, the report adds `project skills: no serverless.yml in this directory; run this command in a service directory to install them there`; below a repository root, the line also names the repository root (`or at the repository root (..) to share one copy with every service`). A CLI version that bundles no skills prints `No skills are bundled with this CLI version.` and writes nothing. A line such as `· serverless-mcp: Claude Code loads it from an installed plugin, so it is not installed in .claude/skills — teammates without the plugin get it from "serverless agent setup"` reports a skill that an installed Claude Code plugin provides ([Skills that Claude Code loads from a plugin](../../../guides/agent-skills.md#skills-that-claude-code-loads-from-a-plugin)).
 
 ## Non-interactive use
 
