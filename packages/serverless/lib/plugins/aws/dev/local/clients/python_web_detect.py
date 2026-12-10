@@ -8,7 +8,8 @@ Whatever the module prints while it imports comes before that line. It exits 0 e
 
 An app is ASGI when it, or its `__call__`, is a coroutine function, or requires three positional
 arguments (scope, receive, send); else WSGI (environ, start_response). A class is ASGI when its
-instances are awaitable or it is made from the scope alone. uvicorn says whether `python -m
+instances are awaitable or a coroutine function is its `__call__`, or it is made from the scope
+alone. uvicorn says whether `python -m
 uvicorn` can run here. Python 3.9 or later, standard library only.
 """
 import importlib
@@ -45,7 +46,9 @@ def positional_count(function, skip=0, required=False):
 
 def kind_of(app):
     if inspect.isclass(app):
-        if hasattr(app, "__await__"):
+        if hasattr(app, "__await__") or inspect.iscoroutinefunction(
+            getattr(app, "__call__", None)
+        ):
             return "asgi"
         return "asgi" if positional_count(app.__init__, skip=1) == 1 else "wsgi"
     if inspect.iscoroutinefunction(app):

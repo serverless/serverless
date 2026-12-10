@@ -324,6 +324,8 @@ const APPS = {
     'def app(environ, start_response, debug=False):\n    return []\n',
   'wsgi_class_optional.py':
     'class app:\n    def __init__(self, environ, start_response=None):\n        pass\n    def __iter__(self):\n        return iter([])\n',
+  'asgi_class_optional.py':
+    'class app:\n    def __init__(self, scope, debug=False):\n        pass\n    async def __call__(self, receive, send):\n        pass\n',
   'exits.py': 'import sys\nsys.exit(3)\n',
   'slow.py': 'import time\ntime.sleep(30)\n',
   'src/main.py': 'from src import util\napp = util.make()\n',
@@ -348,6 +350,7 @@ withPython('detectPythonApp (real Python)', () => {
     ['wsgi_obj:app', 'wsgi'],
     ['wsgi_optional:app', 'wsgi'],
     ['wsgi_class_optional:app', 'wsgi'],
+    ['asgi_class_optional:app', 'asgi'],
     ['noisy:app', 'wsgi'],
     ['src.main:app', 'asgi'],
   ])('%s is %s', async (app, kind) => {
