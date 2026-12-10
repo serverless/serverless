@@ -16,7 +16,7 @@ test = [
 
 [project.optional-dependencies]
 s3 = [
-  "boto3==1.44.15",
+  "boto3==1.44.19",
 ]
 
 [tool.uv.sources]
