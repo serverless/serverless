@@ -3,6 +3,7 @@ import { spawn as spawnNodeProcess } from 'child_process'
 import { EventEmitter } from 'events'
 import { PassThrough } from 'stream'
 import net from 'net'
+import path from 'path'
 import {
   LOCAL_SERVER_DOWN,
   createLocalWebServer,
@@ -867,8 +868,10 @@ describe('createLocalWebServer with a python-entry', () => {
   test("a reload that saved the app's module looks at its kind again", async () => {
     const recorded = recordingSpawn()
     const detectApp = jest.fn(async () => ({ kind: 'asgi', uvicorn: true }))
+    // The entry file is an absolute path, as start-sources.js resolves it.
+    const entryFile = path.resolve(start.entryFile)
     const { server } = make({
-      start: { ...start, kind: 'wsgi' },
+      start: { ...start, entryFile, kind: 'wsgi' },
       deps: { spawn: recorded.spawn, detectApp },
     })
     await server.start()
@@ -877,7 +880,7 @@ describe('createLocalWebServer with a python-entry', () => {
     expect(await server.reload(['/svc/src/other.py'])).toBe(true)
     expect(detectApp).not.toHaveBeenCalled()
     // The app's module: it is now ASGI.
-    expect(await server.reload([start.entryFile])).toBe(true)
+    expect(await server.reload([entryFile])).toBe(true)
     expect(detectApp).toHaveBeenCalledTimes(1)
     expect(recorded.calls.map(({ args }) => args[2])).toEqual([
       'src.main:app',
