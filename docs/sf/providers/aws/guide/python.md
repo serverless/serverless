@@ -23,7 +23,7 @@ keywords:
 
 # Python Requirements Packaging
 
-The Serverless Framework installs your Python functions' dependencies from `requirements.txt`, a Pipenv `Pipfile`, a Poetry `pyproject.toml` or a `uv.lock`, and adds them to each function's deployment package, so `import` works in Lambda without a plugin. It is built in and turns on when `serverless.yml` has a `custom.pythonRequirements` block. Use it for functions on a `python3.*` runtime; for a container image function, install dependencies in the image instead.
+The Serverless Framework installs your Python functions' dependencies from `requirements.txt`, a Pipenv `Pipfile`, a Poetry `pyproject.toml` or a `uv.lock`, and adds them to each function's deployment package, so `import` works in Lambda without a plugin. It is built in and turns on for functions and [agents](./agents/runtime.md#deploy-a-python-agent-as-code) when `serverless.yml` has a `custom.pythonRequirements` block. [Python web apps](./web-apps.md#python-dependencies) get their dependencies installed without the block, and read the same settings. Use it for functions on a `python3.*` runtime; for a container image function, install dependencies in the image instead.
 
 To deploy a function that imports `requests`, put the dependency in `requirements.txt` next to `serverless.yml`:
 
@@ -53,7 +53,7 @@ On `serverless deploy` (also `serverless package` and `serverless deploy functio
 
 ## Migrate from the serverless-python-requirements plugin
 
-The built-in packaging replaces the community [`serverless-python-requirements`](https://github.com/serverless/serverless-python-requirements) plugin, with the same options under `custom.pythonRequirements`. To migrate, remove the plugin from `plugins` in `serverless.yml` and from `package.json`, and keep the `custom.pythonRequirements` block, even as `{}`: without the block, the Framework doesn't install requirements. Thanks to the plugin's original maintainers at [Capital One](https://www.capitalone.com/tech/open-source/) and its contributors.
+The built-in packaging replaces the community [`serverless-python-requirements`](https://github.com/serverless/serverless-python-requirements) plugin, with the same options under `custom.pythonRequirements`. To migrate, remove the plugin from `plugins` in `serverless.yml` and from `package.json`, and keep the `custom.pythonRequirements` block, even as `{}`: without the block, the Framework doesn't install requirements for functions and agents. The plugin doesn't package [web apps](./web-apps.md#python-web-apps): with a Python web app in the service, keeping the plugin in `plugins` stops the deploy with `WEB_APPS_PYTHON_COMMUNITY_PLUGIN`. Thanks to the plugin's original maintainers at [Capital One](https://www.capitalone.com/tech/open-source/) and its contributors.
 
 ## Choose a dependency source
 
@@ -459,9 +459,21 @@ custom:
 
 To check that the file is in the package, run `serverless package` and list the zip with `zipinfo .serverless/my-service.zip`.
 
+## Python web apps
+
+A [Python web app](./web-apps.md#python-web-apps) under `webApps` installs its dependencies whether or not `custom.pythonRequirements` exists; when it exists, it configures the web app's install too. A web app's install differs from a function's:
+
+- It reads the dependency file from the web app's code root: the service directory, or its `module`.
+- It downloads wheels for Linux arm64 and the web app's runtime (`python3.15`), with both manylinux tags and `--only-binary=:all:`, using any local Python 3 with pip: `pythonBin` when set, else the active virtual environment, `.venv` in the code root, then in the service directory, `python3` or `python`, and on Windows then the interpreters pyenv-win selects and the one `py -3` starts. The interpreter named after `provider.runtime` isn't needed.
+- With `dockerizePip`, it runs in `public.ecr.aws/sam/build-python3.15:latest-arm64` with `--platform linux/arm64`, which needs arm64 emulation on an x86_64 machine. A `dockerImage` or `dockerFile` of your own also runs with `--platform linux/arm64` (and builds with it), without `--only-binary`, so it must have a Linux arm64 variant. `dockerImage`, `dockerFile` and `pythonBin` apply to the whole service, and Python functions install in the same image, without `--platform`. An image used by functions, web apps or agents together must therefore be multi-arch and have a Python that matches every runtime that installs in it; otherwise leave these settings unset, so each install uses the default image for its runtime.
+- `layer` and `zip` don't apply: the dependencies always go in the web app's own zip.
+- It is cached separately from the functions' installs, by runtime and architecture.
+
+The details and the errors are in [Python dependencies](./web-apps.md#python-dependencies) on the Web Apps page.
+
 ## Turn off the built-in packaging
 
-To manage Python dependencies yourself or with another tool, remove the `custom.pythonRequirements` block, or set `enabled: false` to keep the other settings. The Framework then packages your code without installing requirements; with `enabled: false` it logs `Skipping built-in python requirements packaging because custom.pythonRequirements.enabled is set to false.`
+To manage Python dependencies yourself or with another tool, remove the `custom.pythonRequirements` block, or set `enabled: false` to keep the other settings. The Framework then packages your functions' code without installing requirements; with `enabled: false` it logs `Skipping built-in python requirements packaging because custom.pythonRequirements.enabled is set to false.`
 
 ```yaml
 custom:
@@ -469,40 +481,42 @@ custom:
     enabled: false
 ```
 
+Removing the block doesn't turn off a Python web app's install; `enabled: false`, or `custom.pythonRequirements: false`, does.
+
 ## Configuration reference for custom.pythonRequirements
 
-| Key                                                                         | Type                   | Default                                                    |
-| --------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------- |
-| `enabled`                                                                   | boolean                | `true` when the block exists                               |
-| `fileName`                                                                  | string                 | `requirements.txt`                                         |
-| `usePoetry`, `usePipenv`, `useUv`                                           | boolean                | `true`                                                     |
-| `requirePoetryLockFile`                                                     | boolean                | `false`                                                    |
-| `poetryWithGroups`, `poetryWithoutGroups`, `poetryOnlyGroups`               | list of strings        | `[]`                                                       |
-| `uvOptionalDependencies`, `uvWithGroups`, `uvWithoutGroups`, `uvOnlyGroups` | list of strings        | `[]`                                                       |
-| `installer`                                                                 | `pip` or `uv`          | `pip`                                                      |
-| `pythonBin`                                                                 | string                 | the provider's runtime name, `python.exe` on Windows       |
-| `pipCmdExtraArgs`                                                           | list of strings        | `[]`                                                       |
-| `dockerizePip`                                                              | boolean or `non-linux` | `false`                                                    |
-| `dockerImage`                                                               | string                 | `public.ecr.aws/sam/build-<runtime>:latest-<architecture>` |
-| `dockerFile`                                                                | string                 | none                                                       |
-| `dockerBuildCmdExtraArgs`, `dockerRunCmdExtraArgs`                          | list of strings        | `[]`                                                       |
-| `dockerSsh`                                                                 | boolean                | `false`                                                    |
-| `dockerPrivateKey`                                                          | string                 | `~/.ssh/id_rsa`                                            |
-| `dockerEnv`                                                                 | list of strings        | none                                                       |
-| `dockerExtraFiles`                                                          | list of strings        | `[]`                                                       |
-| `dockerRootless`                                                            | boolean                | `false`                                                    |
-| `slim`                                                                      | boolean                | `false`                                                    |
-| `strip`                                                                     | boolean                | `true` (applies with `slim`)                               |
-| `slimPatterns`                                                              | list of strings        | none                                                       |
-| `slimPatternsAppendDefaults`                                                | boolean                | `true`                                                     |
-| `zip`                                                                       | boolean                | `false`                                                    |
-| `cleanupZipHelper`                                                          | boolean                | `true`                                                     |
-| `layer`                                                                     | boolean or object      | `false`                                                    |
-| `noDeploy`                                                                  | list of strings        | `[]`                                                       |
-| `vendor`                                                                    | string                 | none                                                       |
-| `useStaticCache`, `useDownloadCache`                                        | boolean                | `true`                                                     |
-| `cacheLocation`                                                             | string                 | the per-OS cache directory in [Caching](#caching)          |
-| `staticCacheMaxVersions`                                                    | integer                | `0` (no limit)                                             |
+| Key                                                                         | Type                   | Default                                                                                                          |
+| --------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `enabled`                                                                   | boolean                | `true` when the block exists                                                                                     |
+| `fileName`                                                                  | string                 | `requirements.txt`                                                                                               |
+| `usePoetry`, `usePipenv`, `useUv`                                           | boolean                | `true`                                                                                                           |
+| `requirePoetryLockFile`                                                     | boolean                | `false`                                                                                                          |
+| `poetryWithGroups`, `poetryWithoutGroups`, `poetryOnlyGroups`               | list of strings        | `[]`                                                                                                             |
+| `uvOptionalDependencies`, `uvWithGroups`, `uvWithoutGroups`, `uvOnlyGroups` | list of strings        | `[]`                                                                                                             |
+| `installer`                                                                 | `pip` or `uv`          | `pip`                                                                                                            |
+| `pythonBin`                                                                 | string                 | the provider's runtime name, `python.exe` on Windows; for web apps and agents, the first local Python 3 with pip |
+| `pipCmdExtraArgs`                                                           | list of strings        | `[]`                                                                                                             |
+| `dockerizePip`                                                              | boolean or `non-linux` | `false`                                                                                                          |
+| `dockerImage`                                                               | string                 | `public.ecr.aws/sam/build-<runtime>:latest-<architecture>`                                                       |
+| `dockerFile`                                                                | string                 | none                                                                                                             |
+| `dockerBuildCmdExtraArgs`, `dockerRunCmdExtraArgs`                          | list of strings        | `[]`                                                                                                             |
+| `dockerSsh`                                                                 | boolean                | `false`                                                                                                          |
+| `dockerPrivateKey`                                                          | string                 | `~/.ssh/id_rsa`                                                                                                  |
+| `dockerEnv`                                                                 | list of strings        | none                                                                                                             |
+| `dockerExtraFiles`                                                          | list of strings        | `[]`                                                                                                             |
+| `dockerRootless`                                                            | boolean                | `false`                                                                                                          |
+| `slim`                                                                      | boolean                | `false`                                                                                                          |
+| `strip`                                                                     | boolean                | `true` (applies with `slim`)                                                                                     |
+| `slimPatterns`                                                              | list of strings        | none                                                                                                             |
+| `slimPatternsAppendDefaults`                                                | boolean                | `true`                                                                                                           |
+| `zip`                                                                       | boolean                | `false`                                                                                                          |
+| `cleanupZipHelper`                                                          | boolean                | `true`                                                                                                           |
+| `layer`                                                                     | boolean or object      | `false`                                                                                                          |
+| `noDeploy`                                                                  | list of strings        | `[]`                                                                                                             |
+| `vendor`                                                                    | string                 | none                                                                                                             |
+| `useStaticCache`, `useDownloadCache`                                        | boolean                | `true`                                                                                                           |
+| `cacheLocation`                                                             | string                 | the per-OS cache directory in [Caching](#caching)                                                                |
+| `staticCacheMaxVersions`                                                    | integer                | `0` (no limit)                                                                                                   |
 
 Under `functions.<name>`, the Python requirements settings are `module` (the directory with the function's code and requirements) and `vendor`; the other function keys, such as `package`, work as for any function.
 

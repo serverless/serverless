@@ -11,7 +11,8 @@ import {
   persistArtifacts,
   sha256Hex,
 } from '../../lib/content-addressed-artifacts.js'
-import { normalizeEntryPath } from './bootstrap.js'
+import { normalizeEntryPath, parsePythonEntry } from './bootstrap.js'
+import { getWebAppLanguage } from '../runtime.js'
 import { BOOTSTRAP_FILE, MANIFEST_KIND, WEB_APPS_DIR } from '../constants.js'
 
 // S3 error codes for an object or bucket that does not exist.
@@ -71,7 +72,9 @@ async function downloadArtifact({
 
 /**
  * Read a `package.artifact` zip and check that it contains `entry`. The zip
- * ships as supplied, so `entry` (normalized) is the file the runtime starts.
+ * ships as supplied, so `entry` (normalized) is the file the runtime starts;
+ * for Python, the zip must hold the entry's `.py` file, and the runtime
+ * imports its application object.
  * An S3 URI is downloaded first and then read like a local path.
  *
  * @returns {Promise<{ bytes: Buffer, sourceFile: string, entrypoint: string }>}
@@ -108,6 +111,17 @@ async function readPrebuiltArtifact({
       { stack: false },
     )
   }
+  if (getWebAppLanguage(webApp) === 'python') {
+    const python = getPythonEntry(name, webApp)
+    if (!entryNames.has(python.file)) {
+      throw new ServerlessError(
+        `webApps.${name}.entry "${webApp.entry}" names ${python.file}, which is not in ${artifact}. Set entry to the path of your application's .py file inside the zip, followed by a colon and the application object, for example "src/main.py:app".`,
+        'WEB_APPS_ARTIFACT_ENTRY_MISSING',
+        { stack: false },
+      )
+    }
+    return { bytes, sourceFile, entrypoint: python.entrypoint }
+  }
   const entrypoint = normalizeEntryPath(webApp.entry)
   if (!entryNames.has(entrypoint)) {
     throw new ServerlessError(
@@ -120,9 +134,33 @@ async function readPrebuiltArtifact({
 }
 
 /**
+ * A Python web app's `.py` file and the application object Lambda imports
+ * (`AWS_LAMBDA_PYTHON_ENTRYPOINT`, `<module>:<callable>`). Validation rejects
+ * an entry of another form first; this check covers a `deploy` that skipped
+ * it.
+ *
+ * @returns {{ file: string, entrypoint: string }}
+ */
+function getPythonEntry(name, webApp) {
+  const parsed = parsePythonEntry(webApp.entry)
+  if (!parsed) {
+    throw new ServerlessError(
+      `webApps.${name}.entry "${webApp.entry}" must be <path>.py:<name>, for example "src/main.py:app"; each directory, the file name and the application name must be Python identifiers.`,
+      'WEB_APPS_PYTHON_ENTRY_INVALID',
+      { stack: false },
+    )
+  }
+  return {
+    file: parsed.file,
+    entrypoint: `${parsed.module}:${parsed.callable}`,
+  }
+}
+
+/**
  * The zip each web app ships and its content-addressed S3 key: the
  * `package.artifact` zip as supplied (downloaded first when it is an S3 URI), or the zip packaging wrote to
- * `<packageDir>/webapps/<name>.zip` (with the bootstrap as its start file).
+ * `<packageDir>/webapps/<name>.zip` (with the bootstrap as its start file,
+ * or for Python the entry's application object).
  * The key embeds the sha256 of the bytes, so identical code gives an
  * identical key and template.
  *
@@ -160,7 +198,12 @@ export async function collectWebAppArtifacts({
         artifact = {
           bytes: await fs.readFile(sourceFile),
           sourceFile,
-          entrypoint: BOOTSTRAP_FILE,
+          // Lambda imports a Python application object itself; a Node.js
+          // web app starts from the generated bootstrap.
+          entrypoint:
+            getWebAppLanguage(webApp) === 'python'
+              ? getPythonEntry(name, webApp).entrypoint
+              : BOOTSTRAP_FILE,
         }
       }
       const key = buildArtifactKey({

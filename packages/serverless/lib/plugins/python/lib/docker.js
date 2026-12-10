@@ -4,6 +4,7 @@ import fse from 'fs-extra'
 import path from 'path'
 import os from 'os'
 import { ServerlessError } from '@serverless/util'
+import { targetPythonVersion } from './shared.js'
 
 /**
  * Helper function to run a docker command
@@ -29,15 +30,37 @@ async function dockerCommand(options, pluginInstance) {
   }
 }
 
+// What Docker prints when an image has no variant for the requested platform:
+// `docker run --platform` (current and older wording) and `docker build
+// --platform`, which only warns when the base image is a single-platform
+// image of another architecture and then tags it as the requested one.
+const PLATFORM_MISMATCH =
+  /does not provide the specified platform|does not match the specified platform|no matching manifest for|no match for platform in manifest|InvalidBaseImagePlatform/
+
+/**
+ * Whether Docker's output says an image has no variant for the platform
+ * asked for.
+ * @param {string} output
+ * @return {boolean}
+ */
+function isPlatformMismatch(output) {
+  return PLATFORM_MISMATCH.test(output || '')
+}
+
 /**
  * Build the custom Docker image
  * @param {string} dockerFile
  * @param {string[]} extraArgs
+ * @param {Object} pluginInstance
+ * @param {string} [platform] - Docker platform to build for (e.g. linux/arm64),
+ *   for an install target; the user's extra arguments come after it. A build
+ *   that Docker completes on a base image of another platform throws.
  * @return {string} The name of the built docker image.
  */
-async function buildImage(dockerFile, extraArgs, pluginInstance) {
+async function buildImage(dockerFile, extraArgs, pluginInstance, platform) {
   const imageName = 'sls-py-reqs-custom'
   const options = ['build', '-f', dockerFile, '-t', imageName]
+  if (platform) options.push('--platform', platform)
 
   if (Array.isArray(extraArgs)) {
     options.push(...extraArgs)
@@ -51,7 +74,24 @@ async function buildImage(dockerFile, extraArgs, pluginInstance) {
 
   options.push('.')
 
-  await dockerCommand(options, pluginInstance)
+  const result = await dockerCommand(options, pluginInstance)
+  if (platform) {
+    const output = [
+      result && result.stderrBuffer,
+      result && result.stdoutBuffer,
+    ]
+      .filter(Boolean)
+      .map(String)
+      .join('\n')
+    if (isPlatformMismatch(output)) {
+      throw Object.assign(
+        new Error(
+          `Docker built ${dockerFile} from a base image without ${platform}`,
+        ),
+        { stderrBuffer: Buffer.from(output) },
+      )
+    }
+  }
   return imageName
 }
 
@@ -206,4 +246,30 @@ async function getDockerUid(bindPath, pluginInstance) {
   return ps.stdoutBuffer.toString().trim()
 }
 
-export { buildImage, getBindPath, getDockerUid }
+/**
+ * The Docker platform of an install target's architecture.
+ * @param {{ architecture: string }} target
+ * @return {string}
+ */
+function dockerPlatformForTarget(target) {
+  return target.architecture === 'arm64' ? 'linux/arm64' : 'linux/amd64'
+}
+
+/**
+ * The default build image for an install target, e.g.
+ * public.ecr.aws/sam/build-python3.15:latest-arm64.
+ * @param {{ runtime: string, architecture: string }} target
+ * @return {string}
+ */
+function dockerImageForTarget(target) {
+  return `public.ecr.aws/sam/build-python${targetPythonVersion(target.runtime)}:latest-${target.architecture}`
+}
+
+export {
+  buildImage,
+  isPlatformMismatch,
+  dockerImageForTarget,
+  dockerPlatformForTarget,
+  getBindPath,
+  getDockerUid,
+}

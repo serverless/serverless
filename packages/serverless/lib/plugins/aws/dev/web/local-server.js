@@ -3,8 +3,13 @@
  * runs `dev.command` in the user's shell like an npm script (`node_modules/.bin` first on PATH;
  * on Windows `cmd.exe`, Node.js's default shell), `entry` runs the entry from source with the CLI's
  * Node.js (TypeScript through the tsx loader, as an unbuilt function's handler runs) and restarts
- * it whenever a file in the service directory changes (local/watcher.js). A `config` command
- * reloads its own code (`next dev`, `vite`).
+ * it whenever a file in the service directory changes (local/watcher.js). `python-entry` runs a
+ * Python web app with the developer's Python from its code root (python-entry.js: uvicorn for an
+ * ASGI app, the shipped wsgiref runner for a WSGI one) and restarts it whenever a file in that
+ * directory changes. What kind of app it is is looked at again before a start whenever it is not
+ * known (an earlier start did not serve); an app that fails to import there gets its error in the
+ * output and is tried again as a process that exited is. A `config` command reloads its own code
+ * (`next dev`, `vite`).
  *
  * The Framework picks the port: a free one on 127.0.0.1, kept for the whole session. The server
  * is `serving` once a TCP connect to that port succeeds; until then, and whenever its process has
@@ -42,6 +47,11 @@ import { createLineSplitter } from '../local/lines.js'
 import { tsxLoaderUrl } from '../local/paths.js'
 import { createWatcher } from '../local/watcher.js'
 import { webReloadedLine } from '../local/messages.js'
+import {
+  detectPythonApp,
+  pythonServerCommand,
+  pythonServerMissingWhy,
+} from './python-entry.js'
 
 /** The row note of a web app whose server on this machine is not serving. */
 export const LOCAL_SERVER_DOWN = 'local_server_down'
@@ -173,7 +183,8 @@ const taskkill =
 
 export const createLocalWebServer = ({
   key,
-  // The start source: { source: 'config', command, cwd } or { source: 'entry', entryFile, cwd }.
+  // The start source: { source: 'config', command, cwd }, { source: 'entry', entryFile, cwd } or
+  // { source: 'python-entry', entryFile, cwd, app, python, kind? } (python-entry.js).
   start: startSource,
   // The server's environment, or a function of `{ port, hostname }` that gives it (called for every
   // process started).
@@ -210,6 +221,7 @@ export const createLocalWebServer = ({
     killTree = taskkill(),
     execPath = process.execPath,
     resolveTsx = tsxLoaderUrl,
+    detectApp = detectPythonApp,
   } = deps
   const cwd = startSource.cwd ?? serviceDir
   let port = givenPort
@@ -226,6 +238,11 @@ export const createLocalWebServer = ({
   let watcher = null
   // One start or restart at a time.
   let queue = Promise.resolve()
+  // A python-entry's kind of app (asgi, wsgi), kept while its server serves and its module is
+  // unchanged; null: look first.
+  let pythonKind = startSource.kind ?? null
+  // The look at a python-entry's app running now, which a stop ends.
+  let detecting = null
 
   const debug = (text) => {
     try {
@@ -318,21 +335,69 @@ export const createLocalWebServer = ({
     }
   }
 
+  /**
+   * A python-entry's command, after a look at its app when its kind is not known: `{ failure:
+   * { said, text } }` when it can't start (the import's error, or no uvicorn for an ASGI app).
+   */
+  const pythonCommand = async (environment) => {
+    if (!pythonKind) {
+      detecting = new AbortController()
+      let detected
+      try {
+        detected = await detectApp({
+          start: startSource,
+          env: environment,
+          signal: detecting.signal,
+        })
+      } finally {
+        detecting = null
+      }
+      if (!detected?.kind) {
+        return {
+          failure: {
+            said: `could not import ${startSource.app}`,
+            text: detected?.error ?? '',
+          },
+        }
+      }
+      if (detected.kind === 'asgi' && !detected.uvicorn) {
+        return {
+          failure: {
+            said: 'could not start: uvicorn is not installed',
+            text: pythonServerMissingWhy(key, startSource.python),
+          },
+        }
+      }
+      pythonKind = detected.kind
+    }
+    return {
+      ...pythonServerCommand({
+        start: startSource,
+        kind: pythonKind,
+        port,
+        hostname,
+      }),
+      shell: false,
+    }
+  }
+
+  const say = (stream, text) => {
+    try {
+      onLine({ webApp: key, stream, text })
+    } catch (error) {
+      debug(
+        `Dev Mode could not show ${key}'s server output: ${error?.message ?? error}`,
+      )
+    }
+  }
+
   const output = (run, stream) => {
     const readable = run.child[stream]
     if (!readable) return
     readable.setEncoding('utf8')
     const splitter = createLineSplitter({
       timers,
-      onLine: (text) => {
-        try {
-          onLine({ webApp: key, stream, text })
-        } catch (error) {
-          debug(
-            `Dev Mode could not show ${key}'s server output: ${error?.message ?? error}`,
-          )
-        }
-      },
+      onLine: (text) => say(stream, text),
     })
     run.outputs.push(splitter)
     readable.on('data', (chunk) => splitter.push(chunk))
@@ -396,7 +461,10 @@ export const createLocalWebServer = ({
     )
   }
 
-  const onExit = (run, { code = null, signal = null }) => {
+  const onExit = (
+    run,
+    { code = null, signal = null, said: failure = null },
+  ) => {
     if (run.ended) return
     run.ended = true
     timers.clearTimeout(run.probeTimer)
@@ -410,15 +478,18 @@ export const createLocalWebServer = ({
     run.resolveExit()
     if (current !== run) return
     current = null
+    // A python-entry that did not serve is looked at again before its next start.
+    if (!run.served && !run.stopping && !stopped) pythonKind = null
     // A stop or a restart asked for this exit: the server is not down, it is starting again.
     setStatus(false, stopped || run.stopping ? null : down())
     if (stopped || run.stopping) return
     const said =
-      code !== null
+      failure ??
+      (code !== null
         ? `exited with code ${code}`
         : signal
           ? `ended (${signal})`
-          : 'could not start'
+          : 'could not start')
     const delay = restartDelay(failures, restartBackoff)
     const line = `${key}'s server on this machine ${said}; requests run the deployed code until it listens on port ${port} again. Dev Mode starts it again in ${Math.ceil(delay / 1000)}s.`
     // Once per run of exits: a command that exits at once does not fill the terminal.
@@ -433,7 +504,26 @@ export const createLocalWebServer = ({
 
   const launch = async () => {
     if (stopped) return
-    const { file, args, shell } = command()
+    let environment
+    let spec
+    try {
+      environment =
+        typeof env === 'function' ? env({ port, hostname }) : { ...env }
+      if (startSource.source === 'python-entry') {
+        // No bytecode written: a save within the second of the last start, with the same size,
+        // would otherwise import the cached code. Output unbuffered, as it is written.
+        environment.PYTHONDONTWRITEBYTECODE = '1'
+        environment.PYTHONUNBUFFERED = '1'
+      }
+      spec =
+        startSource.source === 'python-entry'
+          ? await pythonCommand(environment)
+          : command()
+      if (spec.shell) environment = scriptPath(environment, { cwd, platform })
+    } catch (error) {
+      spec = { error }
+    }
+    if (stopped) return
     const run = {
       child: null,
       ended: false,
@@ -452,14 +542,21 @@ export const createLocalWebServer = ({
     readyPromise = new Promise((resolve) => {
       run.resolveReady = resolve
     })
+    if (spec.failure) {
+      // Nothing started: the reason goes where the server's output goes.
+      for (const text of String(spec.failure.text).split(/\r?\n/)) {
+        if (text.trim()) say('stderr', text)
+      }
+      current = run
+      onExit(run, { said: spec.failure.said })
+      return
+    }
     try {
-      let environment =
-        typeof env === 'function' ? env({ port, hostname }) : { ...env }
-      if (shell) environment = scriptPath(environment, { cwd, platform })
-      run.child = spawn(file, args, {
+      if (spec.error) throw spec.error
+      run.child = spawn(spec.file, spec.args, {
         cwd,
         env: environment,
-        shell,
+        shell: spec.shell,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         // Its own process group on POSIX (see the top of this file).
@@ -528,6 +625,14 @@ export const createLocalWebServer = ({
   /** A restart asked for, with its reload records and line; resolves with its `ready`. */
   const reload = (files = []) => {
     if (stopped || !started) return Promise.resolve(false)
+    // A saved python-entry module may hold another kind of app now (ASGI for WSGI, or the
+    // reverse): look at it again before the next start. Other saves keep the kind.
+    if (
+      startSource.source === 'python-entry' &&
+      files.some((file) => path.resolve(cwd, file) === startSource.entryFile)
+    ) {
+      pythonKind = null
+    }
     const startedAt = now()
     emit('reload.start', { files: files.length, web_apps: [key] })
     return restart().then(
@@ -567,7 +672,12 @@ export const createLocalWebServer = ({
   }
 
   const startWatching = () => {
-    if (startSource.source !== 'entry') return
+    if (
+      startSource.source !== 'entry' &&
+      startSource.source !== 'python-entry'
+    ) {
+      return
+    }
     try {
       watcher = createWatcher({
         serviceDir: cwd,
@@ -628,6 +738,7 @@ export const createLocalWebServer = ({
     stop() {
       stopping ??= (async () => {
         stopped = true
+        detecting?.abort()
         timers.clearTimeout(restartTimer)
         restartTimer = null
         try {

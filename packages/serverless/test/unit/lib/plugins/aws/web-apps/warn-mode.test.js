@@ -127,6 +127,39 @@ describe('web apps in configValidationMode: warn', () => {
     })
   })
 
+  it('stops package for a Python runtime on a Node.js entry with the mismatch code', async () => {
+    const error = await packageValidationError({
+      webApps: { api: { entry: 'src/server.js', runtime: 'python3.15' } },
+    })
+    expect(error).toMatchObject({
+      code: 'WEB_APPS_RUNTIME_MISMATCH',
+      stack: undefined,
+      message:
+        'webApps.api.runtime "python3.15" doesn\'t match entry "src/server.js": an entry that isn\'t a .py file runs on nodejs24.x or newer.',
+    })
+  })
+
+  it('stops package for a Python entry without its application object', async () => {
+    const error = await packageValidationError({
+      webApps: { api: { entry: 'src/main.py' } },
+    })
+    expect(error).toMatchObject({
+      code: 'WEB_APPS_PYTHON_ENTRY_INVALID',
+      stack: undefined,
+    })
+  })
+
+  it.each([undefined, 'python3.15', 'python3.16'])(
+    'lets a Python web app with runtime %s through',
+    async (runtime) => {
+      expect(
+        await packageValidationError({
+          webApps: { api: { entry: 'src/main.py:app', runtime } },
+        }),
+      ).toBeUndefined()
+    },
+  )
+
   it.each(['nodejs24.x', 'nodejs26.x', 'nodejs30.x'])(
     'lets runtime %s through',
     async (runtime) => {

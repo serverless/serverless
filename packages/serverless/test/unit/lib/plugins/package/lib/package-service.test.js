@@ -546,6 +546,150 @@ describe('packageService', () => {
       })
     })
 
+    describe('#packageWebApp() for Python', () => {
+      it('zips the service without a start file or Python caches and virtual environments', async () => {
+        writeFile('src/main.py', 'app = None\n')
+        writeFile('src/routes/__init__.py', '')
+        writeFile('requirements.txt', 'fastapi\n')
+        writeFile('__pycache__/x.cpython-315.pyc', '')
+        writeFile('src/__pycache__/main.cpython-315.pyc', '')
+        writeFile('src/routes/__pycache__/a.cpython-315.pyc', '')
+        writeFile('src/stale.pyc', '')
+        writeFile('.venv/lib/site.py', '')
+        writeFile('venv/lib/site.py', '')
+        writeFile('tools/.venv/lib/site.py', '')
+        writeFile('tools/venv/lib/site.py', '')
+        writeFile('.pytest_cache/v/x', '')
+        writeFile('src/pkg.egg-info/PKG-INFO', '')
+        setWebApps({ api: { entry: './src/main.py:app' } })
+
+        const artifactPath = await packagePlugin.packageWebApp('api')
+
+        expect(artifactPath).toBe(
+          path.join(serviceDir, '.serverless', 'webapps', 'api.zip'),
+        )
+        expect(Object.keys(await readZip(artifactPath)).sort()).toEqual([
+          'requirements.txt',
+          'src/main.py',
+          'src/routes/__init__.py',
+        ])
+      })
+
+      it('with module, makes the module directory the zip root', async () => {
+        writeFile('main.py', 'other = None\n')
+        writeFile('web/app.py', 'app = None\n')
+        writeFile('web/routes.py', '')
+        writeFile('web/requirements.txt', 'flask\n')
+        writeFile('web/.venv/lib/site.py', '')
+        writeFile('web/__pycache__/app.cpython-315.pyc', '')
+        setWebApps({ site: { entry: 'app.py:app', module: './web/' } })
+
+        const files = await readZip(await packagePlugin.packageWebApp('site'))
+
+        expect(Object.keys(files).sort()).toEqual([
+          'app.py',
+          'requirements.txt',
+          'routes.py',
+        ])
+        expect(await files['app.py'].async('string')).toBe('app = None\n')
+      })
+
+      it('with module, matches patterns from the service directory', async () => {
+        writeFile('web/app.py', 'app = None\n')
+        writeFile('web/tests/test_app.py', '')
+        writeFile('web/static/site.css', '')
+        setWebApps({
+          site: {
+            entry: 'app.py:app',
+            module: 'web',
+            package: { patterns: ['!web/tests/**'] },
+          },
+        })
+
+        const files = await readZip(await packagePlugin.packageWebApp('site'))
+
+        expect(Object.keys(files).sort()).toEqual(['app.py', 'static/site.css'])
+      })
+
+      it('leaves out node_modules at any depth', async () => {
+        writeFile('main.py', 'app = None\n')
+        writeFile('package.json', '{"devDependencies":{}}')
+        writeFile('node_modules/serverless-plugin/index.js', '')
+        writeFile('web/node_modules/lib/index.js', '')
+        writeFile('web/app.py', '')
+        setWebApps({ api: { entry: 'main.py:app' } })
+
+        const files = await readZip(await packagePlugin.packageWebApp('api'))
+
+        expect(Object.keys(files).sort()).toEqual([
+          'main.py',
+          'package.json',
+          'web/app.py',
+        ])
+      })
+
+      it('package.patterns can bring node_modules back', async () => {
+        writeFile('main.py', 'app = None\n')
+        writeFile('node_modules/assets/site.css', '')
+        setWebApps({
+          api: {
+            entry: 'main.py:app',
+            package: { patterns: ['node_modules/assets/**'] },
+          },
+        })
+
+        const files = await readZip(await packagePlugin.packageWebApp('api'))
+
+        expect(Object.keys(files).sort()).toEqual([
+          'main.py',
+          'node_modules/assets/site.css',
+        ])
+      })
+
+      it('package.patterns can bring an excluded folder back', async () => {
+        writeFile('main.py', 'app = None\n')
+        writeFile('venv/keep.py', '')
+        setWebApps({
+          api: { entry: 'main.py:app', package: { patterns: ['venv/**'] } },
+        })
+
+        const files = await readZip(await packagePlugin.packageWebApp('api'))
+
+        expect(Object.keys(files).sort()).toEqual(['main.py', 'venv/keep.py'])
+      })
+
+      it('rejects an entry file that is not among the packaged files', async () => {
+        writeFile('src/main.py', 'app = None\n')
+        writeFile('requirements.txt', 'fastapi\n')
+        setWebApps({
+          api: {
+            entry: 'src/main.py:app',
+            package: { patterns: ['!src/**'] },
+          },
+        })
+
+        await expect(packagePlugin.packageWebApp('api')).rejects.toMatchObject({
+          message:
+            'webApps.api.entry "src/main.py:app" names src/main.py, which is not among the files packaged for this web app. Check the path and package.patterns.',
+          code: 'WEB_APPS_ENTRY_NOT_FOUND',
+        })
+      })
+
+      it('looks for the entry file inside the module directory', async () => {
+        writeFile('app.py', 'app = None\n')
+        writeFile('web/routes.py', '')
+        setWebApps({ site: { entry: 'app.py:app', module: 'web' } })
+
+        await expect(packagePlugin.packageWebApp('site')).rejects.toMatchObject(
+          {
+            message:
+              'webApps.site.entry "app.py:app" names web/app.py, which is not among the files packaged for this web app. Check the path, module and package.patterns.',
+            code: 'WEB_APPS_ENTRY_NOT_FOUND',
+          },
+        )
+      })
+    })
+
     describe('#packageService()', () => {
       it('packages only the web apps that need it', async () => {
         writeFile('src/server.js', 'server')

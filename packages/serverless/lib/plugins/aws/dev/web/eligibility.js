@@ -8,6 +8,11 @@
 import { ServerlessError } from '@serverless/util'
 import { isHeld } from '../attach/eligibility.js'
 import { cliCommand } from '../commands/cli-names.js'
+import { getWebAppLanguage } from '../../web-apps/runtime.js'
+import {
+  normalizeModulePath,
+  parsePythonEntry,
+} from '../../web-apps/packaging/bootstrap.js'
 
 /** Per web function, as AWS sets them. */
 const REVISION_LIMIT = 50
@@ -21,6 +26,20 @@ const row = (key, mode, reason, why, extra = {}) => ({
   notes: [],
   ...extra,
 })
+
+/** Why nothing starts the web app `key` here (its `build_output_entry` row). */
+const noStartWhy = (key, config) => {
+  if (getWebAppLanguage(config) === 'python') {
+    if (config.build === false) {
+      return `build: false; set webApps.${key}.dev.command`
+    }
+    const parsed = parsePythonEntry(config.entry)
+    const module = normalizeModulePath(config.module)
+    const file = parsed ? [module, parsed.file].filter(Boolean).join('/') : null
+    return `entry ${config.entry} ${file ? `names ${file}, which is not on this machine` : 'is not <path>.py:<callable>'}; set webApps.${key}.dev.command`
+  }
+  return `${config.entry ? `entry ${config.entry}` : 'the entry'} is a build output; set webApps.${key}.dev.command (for example: next dev)`
+}
 
 const isCount = (value) => Number.isInteger(value) && value >= 0
 /** `count` without the `left` of it the attach removes first (unknown stays unknown). */
@@ -88,7 +107,8 @@ const ownership = ({ key, deployed, context }) => {
  * `leftEndpointCount`: how many of the counted are that session's, which the attach removes
  * before it creates its own. `startSource` is how its server starts on
  * this machine (`resolveStartSource(...)?.source`, start-sources.js), null when nothing can start
- * it. `context` is this session: `sessionId`, `owner`, `takeOver` and `liveness` as for functions.
+ * it; `startProblem` (`{ reason, why }`), what this machine lacks to start it. `context` is this
+ * session: `sessionId`, `owner`, `takeOver` and `liveness` as for functions.
  */
 export const classifyWebApp = ({
   key,
@@ -96,6 +116,7 @@ export const classifyWebApp = ({
   deployed,
   selection = { selected: true, localOnly: false },
   startSource,
+  startProblem = null,
   context = {},
 }) => {
   const config = rawConfig ?? {}
@@ -116,12 +137,11 @@ export const classifyWebApp = ({
     )
   }
   if (!startSource) {
-    return row(
-      key,
-      'deployed',
-      'build_output_entry',
-      `${config.entry ? `entry ${config.entry}` : 'the entry'} is a build output; set webApps.${key}.dev.command (for example: next dev)`,
-    )
+    return row(key, 'deployed', 'build_output_entry', noStartWhy(key, config))
+  }
+  // What this machine lacks to start it (python-entry.js `inspectPythonEntry`).
+  if (startProblem) {
+    return row(key, 'deployed', startProblem.reason, startProblem.why)
   }
   const owned = ownership({ key, deployed, context })
   if (owned.row) return owned.row

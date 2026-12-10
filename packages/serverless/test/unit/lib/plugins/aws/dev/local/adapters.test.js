@@ -423,6 +423,55 @@ describe('the Python adapter', () => {
     ).toEqual([windowsVenv, 'python', 'python3'])
   })
 
+  test('with a code root, its .venv comes before the service .venv, both before PATH', () => {
+    const venv = path.join(path.sep, 'venvs', 'app')
+    const codeRoot = path.join(serviceDir, 'web')
+    const files = [
+      path.join(venv, 'bin', 'python'),
+      path.join(codeRoot, '.venv', 'bin', 'python'),
+      path.join(serviceDir, '.venv', 'bin', 'python'),
+    ]
+    expect(
+      pythonCandidates({
+        serviceDir,
+        codeRoot,
+        env: { VIRTUAL_ENV: venv },
+        platform: 'linux',
+        exists: existsAmong(files),
+      }),
+    ).toEqual([...files, 'python3', 'python'])
+    // The service directory as code root adds nothing.
+    expect(
+      pythonCandidates({
+        serviceDir,
+        codeRoot: serviceDir,
+        env: {},
+        platform: 'linux',
+        exists: existsAmong([files[2]]),
+      }),
+    ).toEqual([files[2], 'python3', 'python'])
+  })
+
+  test('detectLocal looks in the code root .venv first', async () => {
+    const codeRoot = path.join(serviceDir, 'web')
+    const moduleVenv = path.join(codeRoot, '.venv', 'bin', 'python')
+    const execFile = jest.fn((command, args, options, callback) =>
+      command === moduleVenv
+        ? callback(null, `3.13.1\n${moduleVenv}\n`)
+        : callback(new Error('ENOENT')),
+    )
+    expect(
+      await pythonAdapter.detectLocal({
+        serviceDir,
+        codeRoot,
+        env: {},
+        platform: 'linux',
+        exists: existsAmong([moduleVenv]),
+        execFile,
+      }),
+    ).toEqual({ available: true, command: moduleVenv, version: '3.13.1' })
+  })
+
   test("a version manager's shim found on PATH runs as the real interpreter it starts, named by the same check", async () => {
     const real = '/Users/alice/.pyenv/versions/3.12.4/bin/python3.12'
     const execFile = jest.fn((command, args, options, callback) =>

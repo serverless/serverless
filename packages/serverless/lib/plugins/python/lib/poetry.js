@@ -33,7 +33,7 @@ async function pyprojectTomlToRequirements(modulePath, pluginInstance) {
     }
   }
 
-  if (fs.existsSync('poetry.lock')) {
+  if (fs.existsSync(path.join(moduleProjectPath, 'poetry.lock'))) {
     emitMsg('Generating requirements.txt from poetry.lock')
   } else {
     if (options.requirePoetryLockFile) {

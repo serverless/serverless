@@ -4,6 +4,7 @@ import spawn from 'child-process-ext/spawn.js'
 import { EOL } from 'os'
 import semver from 'semver'
 import { ServerlessError } from '@serverless/util'
+import { generatedRequirementsPath } from './uv.js'
 
 const LEGACY_PIPENV_VERSION = '2022.8.5'
 
@@ -43,12 +44,18 @@ async function getPipenvVersion(pluginInstance) {
 }
 
 /**
- * pipenv install
+ * Export the Pipfile as a requirements.txt for the install: from the service
+ * directory, or, for a web app (`modulePath` given), from its module
+ * directory (see generatedRequirementsPath).
+ * @param {Object} [opts]
+ * @param {string} [opts.modulePath] - a web app's module directory, relative
+ *   to the service ('.' for the service directory)
  */
-async function pipfileToRequirements() {
+async function pipfileToRequirements({ modulePath } = {}) {
+  const projectPath = path.join(this.servicePath, modulePath || '.')
   if (
     !this.options.usePipenv ||
-    !fse.existsSync(path.join(this.servicePath, 'Pipfile'))
+    !fse.existsSync(path.join(projectPath, 'Pipfile'))
   ) {
     return
   }
@@ -83,7 +90,7 @@ async function pipfileToRequirements() {
       // See: https://pipenv.pypa.io/en/latest/advanced/#generating-a-requirements-txt
       try {
         res = await spawn('pipenv', ['requirements'], {
-          cwd: this.servicePath,
+          cwd: projectPath,
         })
       } catch (e) {
         const stderrBufferContent =
@@ -100,10 +107,10 @@ async function pipfileToRequirements() {
             )
           }
           await spawn('pipenv', ['lock'], {
-            cwd: this.servicePath,
+            cwd: projectPath,
           })
           res = await spawn('pipenv', ['requirements'], {
-            cwd: this.servicePath,
+            cwd: projectPath,
           })
         } else {
           throw e
@@ -115,14 +122,15 @@ async function pipfileToRequirements() {
         'pipenv',
         ['lock', '--requirements', '--keep-outdated'],
         {
-          cwd: this.servicePath,
+          cwd: projectPath,
         },
       )
     }
 
-    fse.ensureDirSync(path.join(this.servicePath, '.serverless'))
+    const outPath = generatedRequirementsPath(this.servicePath, modulePath)
+    fse.ensureDirSync(path.dirname(outPath))
     fse.writeFileSync(
-      path.join(this.servicePath, '.serverless/requirements.txt'),
+      outPath,
       removeEditableFlagFromRequirementsString(res.stdoutBuffer),
     )
   } finally {

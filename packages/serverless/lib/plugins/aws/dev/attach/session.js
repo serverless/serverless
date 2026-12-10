@@ -790,6 +790,8 @@ const runAttachedSession = async ({
           owner,
           takeOver: Boolean(options['take-over']),
         },
+        providerRuntime: service.provider?.runtime,
+        ...(webDeps.inspectStart && { inspectStart: webDeps.inspectStart }),
       }))
       live.webApps.rows = webRows
       // Web functions this session may not read: they run the deployed code, the functions here.

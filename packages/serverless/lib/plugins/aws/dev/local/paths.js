@@ -14,6 +14,9 @@ import { isReleasedBundleDir } from '../attach/naming.js'
 export const CLIENT_FILES = Object.freeze({
   node: 'node-client.mjs',
   python: 'python_client.py',
+  // A Python web app's server (web/python-entry.js): what kind of app it is, and its WSGI runner.
+  pythonWebDetect: 'python_web_detect.py',
+  pythonWsgi: 'python_wsgi_server.py',
 })
 
 /** Where the runtime client `name` lives, seen from the module directory `moduleDir`. */

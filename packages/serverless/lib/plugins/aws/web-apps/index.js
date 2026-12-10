@@ -1,7 +1,7 @@
 'use strict'
 
 import { defineWebAppsSchema } from './validators/schema.js'
-import { validateWebApps } from './validators/config.js'
+import { findWebAppProblems } from './validators/config.js'
 import { validateWebAppDomains } from './validators/domains.js'
 import {
   resolveArtifactsDir,
@@ -21,6 +21,25 @@ import { MANIFEST_KIND } from './constants.js'
 import { findStackWebAppLogGroups, removeWebAppLogGroups } from './remove.js'
 import { getWebAppsConfig, serviceHasWebApps } from '../lib/web-apps.js'
 import { hasExternalIamPerFunctionPlugin } from '../package/lib/uses-dedicated-per-function-role.js'
+
+/** The community plugin the built-in Python packaging replaces. */
+const PYTHON_REQUIREMENTS_PLUGIN = 'serverless-python-requirements'
+
+/**
+ * Whether the service lists a plugin in `plugins` (as an array, or as
+ * `plugins.modules`), as the plugin manager read it.
+ *
+ * @param {object} serverless
+ * @param {string} name
+ * @returns {boolean}
+ */
+const isPluginListed = (serverless, name) => {
+  const listed = serverless.pluginManager?.servicePluginNames
+  if (listed instanceof Set) return listed.has(name)
+  const plugins = serverless.service?.plugins
+  const modules = Array.isArray(plugins) ? plugins : plugins?.modules
+  return Array.isArray(modules) && modules.includes(name)
+}
 
 /**
  * Serverless Framework internal plugin for AWS Lambda Web Functions, configured
@@ -220,7 +239,9 @@ class ServerlessWebApps {
    * Validate the rules that need the whole service, and the
    * `provider.domain(s)` entries that target web apps, and throw every problem
    * as one error. Domain entries are checked even in a service without web
-   * apps, where any `webApp` they name is unknown. `provider.iam` tells
+   * apps, where any `webApp` they name is unknown. The error carries a rule's
+   * own code (the Python rules have one) when every problem is of that kind,
+   * else `WEB_APPS_VALIDATION_ERROR`. `provider.iam` tells
    * whether a web app's own role would drop provider statements. `provider.timeout` is read
    * as the user set it: the Framework's 6-second function default is applied
    * per function, not to the provider.
@@ -238,7 +259,7 @@ class ServerlessWebApps {
     }
 
     const { serviceName, stage, serviceDir } = this.getContext()
-    const messages = validateWebApps({
+    const problems = findWebAppProblems({
       webApps,
       functions,
       provider: {
@@ -252,11 +273,22 @@ class ServerlessWebApps {
       iamRolesPerFunctionPluginLoaded: hasExternalIamPerFunctionPlugin(
         this.serverless,
       ),
-    }).concat(domainMessages)
-    if (messages.length > 0) {
+      pythonRequirementsPluginListed: isPluginListed(
+        this.serverless,
+        PYTHON_REQUIREMENTS_PLUGIN,
+      ),
+    }).concat(
+      domainMessages.map((message) => ({
+        message,
+        code: 'WEB_APPS_VALIDATION_ERROR',
+      })),
+    )
+    if (problems.length > 0) {
+      // A rule's own code when every problem is of that kind
+      const codes = new Set(problems.map(({ code }) => code))
       throw new this.serverless.classes.Error(
-        messages.join('\n'),
-        'WEB_APPS_VALIDATION_ERROR',
+        problems.map(({ message }) => message).join('\n'),
+        codes.size === 1 ? [...codes][0] : 'WEB_APPS_VALIDATION_ERROR',
         { stack: false },
       )
     }

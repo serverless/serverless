@@ -2,10 +2,17 @@ import { afterAll, beforeAll, describe, expect, it } from '@jest/globals'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { validateWebApps } from '../../../../../../../lib/plugins/aws/web-apps/validators/config.js'
+import {
+  findWebAppProblems,
+  validateWebApps,
+} from '../../../../../../../lib/plugins/aws/web-apps/validators/config.js'
 import {
   MIN_NODE_MAJOR_VERSION,
-  RUNTIME_PATTERN,
+  MIN_PYTHON_MINOR_VERSION,
+  NODE_RUNTIME_PATTERN,
+  NODE_RUNTIME_RULE,
+  PYTHON_RUNTIME_PATTERN,
+  PYTHON_RUNTIME_RULE,
   RUNTIME_RULE,
 } from '../../../../../../../lib/plugins/aws/web-apps/constants.js'
 
@@ -410,7 +417,7 @@ describe('validateWebApps', () => {
 
     // The schema pattern (warn mode) and the always-on check must agree
     it('accepts exactly the majors from MIN_NODE_MAJOR_VERSION up, in the schema pattern and the check alike', () => {
-      const pattern = new RegExp(RUNTIME_PATTERN)
+      const pattern = new RegExp(NODE_RUNTIME_PATTERN)
       for (let major = 1; major <= 200; major += 1) {
         const runtime = `nodejs${major}.x`
         const expected = major >= MIN_NODE_MAJOR_VERSION
@@ -420,7 +427,7 @@ describe('validateWebApps', () => {
           run({ webApps: { api: app({ runtime }) } }).length === 0,
         ]).toEqual([runtime, expected])
       }
-      expect(RUNTIME_RULE).toBe(
+      expect(NODE_RUNTIME_RULE).toBe(
         `nodejs${MIN_NODE_MAJOR_VERSION}.x or newer (nodejsNN.x)`,
       )
     })
@@ -827,6 +834,244 @@ describe('validateWebApps', () => {
         }),
       ).toEqual([
         'webApps.api.iam is not applied while the serverless-iam-roles-per-function plugin is loaded. Remove the plugin from plugins: the Framework gives functions and web apps roles of their own without it.',
+      ])
+    })
+  })
+
+  describe('Python web apps', () => {
+    const py = (extra = {}) => ({ entry: 'src/main.py:app', ...extra })
+    const problems = (config) =>
+      findWebAppProblems({
+        serviceName: 'shop',
+        stage: 'dev',
+        serviceDir,
+        ...config,
+      })
+
+    it('accepts a Python entry, which need not exist in the service directory', () => {
+      expect(
+        run({
+          webApps: {
+            api: py(),
+            site: { entry: './web\\app.py:application', module: 'web' },
+            later: py({ runtime: 'python3.16' }),
+          },
+        }),
+      ).toEqual([])
+    })
+
+    it.each(['src/main.py', 'src/main.py:'])(
+      'asks for the application object after a colon (%s)',
+      (entry) => {
+        expect(problems({ webApps: { api: { entry } } })).toEqual([
+          {
+            message:
+              'webApps.api.entry "' +
+              entry +
+              '" needs the application object after a colon, for example "src/main.py:app".',
+            code: 'WEB_APPS_PYTHON_ENTRY_INVALID',
+          },
+        ])
+      },
+    )
+
+    it.each([
+      'src/main.py:app:extra',
+      'asgi:src/main.py:app',
+      'my-app/main.py:app',
+      'src/main.py:app.factory',
+      '/srv/main.py:app',
+      '../main.py:app',
+    ])('rejects an entry that is not <path>.py:<name> (%s)', (entry) => {
+      expect(problems({ webApps: { api: { entry } } })).toEqual([
+        {
+          message: `webApps.api.entry "${entry}" must be <path>.py:<name>, for example "src/main.py:app"; each directory, the file name and the application name must be Python identifiers.`,
+          code: 'WEB_APPS_PYTHON_ENTRY_INVALID',
+        },
+      ])
+    })
+
+    it('rejects a Node.js runtime for a .py entry', () => {
+      expect(
+        problems({ webApps: { api: py({ runtime: 'nodejs24.x' }) } }),
+      ).toEqual([
+        {
+          message:
+            'webApps.api.runtime "nodejs24.x" doesn\'t match entry "src/main.py:app": a .py entry runs on python3.15 or newer.',
+          code: 'WEB_APPS_RUNTIME_MISMATCH',
+        },
+      ])
+    })
+
+    it('rejects a Python runtime for an entry that is not a .py file', () => {
+      expect(
+        problems({ webApps: { api: app({ runtime: 'python3.15' }) } }),
+      ).toEqual([
+        {
+          message:
+            'webApps.api.runtime "python3.15" doesn\'t match entry "src/server.ts": an entry that isn\'t a .py file runs on nodejs24.x or newer.',
+          code: 'WEB_APPS_RUNTIME_MISMATCH',
+        },
+      ])
+    })
+
+    it.each(['python3.14', 'python3.12', 'nodejs22.x', 'python3', 315])(
+      'rejects runtime %p for a .py entry',
+      (runtime) => {
+        expect(run({ webApps: { api: py({ runtime }) } })).toEqual([
+          'webApps.api.runtime must be python3.15 or newer (python3.NN).',
+        ])
+      },
+    )
+
+    it('accepts exactly the minors from MIN_PYTHON_MINOR_VERSION up, in the schema pattern and the check alike', () => {
+      const pattern = new RegExp(PYTHON_RUNTIME_PATTERN)
+      for (let minor = 0; minor <= 200; minor += 1) {
+        const runtime = `python3.${minor}`
+        const expected = minor >= MIN_PYTHON_MINOR_VERSION
+        expect([runtime, pattern.test(runtime)]).toEqual([runtime, expected])
+        expect([
+          runtime,
+          run({ webApps: { api: py({ runtime }) } }).length === 0,
+        ]).toEqual([runtime, expected])
+      }
+      expect(PYTHON_RUNTIME_RULE).toBe('python3.15 or newer (python3.NN)')
+      expect(RUNTIME_RULE).toBe(
+        'nodejs24.x or newer (nodejsNN.x), or python3.15 or newer (python3.NN) for a .py entry',
+      )
+    })
+
+    it('rejects module on a Node.js web app', () => {
+      expect(problems({ webApps: { api: app({ module: 'web' }) } })).toEqual([
+        {
+          message:
+            'webApps.api.module applies only to Python web apps (an entry ending in .py).',
+          code: 'WEB_APPS_MODULE_NOT_PYTHON',
+        },
+      ])
+    })
+
+    it.each([
+      ['/srv/web'],
+      ['../web'],
+      ['web/../../x'],
+      [' ../web'],
+      [' /srv/web'],
+      [''],
+      [5],
+      [['web']],
+    ])(
+      'rejects module %p that is not a directory inside the service directory',
+      (module) => {
+        expect(run({ webApps: { api: py({ module }) } })).toEqual([
+          'webApps.api.module must be the path of a directory inside the service directory, for example web.',
+        ])
+      },
+    )
+
+    it.each(['esbuild', 'webpack'])('rejects build: %s', (build) => {
+      expect(problems({ webApps: { api: py({ build }) } })).toEqual([
+        {
+          message: `webApps.api.build "${build}" bundles JavaScript; a Python web app takes build: false (dependencies already in place) or no build.`,
+          code: 'WEB_APPS_BUILD_NOT_PYTHON',
+        },
+      ])
+    })
+
+    it('accepts build: false', () => {
+      expect(run({ webApps: { api: py({ build: false }) } })).toEqual([])
+    })
+
+    it('rejects AWS_LAMBDA_PYTHON_ENTRYPOINT in the environment', () => {
+      expect(
+        run({
+          webApps: {
+            api: py({ environment: { AWS_LAMBDA_PYTHON_ENTRYPOINT: 'x:y' } }),
+          },
+        }),
+      ).toEqual([
+        "webApps.api.environment can't set AWS_LAMBDA_PYTHON_ENTRYPOINT: the Framework sets it from entry.",
+      ])
+    })
+
+    it('lets PORT, HOSTNAME and AWS_LAMBDA_NODEJS_ENTRYPOINT through, and still rejects AWS-reserved names', () => {
+      expect(
+        run({
+          webApps: {
+            api: py({
+              environment: {
+                PORT: '8000',
+                HOSTNAME: 'h',
+                AWS_LAMBDA_NODEJS_ENTRYPOINT: 'x.js',
+                AWS_REGION: 'eu-west-1',
+              },
+            }),
+          },
+        }),
+      ).toEqual([
+        'webApps.api.environment: AWS_REGION is set by AWS Lambda and cannot be overridden.',
+      ])
+    })
+
+    it('leaves AWS_LAMBDA_PYTHON_ENTRYPOINT to a Node.js web app', () => {
+      expect(
+        run({
+          webApps: {
+            api: app({ environment: { AWS_LAMBDA_PYTHON_ENTRYPOINT: 'x:y' } }),
+          },
+        }),
+      ).toEqual([])
+    })
+
+    // 8 × (2 + 4000) = 32016 bytes, plus `R` and its value, plus
+    // AWS_LAMBDA_PYTHON_ENTRYPOINT (28 bytes) and src.main:app (12 bytes)
+    it('counts the Python entrypoint into the total, at the boundary', () => {
+      const environment = (rLength) => {
+        const env = { R: 'x'.repeat(rLength) }
+        for (let i = 0; i < 8; i++) env[`K${i}`] = 'x'.repeat(4000)
+        return env
+      }
+      // 32016 + 1 + 711 + 28 + 12 = 32768
+      expect(
+        run({ webApps: { api: py({ environment: environment(711) }) } }),
+      ).toEqual([])
+      expect(
+        run({ webApps: { api: py({ environment: environment(712) }) } }),
+      ).toEqual([
+        'webApps.api.environment is 32769 bytes; Lambda allows 32768.',
+      ])
+    })
+
+    it('rejects the serverless-python-requirements plugin once, with a Python web app', () => {
+      expect(
+        problems({
+          webApps: { api: py(), site: py(), web: app() },
+          pythonRequirementsPluginListed: true,
+        }),
+      ).toEqual([
+        {
+          message:
+            "The serverless-python-requirements plugin doesn't package web apps. Remove it from plugins: the Framework's built-in Python packaging reads the same custom.pythonRequirements settings.",
+          code: 'WEB_APPS_PYTHON_COMMUNITY_PLUGIN',
+        },
+      ])
+    })
+
+    it('lets the serverless-python-requirements plugin through with only Node.js web apps', () => {
+      expect(
+        problems({
+          webApps: { web: app() },
+          pythonRequirementsPluginListed: true,
+        }),
+      ).toEqual([])
+    })
+
+    it('gives the messages of the Node.js rules the generic code', () => {
+      expect(problems({ webApps: { api: app({ url: false }) } })).toEqual([
+        {
+          message: expect.stringMatching(/^webApps\.api\.url cannot be false/),
+          code: 'WEB_APPS_VALIDATION_ERROR',
+        },
       ])
     })
   })

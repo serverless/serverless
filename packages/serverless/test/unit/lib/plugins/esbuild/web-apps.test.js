@@ -212,6 +212,31 @@ describe('esbuild web apps', () => {
       ).toBe(true)
     })
 
+    test('is false for a Python entry, whatever the build settings', () => {
+      const files = { 'src/main.py': 'app = None\n' }
+      for (const configFile of [
+        { webApps: { a: { entry: 'src/main.py:app' } } },
+        {
+          provider: { runtime: 'nodejs26.x' },
+          build: { esbuild: { bundle: true } },
+          webApps: { a: { entry: 'src/main.py:app' } },
+        },
+        { build: 'esbuild', webApps: { a: { entry: 'src/main.py:app' } } },
+        {
+          webApps: { a: { entry: 'src/main.py:app', build: 'esbuild' } },
+        },
+      ]) {
+        expect(willRun(configFile, files)).toBe(false)
+        expect(
+          Esbuild.WillEsBuildWebApp(
+            { provider: {}, ...configFile },
+            makeTempDir(),
+            configFile.webApps.a,
+          ),
+        ).toBe(false)
+      }
+    })
+
     test('does not throw on a malformed web app', () => {
       expect(willRun({ webApps: { a: { entry: 42 } } })).toBe(false)
       expect(
@@ -237,6 +262,18 @@ describe('esbuild web apps', () => {
         plugin._shouldBuildFunction({
           handler: 'src/handler.hello',
           runtime: 'nodejs20.x',
+        }),
+      ).resolves.toBe(false)
+    })
+
+    test('is false for a Python entry', async () => {
+      const { plugin } = makeService({
+        provider: { runtime: 'nodejs26.x' },
+        build: { esbuild: { bundle: true } },
+      })
+      await expect(
+        plugin._shouldBuildFunction({ entry: 'src/main.py:app' }, 'entry', {
+          isWebApp: true,
         }),
       ).resolves.toBe(false)
     })

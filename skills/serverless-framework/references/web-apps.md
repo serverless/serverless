@@ -4,6 +4,7 @@
 
 - A minimal web app
 - Rules
+- Python web apps
 - Next.js
 - Custom domains
 - Verify and debug
@@ -46,11 +47,14 @@ app.listen(process.env.PORT ?? 3000) // the Framework sets PORT and HOSTNAME on 
   `import.meta.main`, never receives requests, and every request returns `502`
   with `lambda-web-error-type: Application.TimeoutListenError`.
 - Web apps take no `events`, `handler`, `memorySize` or `architecture`: they
-  run on Node.js 24 or newer, arm64, 2 GB. Leave `runtime` unset: it
-  defaults to `provider.runtime` when that is `nodejs24.x` or newer, else
-  `nodejs24.x`. Set `webApps.<name>.runtime: nodejs24.x` only when
-  `provider.runtime` is newer than the versions Web Functions support
-  (currently `nodejs24.x`).
+  run on Node.js 24 or newer, or Python 3.15 or newer (see Python web apps),
+  arm64, 2 GB. Leave `runtime` unset: it defaults to `provider.runtime` when
+  that is a runtime of the entry's language (`nodejs24.x` or newer for Node.js,
+  `python3.15` or newer for Python), else `nodejs24.x` for a Node.js entry and
+  `python3.15` for a Python entry (`entry: src/main.py:app`). Set
+  `webApps.<name>.runtime` (`nodejs24.x`, or `python3.15` for a Python entry)
+  only when `provider.runtime` is newer than the versions Web Functions
+  support; the list is in `serverless agent docs providers/aws/guide/web-apps`.
   Queue consumers, schedules and other event handlers go under `functions` in
   the same service.
 - A key can't be used under both `functions` and `webApps`.
@@ -80,10 +84,73 @@ aws_iam` requires SigV4-signed requests. `url: false` is not accepted.
   `s3://bucket/key` URI, which the Framework downloads when packaging, so the
   credentials you deploy with need `s3:GetObject` on that object.
 - Native dependencies must be built for Linux arm64.
-- `serverless dev` doesn't run web apps; run the server locally
-  (`node src/server.js`, `npx tsx watch src/server.ts`, `next dev`) and test
-  against the deployed stage.
+- `serverless dev` runs web apps on this machine against the deployed stage:
+  the real URL reaches a local server started from `entry` (source files) or
+  `webApps.<name>.dev.command` (needed for build outputs such as
+  `.next/standalone/server.js` and for `build: false`). Use the
+  `serverless-dev-mode` skill to drive it.
 - `serverless deploy function` doesn't deploy web apps; use `serverless deploy`.
+
+## Python web apps
+
+An `entry` of the form `<path>.py:<name>` makes a Python web app: an ASGI or
+WSGI application object (FastAPI, Starlette, Flask, Django) that Lambda
+imports and serves with its own server, on `python3.15`. AWS lists that
+runtime as a preview; check its status in the Web Function runtimes page of the
+AWS Lambda docs before using it in production.
+
+```yaml
+webApps:
+  api:
+    entry: src/main.py:app # file : application object; never starts a server
+```
+
+```python
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+```
+
+- The colon and the object's name are required; every directory, the file
+  name and the object's name must be Python identifiers.
+- The service directory is the package root, so `src/` needs no
+  `__init__.py`, and modules in `src/` import each other as `from src import
+db`. A flat `import db` inside `src/` deploys and then every request returns
+  `502`. To import a directory's modules flat, set `module: src` (or `web`)
+  and write `entry` relative to it; the dependency file is then read from that
+  directory.
+- Dependencies from `requirements.txt`, a Poetry `pyproject.toml`, a `Pipfile`
+  or `uv.lock` install on `serverless deploy` with **no
+  `custom.pythonRequirements` block**, as Linux arm64 wheels for the runtime's
+  Python, with any local Python 3 with pip. Don't add uvicorn: Lambda brings its
+  own server. Python functions and agents in the same service still need the
+  block (`{}`) for their dependencies.
+- A package with no Linux arm64 wheel stops packaging with
+  `WEB_APPS_PYTHON_WHEEL_MISSING`: pin a version that has one, or set
+  `custom.pythonRequirements.dockerizePip: true` (on an x86_64 machine Docker
+  needs arm64 emulation, else `WEB_APPS_PYTHON_DOCKER_ARM64`).
+- `layer` and `zip` in `custom.pythonRequirements` don't apply to web apps.
+  `build: false` deploys the code root as it is with no install; a `build`
+  string is rejected. Remove the community `serverless-python-requirements`
+  plugin: with a Python web app it stops the deploy.
+- `AWS_LAMBDA_PYTHON_ENTRYPOINT` is reserved; `PORT` and `HOSTNAME` aren't set
+  on Lambda and the code doesn't need them.
+- A module that fails to import still deploys; every request then returns
+  `502` with `lambda-web-error-type: Runtime.ImportCodeError` (missing module
+  or object) or `Application.InitCodeError` (the module raised), and
+  `serverless logs --web-app <name>` shows the Python error. Run the app
+  locally first (`uvicorn src.main:app`, or `serverless dev`, which needs
+  uvicorn installed for an ASGI app).
+
+A complete app: the `aws-python-fastapi-web-app` example in the
+[Serverless Framework examples](https://github.com/serverless/examples). The
+full rules: `serverless agent docs providers/aws/guide/web-apps` ("Python web
+apps").
 
 ## Next.js
 
@@ -150,7 +217,8 @@ adding one.
 ## Verify and debug
 
 - A server that throws at startup still deploys; every request then returns
-  `502` with `lambda-web-error-type: Application.InitCodeError`. After each
+  `502` with `lambda-web-error-type: Application.InitCodeError` (Python web
+  apps also `Runtime.ImportCodeError`). After each
   deploy, send a request: `serverless invoke --web-app api --path /health`.
 - `serverless invoke --web-app <name> [--path] [--method] [--header] [--data] [--log]`
   sends one request (signed when the endpoint needs it). The status line and

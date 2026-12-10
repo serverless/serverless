@@ -1,5 +1,7 @@
 import { describe, it, expect } from '@jest/globals'
 import path from 'path'
+import os from 'os'
+import fs from 'fs'
 
 const {
   getUserCachePath,
@@ -7,7 +9,12 @@ const {
   getRequirementsLayerPath,
   getRequirementsWorkingPath,
   installSettingsHash,
+  explicitPythonBin,
   getSourceDateEpoch,
+  getTargetKey,
+  resolveInstallTarget,
+  targetPythonVersion,
+  webAppInstallTarget,
 } = await import('../../../../../../lib/plugins/python/lib/shared.js')
 
 const APP_NAME = 'serverless-python-requirements'
@@ -167,6 +174,172 @@ describe('static cache names follow the install settings', () => {
   })
 })
 
+// Compatibility contract: a Python function install whose settings don't
+// change keeps exactly the cache folder and path it had before installs were
+// keyed by target. The literal hashes were computed on the code before that
+// change; if they move, every user's static cache is orphaned.
+describe('function installs keep their cache key', () => {
+  const options = {
+    useStaticCache: true,
+    cacheLocation: '/cache',
+    pythonBin: 'python3.12',
+    installer: null,
+    dockerizePip: false,
+    dockerImage: null,
+    dockerFile: null,
+    pipCmdExtraArgs: [],
+    slim: false,
+    slimPatterns: false,
+    slimPatternsAppendDefaults: true,
+    vendor: '',
+  }
+
+  it('x86_64 by default', () => {
+    const serverless = { service: { provider: { runtime: 'python3.12' } } }
+    expect(installSettingsHash(options, serverless)).toBe('a477f7ebd0dc')
+    expect(
+      getRequirementsWorkingPath(
+        'abc',
+        '/svc/.serverless',
+        options,
+        serverless,
+      ),
+    ).toBe(path.join(path.resolve('/cache'), 'abc_a477f7ebd0dc_x86_64_slspyc'))
+  })
+
+  it('provider.architecture arm64', () => {
+    const serverless = {
+      service: { provider: { runtime: 'python3.13', architecture: 'arm64' } },
+    }
+    const arm = { ...options, pythonBin: 'python3.13' }
+    expect(
+      getRequirementsWorkingPath('abc', '/svc/.serverless', arm, serverless),
+    ).toBe(path.join(path.resolve('/cache'), 'abc_0568f267cf90_arm64_slspyc'))
+  })
+
+  it('without the static cache: <dir>/requirements', () => {
+    const serverless = { service: { provider: { runtime: 'python3.12' } } }
+    expect(
+      getRequirementsWorkingPath(
+        'abc',
+        path.join('/svc', '.serverless'),
+        { ...options, useStaticCache: false },
+        serverless,
+      ),
+    ).toBe(path.join('/svc', '.serverless', 'requirements'))
+  })
+})
+
+// Installs for a target (web apps, agents) never share a folder with each
+// other or with function installs: runtime, architecture and binary-only mode
+// go into the cache folder name and the non-static path.
+describe('installs keyed by target', () => {
+  const serverless = {
+    service: { provider: { runtime: 'python3.12', architecture: 'arm64' } },
+  }
+  const options = {
+    useStaticCache: true,
+    cacheLocation: '/cache',
+    pythonBin: 'python3.12',
+    pipCmdExtraArgs: [],
+  }
+  const web = { runtime: 'python3.15', architecture: 'arm64', binaryOnly: true }
+  const working = (target, opts = options) =>
+    getRequirementsWorkingPath(
+      'reqsha',
+      '/svc/.serverless',
+      opts,
+      serverless,
+      target,
+    )
+
+  it('names the target in the cache folder', () => {
+    expect(working(web)).toMatch(
+      /reqsha_[0-9a-f]{12}_arm64_python3\.15_binary_slspyc$/,
+    )
+  })
+
+  it('a python3.12 arm64 function and a python3.15 web app never share a folder', () => {
+    const paths = [
+      working(undefined),
+      working(web),
+      working({ ...web, runtime: 'python3.13' }),
+      working({ ...web, architecture: 'x86_64' }),
+      working({ ...web, binaryOnly: false }),
+    ]
+    expect(new Set(paths).size).toBe(paths.length)
+  })
+
+  it('without the static cache: <dir>/<target>.requirements', () => {
+    expect(working(web, { ...options, useStaticCache: false })).toBe(
+      path.join('/svc/.serverless', 'arm64_python3.15_binary.requirements'),
+    )
+    expect(working(undefined, { ...options, useStaticCache: false })).toBe(
+      path.join('/svc/.serverless', 'requirements'),
+    )
+  })
+
+  it('the default pythonBin (named after provider.runtime) is not part of a target key', () => {
+    // A cross-target install never runs provider.runtime as its interpreter.
+    const other = {
+      service: { provider: { runtime: 'python3.13', architecture: 'arm64' } },
+    }
+    expect(
+      getRequirementsWorkingPath(
+        'reqsha',
+        '/s',
+        { ...options, pythonBin: 'python3.13' },
+        other,
+        web,
+      ),
+    ).toBe(working(web))
+  })
+
+  it('an explicit pythonBin is part of a target key', () => {
+    const explicit = {
+      service: {
+        ...serverless.service,
+        custom: { pythonRequirements: { pythonBin: '/opt/py/bin/python3' } },
+      },
+    }
+    expect(
+      getRequirementsWorkingPath(
+        'reqsha',
+        '/s',
+        { ...options, pythonBin: '/opt/py/bin/python3' },
+        explicit,
+        web,
+      ),
+    ).not.toBe(working(web))
+  })
+
+  it('target helpers', () => {
+    expect(getTargetKey(web)).toBe('arm64_python3.15_binary')
+    expect(getTargetKey({ ...web, binaryOnly: false })).toBe('arm64_python3.15')
+    expect(targetPythonVersion('python3.15')).toBe('3.15')
+    expect(targetPythonVersion('PYTHON_3_13')).toBe('3.13')
+    expect(webAppInstallTarget('python3.15')).toEqual(web)
+    // Docker builds natively in the arm64 image: not binary-only.
+    expect(resolveInstallTarget(web, { dockerizePip: true })).toEqual({
+      ...web,
+      binaryOnly: false,
+    })
+    // A user image or Dockerfile runs as arm64 too, so it can build from
+    // source like the default image.
+    expect(
+      resolveInstallTarget(web, { dockerizePip: true, dockerImage: 'my/img' }),
+    ).toEqual({ ...web, binaryOnly: false })
+    expect(
+      resolveInstallTarget(web, {
+        dockerizePip: true,
+        dockerFile: 'Dockerfile',
+      }),
+    ).toEqual({ ...web, binaryOnly: false })
+    expect(resolveInstallTarget(web, { dockerizePip: false })).toEqual(web)
+    expect(resolveInstallTarget(undefined, {})).toBeUndefined()
+  })
+})
+
 describe('getSourceDateEpoch', () => {
   // The dependency install runs with SOURCE_DATE_EPOCH set so that pip writes
   // hash-based .pyc files (PEP 552). Timestamp-based ones are stale as soon as
@@ -191,5 +364,68 @@ describe('getSourceDateEpoch', () => {
 
   it('defaults to the current environment', () => {
     expect(getSourceDateEpoch()).toEqual(getSourceDateEpoch(process.env))
+  })
+})
+
+describe('explicitPythonBin', () => {
+  const withConfig = (pythonRequirements) => ({
+    service: { custom: { pythonRequirements } },
+  })
+
+  it('returns the pythonBin from the config even after Windows set options to python', () => {
+    expect(
+      explicitPythonBin(
+        { pythonBin: 'python' },
+        withConfig({ dockerizePip: true, pythonBin: 'python3.15' }),
+      ),
+    ).toBe('python3.15')
+  })
+
+  it('normalises python3XX like the options getter', () => {
+    expect(explicitPythonBin({}, withConfig({ pythonBin: 'python315' }))).toBe(
+      'python3.15',
+    )
+  })
+
+  it('is null when the user set none', () => {
+    expect(
+      explicitPythonBin({ pythonBin: 'python3.12' }, withConfig({})),
+    ).toBeNull()
+  })
+})
+
+describe('target cache key follows a user dockerFile build', () => {
+  const serverless = { service: { provider: { runtime: 'python3.12' } } }
+  const target = { runtime: 'python3.15', architecture: 'arm64' }
+
+  it('changes with the Dockerfile contents and the build arguments', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sls-py-dockerfile-'))
+    const dockerFile = path.join(dir, 'Dockerfile')
+    const key = (extra = []) =>
+      installSettingsHash(
+        { dockerizePip: true, dockerFile, dockerBuildCmdExtraArgs: extra },
+        serverless,
+        target,
+      )
+    try {
+      fs.writeFileSync(dockerFile, 'FROM a\n')
+      const first = key()
+      expect(key()).toBe(first)
+      expect(key(['--build-arg', 'X=1'])).not.toBe(first)
+      fs.writeFileSync(dockerFile, 'FROM b\n')
+      expect(key()).not.toBe(first)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves function installs (no target) keyed as before', () => {
+    const options = { dockerizePip: true, dockerFile: 'Dockerfile' }
+    expect(installSettingsHash(options, serverless)).toBe(
+      installSettingsHash(
+        { ...options, dockerBuildCmdExtraArgs: ['--x'] },
+        serverless,
+      ),
+    )
   })
 })

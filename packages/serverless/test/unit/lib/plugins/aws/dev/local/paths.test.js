@@ -34,6 +34,19 @@ describe('runtime client paths', () => {
     expect(fs.existsSync(clientPath(CLIENT_FILES.python))).toBe(true)
   })
 
+  test("a Python web app's detection script and WSGI runner ship next to the clients", () => {
+    expect(CLIENT_FILES).toMatchObject({
+      pythonWebDetect: 'python_web_detect.py',
+      pythonWsgi: 'python_wsgi_server.py',
+    })
+    for (const name of [
+      CLIENT_FILES.pythonWebDetect,
+      CLIENT_FILES.pythonWsgi,
+    ]) {
+      expect(fs.existsSync(clientPath(name))).toBe(true)
+    }
+  })
+
   test('the tsx loader resolves from this package, and a failed resolution is null', () => {
     expect(tsxLoaderUrl()).toMatch(/^file:.*tsx.*\.mjs$/)
     expect(

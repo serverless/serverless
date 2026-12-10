@@ -72,7 +72,23 @@ describe('normalizeAjvErrors', () => {
         },
       ]),
     ).toEqual([
-      "at 'webApps.api.runtime': must be nodejs24.x or newer (nodejsNN.x)",
+      "at 'webApps.api.runtime': must be nodejs24.x or newer (nodejsNN.x), or python3.15 or newer (python3.NN) for a .py entry",
+    ])
+  })
+
+  it('names the supported versions of both languages for a webApps runtime anyOf error', () => {
+    expect(
+      messagesOf([
+        {
+          keyword: 'anyOf',
+          instancePath: '/webApps/api/runtime',
+          schemaPath: '#/anyOf',
+          params: {},
+          message: 'must match a schema in anyOf',
+        },
+      ]),
+    ).toEqual([
+      "at 'webApps.api.runtime': must be nodejs24.x or newer (nodejsNN.x), or python3.15 or newer (python3.NN) for a .py entry",
     ])
   })
 

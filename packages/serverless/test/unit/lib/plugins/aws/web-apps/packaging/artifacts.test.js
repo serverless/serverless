@@ -279,6 +279,61 @@ describe('web app artifacts', () => {
     })
   })
 
+  describe('Python web apps', () => {
+    it('starts the application object of a packaged zip', async () => {
+      await givenZip(packagedZip('api'), { 'src/main.py': 'app = None' })
+
+      const artifacts = await collect({ api: { entry: 'src/main.py:app' } })
+
+      expect(artifacts.get('api')).toMatchObject({
+        sourceFile: packagedZip('api'),
+        entrypoint: 'src.main:app',
+        prebuilt: false,
+      })
+    })
+
+    it('checks the .py file of a package.artifact zip and starts its module path', async () => {
+      fs.mkdirSync(path.join(serviceDir, 'dist'))
+      const artifact = path.join(serviceDir, 'dist', 'app.zip')
+      await givenZip(artifact, { 'web/app.py': 'application = None' })
+
+      const artifacts = await collect({
+        api: {
+          entry: './web/app.py:application',
+          package: { artifact: 'dist/app.zip' },
+        },
+      })
+
+      expect(artifacts.get('api')).toEqual({
+        key: `serverless/shop/dev/webapps/api-${sha256(artifact)}.zip`,
+        sourceFile: artifact,
+        entrypoint: 'web.app:application',
+        prebuilt: true,
+      })
+    })
+
+    it('rejects a package.artifact zip without the .py file', async () => {
+      fs.mkdirSync(path.join(serviceDir, 'dist'))
+      await givenZip(path.join(serviceDir, 'dist', 'app.zip'), {
+        'main.py': 'app = None',
+      })
+
+      await expect(
+        collect({
+          api: {
+            entry: 'src/main.py:app',
+            package: { artifact: 'dist/app.zip' },
+          },
+        }),
+      ).rejects.toMatchObject({
+        code: 'WEB_APPS_ARTIFACT_ENTRY_MISSING',
+        stack: undefined,
+        message:
+          'webApps.api.entry "src/main.py:app" names src/main.py, which is not in dist/app.zip. Set entry to the path of your application\'s .py file inside the zip, followed by a colon and the application object, for example "src/main.py:app".',
+      })
+    })
+  })
+
   describe('persistWebAppArtifacts', () => {
     it('moves packaged zips to their content-addressed names and lists them', async () => {
       await givenZip(packagedZip('api'), { 'src/server.js': 'v1' })

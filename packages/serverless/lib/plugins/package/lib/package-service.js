@@ -14,7 +14,10 @@ import {
   generateBootstrap,
   getEntryFormat,
   normalizeEntryPath,
+  normalizeModulePath,
+  parsePythonEntry,
 } from '../../aws/web-apps/packaging/bootstrap.js'
+import { getWebAppLanguage } from '../../aws/web-apps/runtime.js'
 
 /**
  * Configuration file extensions the framework knows how to parse.
@@ -76,6 +79,32 @@ export function getWebAppsToPackage(serverless) {
     )
     .map(([name]) => name)
 }
+
+/**
+ * Python build leftovers at any depth, left out of agent and Python web app
+ * artifacts (`package.patterns` can bring them back).
+ */
+const PYTHON_CACHE_EXCLUDES = [
+  '**/__pycache__/**',
+  '**/*.pyc',
+  '**/*.pyo',
+  '**/.pytest_cache/**',
+  '**/*.egg-info/**',
+]
+
+/**
+ * A Python web app's zip also leaves out virtual environments at any depth,
+ * including `<module>/.venv`: its dependencies are installed for Linux arm64
+ * into the zip by the Python packaging. `node_modules` (a Node.js service's
+ * plugins, or a Node.js web app next to it) is left out too: a Python web app
+ * can't use it.
+ */
+const PYTHON_WEB_APP_EXCLUDES = [
+  ...PYTHON_CACHE_EXCLUDES,
+  '**/venv/**',
+  '**/.venv/**',
+  '**/node_modules/**',
+]
 
 /** Files no artifact the framework zips ever contains, whatever the config. */
 export const DEFAULT_EXCLUDES = [
@@ -433,13 +462,7 @@ export default {
     const agentPackageConfig = agentConfig?.package || {}
 
     // Agent-specific exclusions (Python cache files)
-    const agentExcludes = [
-      '**/__pycache__/**',
-      '**/*.pyc',
-      '**/*.pyo',
-      '**/.pytest_cache/**',
-      '**/*.egg-info/**',
-    ]
+    const agentExcludes = PYTHON_CACHE_EXCLUDES
 
     return this.resolveFilePathsFromPatterns(
       await this.excludeDevDependencies({
@@ -462,18 +485,31 @@ export default {
    * generated bootstrap that starts `entry`. Written to
    * `.serverless/webapps/<name>.zip`, which moves with the other artifacts to
    * the package directory.
+   *
+   * A Python web app gets no start file (Lambda imports its application
+   * object) and leaves out Python caches, virtual environments and
+   * node_modules. With
+   * `module`, the patterns still match from the service directory, then the
+   * module directory's files become the zip root. Its dependencies are added
+   * afterwards by the Python packaging.
    */
   async packageWebApp(name) {
     const webApp = getWebAppsConfig(this.serverless)[name]
     const packageConfig = webApp.package || {}
+    const isPython = getWebAppLanguage(webApp) === 'python'
 
     const filePaths = await this.resolveFilePathsFromPatterns(
       await this.excludeDevDependencies({
-        exclude: this.getExcludes([], true),
+        exclude: this.getExcludes(
+          isPython ? PYTHON_WEB_APP_EXCLUDES : [],
+          true,
+        ),
         include: this.getIncludes(packageConfig.patterns || []),
         contextName: `web app "${name}"`,
       }),
     )
+
+    if (isPython) return this.zipPythonWebApp(name, webApp, filePaths)
 
     const entryPath = normalizeEntryPath(webApp.entry)
     if (
@@ -505,6 +541,36 @@ export default {
           },
         ],
       },
+    )
+  },
+
+  /**
+   * Zip a Python web app's files: those under `module` with the module
+   * directory as the zip root, or all of them. The entry's `.py` file must be
+   * among them.
+   */
+  async zipPythonWebApp(name, webApp, filePaths) {
+    const modulePath = normalizeModulePath(webApp.module)
+    const entryFile =
+      parsePythonEntry(webApp.entry)?.file ?? normalizeEntryPath(webApp.entry)
+    const entryPath = modulePath ? `${modulePath}/${entryFile}` : entryFile
+    const posixPaths = filePaths.map((filePath) => filePath.replace(/\\/g, '/'))
+    if (!posixPaths.includes(entryPath)) {
+      throw new ServerlessError(
+        `webApps.${name}.entry "${webApp.entry}" names ${entryPath}, which is not among the files packaged for this web app. Check the path${modulePath ? ', module' : ''} and package.patterns.`,
+        'WEB_APPS_ENTRY_NOT_FOUND',
+        { stack: false },
+      )
+    }
+    const rootFiles = modulePath
+      ? filePaths.filter((_filePath, index) =>
+          posixPaths[index].startsWith(`${modulePath}/`),
+        )
+      : filePaths
+    return this.zipFiles(
+      rootFiles,
+      path.join(WEB_APPS_DIR, `${name}.zip`),
+      modulePath ? path.normalize(modulePath) : undefined,
     )
   },
 

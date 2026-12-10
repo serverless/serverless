@@ -22,7 +22,7 @@ keywords:
 
 # serverless agent setup
 
-`serverless agent setup` prepares a machine and a service for AI coding agents: it installs the [Agent Skills](../../../guides/agent-skills.md) bundled with the CLI, then reports whether a `serverless.yml` is here, whether the CLI is signed in, and which AWS account and region a deploy would use, with the fix for each check that fails. It changes nothing in AWS and never prompts. Use it as the first command on a new machine or in a new service; use [`serverless agent skills install`](./agent-skills-install.md) when you only want the skills.
+`serverless agent setup` prepares a machine and a service for AI coding agents: it installs the [Agent Skills](../../../guides/agent-skills.md) bundled with the CLI, then reports whether a `serverless.yml` is here, whether the CLI is signed in, and which AWS account and region a deploy would use, with the fix for each check that fails. It changes nothing in AWS and never prompts. Use it as the first command on a new machine or in a new service; use [`serverless agent skills install`](./agent-skills-install.md) when you only want the skills. In Claude Code, Codex, GitHub Copilot CLI and Gemini CLI, the Framework's [agent plugin](https://github.com/serverless/agent-plugins) is the alternative way to get the skills ([Install the agent plugin](../../../guides/agent-skills.md#install-the-agent-plugin)); it doesn't run these checks.
 
 ```bash
 serverless agent setup
@@ -50,7 +50,7 @@ An invalid `--dir` value exits 1 with `Unknown --dir value "<value>". Valid valu
 - The user-level `serverless-framework` skill, in every directory, into `~/.claude/skills` and `~/.agents/skills` for the agents found in your home directory (both when none is found), so any agent on the machine knows the Framework in every project. When an installed Claude Code plugin already provides the skill at the bundled version or newer, the command doesn't add a copy to `~/.claude/skills`, unless you pass `--dir claude`; see [Skills that Claude Code loads from a plugin](../../../guides/agent-skills.md#skills-that-claude-code-loads-from-a-plugin).
 - Inside a service directory, the project skills, into the service's `.claude/skills` and `.agents/skills` as `serverless agent skills install` picks them. Each one loads only when a task involves its feature, such as adding an MCP server to the service, so they are installed whether or not the service uses the feature yet. A project skill that an installed Claude Code plugin already provides isn't added to the service's `.claude/skills`, by the same rules as the user-level skill.
 
-Commit the project skills so teammates' agents get them. `serverless deploy` and `serverless package` leave them out of the function package; `package.patterns` can include them again (see [Packaging](../guide/packaging.md)). A skill is updated only when the bundled version is newer, and a skill whose `SKILL.md` has no `metadata.managed-by: serverless-framework` line is skipped as customized. Installed skills update as the CLI updates; see [Automatic updates](../../../guides/agent-skills.md#automatic-updates).
+Committing the project skills is optional: commit them when cloud or CI agents work from a fresh clone of the repository (see [Share the skills with your team](../../../guides/agent-skills.md#share-the-skills-with-your-team)). `serverless deploy` and `serverless package` leave them out of the function package; `package.patterns` can include them again (see [Packaging](../guide/packaging.md)). A skill is updated only when the bundled version is newer, and a skill whose `SKILL.md` has no `metadata.managed-by: serverless-framework` line is skipped as customized. Installed skills update as the CLI updates; see [Automatic updates](../../../guides/agent-skills.md#automatic-updates).
 
 ## Output of serverless agent setup
 
@@ -133,5 +133,6 @@ serverless agent setup --dir claude
 ## Related commands
 
 - [`serverless agent skills install`](./agent-skills-install.md): install or update the skills without the environment report.
+- [Install the agent plugin](../../../guides/agent-skills.md#install-the-agent-plugin): get the same skills as a plugin in Claude Code, Codex, GitHub Copilot CLI or Gemini CLI.
 - [`serverless agent docs`](./agent-docs.md): print the documentation bundled with the CLI.
 - [`serverless login`](./login.md): sign in to the Serverless Framework.

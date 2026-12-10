@@ -18,8 +18,12 @@ const service = (files = {}) =>
   })
 
 describe('START_SOURCES', () => {
-  test('config comes before entry', () => {
-    expect(START_SOURCES.map(({ name }) => name)).toEqual(['config', 'entry'])
+  test('config comes before python-entry, which comes before entry', () => {
+    expect(START_SOURCES.map(({ name }) => name)).toEqual([
+      'config',
+      'python-entry',
+      'entry',
+    ])
   })
 })
 
@@ -203,5 +207,99 @@ describe('resolveStartSource', () => {
             ?.source ?? null,
       }),
     ).toMatchObject({ mode: 'deployed', reason: 'build_output_entry' })
+  })
+})
+
+describe('resolveStartSource for a Python entry', () => {
+  const pythonService = (files = {}) =>
+    write(tempDir('sls-dev-web-start-py-'), {
+      'src/main.py': 'app = None\n',
+      'web/app.py': 'app = None\n',
+      ...files,
+    })
+
+  test('src/main.py:app resolves to python-entry, run from the service directory', () => {
+    const serviceDir = pythonService()
+    expect(
+      resolveStartSource({
+        key: 'api',
+        webApp: { entry: 'src/main.py:app' },
+        serviceDir,
+      }),
+    ).toEqual({
+      source: 'python-entry',
+      entryFile: path.join(serviceDir, 'src', 'main.py'),
+      cwd: serviceDir,
+      app: 'src.main:app',
+    })
+  })
+
+  test('with module, the entry is relative to the module directory, which it runs from', () => {
+    const serviceDir = pythonService()
+    expect(
+      resolveStartSource({
+        key: 'site',
+        webApp: { entry: './app.py:app', module: './web/' },
+        serviceDir,
+      }),
+    ).toEqual({
+      source: 'python-entry',
+      entryFile: path.join(serviceDir, 'web', 'app.py'),
+      cwd: path.join(serviceDir, 'web'),
+      app: 'app:app',
+    })
+  })
+
+  test('backslashes in the entry read as slashes', () => {
+    const serviceDir = pythonService()
+    expect(
+      resolveStartSource({
+        key: 'api',
+        webApp: { entry: 'src\\main.py:app' },
+        serviceDir,
+      }),
+    ).toMatchObject({ source: 'python-entry', app: 'src.main:app' })
+  })
+
+  test('dev.command still wins', () => {
+    const serviceDir = pythonService()
+    expect(
+      resolveStartSource({
+        key: 'api',
+        webApp: {
+          entry: 'src/main.py:app',
+          dev: { command: 'uvicorn src.main:app --port $PORT' },
+        },
+        serviceDir,
+      }),
+    ).toEqual({
+      source: 'config',
+      command: 'uvicorn src.main:app --port $PORT',
+      cwd: serviceDir,
+    })
+  })
+
+  test.each([
+    ['build: false', { entry: 'src/main.py:app', build: false }],
+    ['a missing file', { entry: 'src/missing.py:app' }],
+    ['a file outside its module', { entry: 'main.py:app', module: 'web' }],
+    ['a malformed entry', { entry: 'src/main.py' }],
+    [
+      'a module outside the service directory',
+      { entry: 'app.py:app', module: '../web' },
+    ],
+  ])('%s resolves to null', (label, webApp) => {
+    const serviceDir = pythonService()
+    expect(resolveStartSource({ key: 'api', webApp, serviceDir })).toBeNull()
+  })
+
+  test('a Python entry never runs with Node.js', () => {
+    const serviceDir = pythonService({ 'src/main.py:app': '\n' })
+    expect(
+      START_SOURCES.find(({ name }) => name === 'entry').resolve({
+        webApp: { entry: 'src/main.py:app' },
+        serviceDir,
+      }),
+    ).toBeNull()
   })
 })

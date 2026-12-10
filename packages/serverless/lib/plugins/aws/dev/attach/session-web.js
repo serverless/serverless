@@ -30,6 +30,8 @@ import {
 } from '../web/attach.js'
 import { classifyWebApp, selectWebApps } from '../web/eligibility.js'
 import { resolveStartSource } from '../web/start-sources.js'
+import { inspectPythonEntry } from '../web/python-entry.js'
+import { getWebAppRuntime } from '../../web-apps/runtime.js'
 import {
   createLocalWebServer,
   createWebAppCredentials,
@@ -83,6 +85,11 @@ export const runsHere = (row) => row.mode === 'dev' || row.mode === 'local'
  * in the service's order, and per key the `details` the attach and the server need: `functionName`,
  * `config`, `start` (resolveStartSource's) and `found` (the session holding it, or null).
  *
+ * A deployed web app that starts from a Python entry is looked at first (`inspectStart`,
+ * web/python-entry.js): its interpreter, and for an ASGI app uvicorn; what this machine lacks
+ * makes its row `deployed` (`python_not_found`, `python_server_missing`). `providerRuntime` is
+ * `provider.runtime` (a web app's runtime is named in the install hint).
+ *
  * When AWS denies a read, every selected web app's row is `deployed` (`lambda_web_denied`), and
  * `denied` is the error: the session decides whether it can run without them.
  */
@@ -93,7 +100,9 @@ export const readWebApps = async ({
   serviceDir,
   liveness,
   context,
+  providerRuntime,
   resolveStart = resolveStartSource,
+  inspectStart = inspectPythonEntry,
 }) => {
   const selected = webApps.filter(({ key }) => selection.get(key).selected)
   try {
@@ -105,7 +114,9 @@ export const readWebApps = async ({
       serviceDir,
       liveness,
       context,
+      providerRuntime,
       resolveStart,
+      inspectStart,
     })
   } catch (error) {
     if (!isAccessDenied(error)) throw error
@@ -141,7 +152,9 @@ const readSelected = async ({
   serviceDir,
   liveness,
   context,
+  providerRuntime,
   resolveStart,
+  inspectStart,
 }) => {
   const found = new Map(
     (selected.length
@@ -184,11 +197,33 @@ const readSelected = async ({
       ),
     ),
   )
+  const starts = new Map(
+    await Promise.all(
+      webApps.map(async ({ key, config }) => {
+        if (!selection.get(key).selected) return [key, { start: null }]
+        const start = resolveStart({ key, webApp: config, serviceDir })
+        if (start?.source !== 'python-entry' || !deployed.get(key)) {
+          return [key, { start }]
+        }
+        const inspected = await inspectStart({
+          key,
+          config,
+          start,
+          serviceDir,
+          runtime: getWebAppRuntime(config, providerRuntime),
+        })
+        return [
+          key,
+          inspected.problem
+            ? { start, problem: inspected.problem }
+            : { start: inspected.start },
+        ]
+      }),
+    ),
+  )
   const details = new Map()
   const rows = webApps.map(({ key, functionName, config }) => {
-    const start = selection.get(key).selected
-      ? resolveStart({ key, webApp: config, serviceDir })
-      : null
+    const { start, problem } = starts.get(key)
     details.set(key, {
       functionName,
       config,
@@ -201,6 +236,7 @@ const readSelected = async ({
       deployed: deployed.get(key),
       selection: selection.get(key),
       startSource: start?.source ?? null,
+      startProblem: problem ?? null,
       context: { ...context, liveness: liveness.known },
     })
   })
@@ -617,7 +653,7 @@ export const createWebRuntime = ({
       const key = row.webApp
       const { start, config } = details.get(key)
       // An entry runs on the CLI's Node.js: one other than the deployed runtime's is said, as for
-      // a function (a dev.command runs what it runs).
+      // a function (a dev.command runs what it runs, a python-entry the developer's Python).
       if (start?.source === 'entry') {
         for (const mismatch of versionMismatches({
           functions: [
@@ -634,7 +670,8 @@ export const createWebRuntime = ({
       // NODE_OPTIONS settings left out on this machine are said once, as for a function.
       let droppedSaid = false
       // A prebuilt zip's server reads AWS_LAMBDA_HTTP_ENDPOINT, as Lambda gives it one: its entry
-      // runs from source here (resolveStartSource's `entry` for a `package.artifact`).
+      // runs from source here (resolveStartSource's `entry` for a `package.artifact`). Never a
+      // python-entry: Lambda runs a Python app's server itself.
       const prebuiltZip =
         start?.source === 'entry' && Boolean(config?.package?.artifact)
       const registration = webCredentials.register(key)

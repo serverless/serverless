@@ -6,12 +6,12 @@ description: >-
   serverless.yml or serverless-compose.yml is present, the user runs or debugs
   any serverless/sls command (deploy, dev, invoke, logs), mentions the Serverless
   Framework, or describes serverless work on AWS: Lambda functions, web apps
-  such as Express or Next.js on Lambda, HTTP APIs, scheduled jobs, or
+  such as Express, Next.js or FastAPI on Lambda, HTTP APIs, scheduled jobs, or
   event-driven workflows with any AWS service (API Gateway, S3, SQS, DynamoDB,
   and the rest).
 metadata:
   managed-by: serverless-framework
-  version: '6'
+  version: '7'
   scope: user
   author: Serverless Inc.
 ---
@@ -28,9 +28,10 @@ resources they need, as one stack per stage.
   that directory, even when this skill is already installed. It adds the
   Framework's project skills (one per feature) to the project and reports
   sign-in, AWS credentials, and the service, with a fix for anything missing.
-  Commit the project skills and keep them even when the service doesn't use a
-  feature yet: each one loads only when a task involves its feature,
-  including adding it.
+  Keep the project skills even when the service doesn't use a feature yet:
+  each one loads only when a task involves its feature, including adding it.
+  Committing them is optional; it gives them to cloud and CI agents that
+  start from a fresh clone of the repository.
 - Sort out sign-in with the user before the work that needs it: every command
   that builds or deploys needs it and AWS credentials
   ([references/cli.md](references/cli.md)), `serverless package` included.
@@ -67,13 +68,13 @@ resources they need, as one stack per stage.
 
 One service can mix these blocks; pick by the shape of the code.
 
-| The code is                                                                                               | Block       | Read                                                         |
-| --------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------ |
-| A handler `(event, context)` for events (queues, schedules, S3, streams) or API Gateway routes            | `functions` | [references/serverless-yml.md](references/serverless-yml.md) |
-| A standard HTTP server that listens on a port: Express, Fastify, Hono, Next.js (AWS Lambda Web Functions) | `webApps`   | [references/web-apps.md](references/web-apps.md)             |
-| Untrusted, AI-generated or per-session code in isolated containers (AWS Lambda MicroVMs)                  | `sandboxes` | the `serverless-sandboxes` skill                             |
-| An MCP server for AI clients                                                                              | `mcp`       | the `serverless-mcp` skill                                   |
-| An AI agent on Amazon Bedrock AgentCore                                                                   | `ai.agents` | `serverless agent docs providers/aws/guide/agents`           |
+| The code is                                                                                                                                                  | Block       | Read                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- | ------------------------------------------------------------ |
+| A handler `(event, context)` for events (queues, schedules, S3, streams) or API Gateway routes                                                               | `functions` | [references/serverless-yml.md](references/serverless-yml.md) |
+| A standard HTTP server that listens on a port: Express, Fastify, Hono, Next.js; or a Python ASGI/WSGI app: FastAPI, Flask, Django (AWS Lambda Web Functions) | `webApps`   | [references/web-apps.md](references/web-apps.md)             |
+| Untrusted, AI-generated or per-session code in isolated containers (AWS Lambda MicroVMs)                                                                     | `sandboxes` | the `serverless-sandboxes` skill                             |
+| An MCP server for AI clients                                                                                                                                 | `mcp`       | the `serverless-mcp` skill                                   |
+| An AI agent on Amazon Bedrock AgentCore                                                                                                                      | `ai.agents` | `serverless agent docs providers/aws/guide/agents`           |
 
 Web apps take no events: when the same work also needs a queue consumer or a
 schedule, put that part under `functions` in the same service.

@@ -163,6 +163,72 @@ describe('classifyWebApp', () => {
     )
   })
 
+  test('a Node.js entry with build: false keeps the build output text', () => {
+    expect(
+      classify({
+        config: { entry: 'dist/server.js', build: false },
+        startSource: null,
+      }).why,
+    ).toBe(
+      'entry dist/server.js is a build output; set webApps.web.dev.command (for example: next dev)',
+    )
+  })
+
+  test('a Python entry with build: false says so', () => {
+    expect(
+      classify({
+        config: { entry: 'src/main.py:app', build: false },
+        startSource: null,
+      }),
+    ).toMatchObject({
+      webApp: 'web',
+      mode: 'deployed',
+      reason: 'build_output_entry',
+      why: 'build: false; set webApps.web.dev.command',
+    })
+  })
+
+  test('a Python entry whose file is not here names the file', () => {
+    expect(
+      classify({
+        config: { entry: 'app.py:app', module: 'web' },
+        startSource: null,
+      }),
+    ).toMatchObject({
+      mode: 'deployed',
+      reason: 'build_output_entry',
+      why: 'entry app.py:app names web/app.py, which is not on this machine; set webApps.web.dev.command',
+    })
+  })
+
+  test('a start problem makes the row deployed with its reason', () => {
+    expect(
+      classify({
+        config: { entry: 'src/main.py:app' },
+        startSource: 'python-entry',
+        startProblem: {
+          reason: 'python_server_missing',
+          why: 'webApp web is an ASGI app; install uvicorn in /svc/.venv/bin/python (pip install uvicorn) or set webApps.web.dev.command',
+        },
+      }),
+    ).toEqual({
+      webApp: 'web',
+      mode: 'deployed',
+      reason: 'python_server_missing',
+      why: 'webApp web is an ASGI app; install uvicorn in /svc/.venv/bin/python (pip install uvicorn) or set webApps.web.dev.command',
+      notes: [],
+    })
+  })
+
+  test('python-entry runs here like entry', () => {
+    expect(
+      classify({
+        config: { entry: 'src/main.py:app' },
+        startSource: 'python-entry',
+      }),
+    ).toMatchObject({ mode: 'dev', startSource: 'python-entry' })
+  })
+
   test('revision_quota: a relayed web app needs 2 revisions', () => {
     expect(
       classify({ deployed: deployed({ revisionCount: 49 }) }),

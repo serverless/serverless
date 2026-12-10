@@ -38,11 +38,10 @@ function writeZip(zip, targetPath) {
       level: 9,
     },
   }
-  return new Promise((resolve) => {
-    zip
-      .generateNodeStream(opts)
-      .pipe(fse.createWriteStream(targetPath))
-      .on('finish', resolve)
+  return new Promise((resolve, reject) => {
+    const output = fse.createWriteStream(targetPath)
+    output.on('error', reject).on('finish', resolve)
+    zip.generateNodeStream(opts).on('error', reject).pipe(output)
   }).then(() => null)
 }
 

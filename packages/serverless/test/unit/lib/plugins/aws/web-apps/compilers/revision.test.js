@@ -325,3 +325,47 @@ describe('getEffectiveTimeout', () => {
     expect(getEffectiveTimeout(webApp, providerConfig)).toBe(expected)
   })
 })
+
+describe('compileRevision for a Python web app', () => {
+  const python = (options = {}) =>
+    compile({
+      ...options,
+      webApp: { entry: 'src/main.py:app', ...options.webApp },
+      artifact: { key: KEY, entrypoint: 'src.main:app' },
+    })
+
+  it('runs on python3.15 with AWS_LAMBDA_PYTHON_ENTRYPOINT and no Node.js variable', () => {
+    const { Properties } = python()
+    expect(Properties.BuildConfig.RuntimeConfig).toEqual({
+      Runtime: 'python3.15',
+    })
+    expect(Properties.ServiceConfig.EnvironmentVariables).toEqual({
+      AWS_LAMBDA_PYTHON_ENTRYPOINT: 'src.main:app',
+    })
+  })
+
+  it('inherits a Python provider.runtime, never a Node.js one', () => {
+    expect(
+      python({ providerConfig: { runtime: 'python3.16' } }).Properties
+        .BuildConfig.RuntimeConfig,
+    ).toEqual({ Runtime: 'python3.16' })
+    expect(
+      python({ providerConfig: { runtime: 'nodejs26.x' } }).Properties
+        .BuildConfig.RuntimeConfig,
+    ).toEqual({ Runtime: 'python3.15' })
+  })
+
+  it('sets the entrypoint over provider.environment', () => {
+    const variables = python({
+      webApp: { environment: { B: '2' } },
+      providerConfig: {
+        environment: { A: '1', AWS_LAMBDA_PYTHON_ENTRYPOINT: 'other:app' },
+      },
+    }).Properties.ServiceConfig.EnvironmentVariables
+    expect(variables).toEqual({
+      A: '1',
+      B: '2',
+      AWS_LAMBDA_PYTHON_ENTRYPOINT: 'src.main:app',
+    })
+  })
+})

@@ -1,0 +1,43 @@
+service: sfc-web-apps-python
+frameworkVersion: '4'
+
+# The suite deploys three phases, chosen with --param phase=<name>:
+#   (none)  no custom.pythonRequirements: the web apps install their
+#           dependencies anyway; the function ships without them
+#   block   custom.pythonRequirements set: the function installs them too
+#   node    as block, with the site web app switched to a Node.js entry
+custom:
+  phase: ${param:phase, 'start'}
+  # pythonBin: the runner's Python 3 (`python3`, or `python` on Windows, set
+  # by the suite) installs the function's dependencies, so the suite doesn't
+  # need python3.12 on the machine (the handler reads the installed version
+  # without importing the packages).
+  requirementsBlocks:
+    block: &block
+      pythonBin: ${env:WEB_APPS_PYTHON_BIN, 'python3'}
+    node: *block
+  pythonRequirements: ${self:custom.requirementsBlocks.${self:custom.phase}, null}
+  # Flask (WSGI); web/ is the zip root, with web/requirements.txt
+  sites:
+    start: &pythonSite
+      entry: app.py:app
+      module: web
+    block: *pythonSite
+    node:
+      entry: node-site/server.mjs
+
+provider:
+  name: aws
+  # Functions only. Web apps default to python3.15: a provider.runtime older
+  # than that doesn't apply to them.
+  runtime: python3.12
+
+functions:
+  worker:
+    handler: handler.handler
+
+webApps:
+  # FastAPI (ASGI) at the service root, with requirements.txt there
+  api:
+    entry: src/main.py:app
+  site: ${self:custom.sites.${self:custom.phase}}

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from '@jest/globals'
+import { afterEach, describe, expect, jest, test } from '@jest/globals'
+import { spawn as spawnNodeProcess } from 'child_process'
 import { EventEmitter } from 'events'
 import { PassThrough } from 'stream'
 import net from 'net'
@@ -11,7 +12,17 @@ import {
 } from '../../../../../../../lib/plugins/aws/dev/web/local-server.js'
 import { webAppEnvironment } from '../../../../../../../lib/plugins/aws/dev/local/environment.js'
 import { createCredentialsServer } from '../../../../../../../lib/plugins/aws/dev/local/credentials.js'
-import { baseEnv, cleanTempDirs, tempDir, write } from '../local/helpers.js'
+import {
+  CLIENT_FILES,
+  clientPath,
+} from '../../../../../../../lib/plugins/aws/dev/local/paths.js'
+import {
+  baseEnv,
+  cleanTempDirs,
+  pythonCommand,
+  tempDir,
+  write,
+} from '../local/helpers.js'
 
 const NODE = JSON.stringify(process.execPath)
 const FILES = {
@@ -648,5 +659,281 @@ describe('createLocalWebServer', () => {
     await server.start()
     expect(await server.ready).toBe(false)
     await server.stop()
+  })
+})
+
+/** Node.js itself with `args`, spawned as the server would be. */
+const spawnNode = (args, options) =>
+  spawnNodeProcess(process.execPath, args, options)
+
+const python = pythonCommand()
+const withPython = python ? describe : describe.skip
+const WSGI_APP = (text) =>
+  `import os\ndef app(environ, start_response):\n    start_response("200 OK", [("content-type", "text/plain")])\n    return [("${text} " + os.environ["HOSTNAME"] + " " + str(os.getpid())).encode()]\n`
+
+withPython('createLocalWebServer with a python-entry (real Python)', () => {
+  const pythonStart = (dir, over = {}) => ({
+    source: 'python-entry',
+    entryFile: `${dir}/app.py`,
+    cwd: dir,
+    app: 'app:app',
+    python,
+    ...over,
+  })
+  const get = (server) =>
+    fetch(`http://127.0.0.1:${server.port}/`).then((r) => r.text())
+
+  test('a WSGI app serves on PORT and HOSTNAME from its code root and restarts on a save', async () => {
+    const serviceDir = tempDir('sls-dev-web-py-')
+    write(serviceDir, { 'web/app.py': WSGI_APP('v1') })
+    const dir = `${serviceDir}/web`
+    const watcher = fakeWatch()
+    const watched = []
+    const { server, events } = make({
+      serviceDir,
+      start: pythonStart(dir, { kind: 'wsgi' }),
+      deps: {
+        watch: (paths, options) => {
+          watched.push(paths)
+          return watcher.watch()
+        },
+      },
+    })
+    await server.start()
+    expect(await server.ready).toBe(true)
+    const first = await get(server)
+    expect(first).toMatch(/^v1 127\.0\.0\.1 \d+$/)
+    // The module directory is what is watched.
+    expect(watched).toEqual([dir])
+    write(serviceDir, { 'web/app.py': WSGI_APP('v2') })
+    watcher.change(`${dir}/app.py`)
+    await waitFor(
+      () =>
+        events.emitted.filter(([type]) => type === 'server.started').length ===
+        2,
+    )
+    expect(await server.ready).toBe(true)
+    expect(await get(server)).toMatch(/^v2 /)
+    expect(
+      events.emitted.filter(([type]) => type === 'server.started'),
+    ).toEqual([
+      [
+        'server.started',
+        { web_app: 'web', port: server.port, source: 'python-entry' },
+      ],
+      [
+        'server.started',
+        { web_app: 'web', port: server.port, source: 'python-entry' },
+      ],
+    ])
+  })
+
+  test('without a known kind, the app is looked at first, with the server environment', async () => {
+    const dir = tempDir('sls-dev-web-py-')
+    write(dir, { 'app.py': WSGI_APP('hello') })
+    const { server } = make({ serviceDir: dir, start: pythonStart(dir) })
+    await server.start()
+    expect(await server.ready).toBe(true)
+    expect(await get(server)).toMatch(/^hello /)
+  })
+
+  test('an import error is shown in the output, the CLI goes on, and a save that fixes it serves', async () => {
+    const dir = tempDir('sls-dev-web-py-')
+    write(dir, { 'app.py': 'raise RuntimeError("no DATABASE_URL")\n' })
+    const watcher = fakeWatch()
+    const lines = []
+    const { server, logger, events } = make({
+      serviceDir: dir,
+      start: pythonStart(dir),
+      onLine: (line) => lines.push(line),
+      restartBackoff: { initialMs: 60_000, maxMs: 60_000 },
+      deps: { watch: watcher.watch },
+    })
+    await server.start()
+    expect(await server.ready).toBe(false)
+    expect(server.serving).toBe(false)
+    expect(server.note?.reason).toBe(LOCAL_SERVER_DOWN)
+    expect(lines).toContainEqual({
+      webApp: 'web',
+      stream: 'stderr',
+      text: 'RuntimeError: no DATABASE_URL',
+    })
+    expect(logger.lines.warning).toEqual([
+      expect.stringMatching(
+        /^web's server on this machine could not import app:app; requests run the deployed code until it listens on port \d+ again\. Dev Mode starts it again in 60s\.$/,
+      ),
+    ])
+    // Nothing was started for it.
+    expect(events.emitted.map(([type]) => type)).not.toContain('server.started')
+    write(dir, { 'app.py': WSGI_APP('fixed') })
+    watcher.change(`${dir}/app.py`)
+    await waitFor(() => server.serving)
+    expect(await get(server)).toMatch(/^fixed /)
+  })
+})
+
+describe('createLocalWebServer with a python-entry', () => {
+  const start = {
+    source: 'python-entry',
+    entryFile: '/svc/src/main.py',
+    cwd: '/svc',
+    app: 'src.main:app',
+    python: '/svc/.venv/bin/python',
+  }
+  /** spawn that records what it was asked to run and starts a Node.js server on PORT instead. */
+  const recordingSpawn = () => {
+    const calls = []
+    return {
+      calls,
+      spawn: (file, args, options) => {
+        calls.push({ file, args, cwd: options.cwd, shell: options.shell })
+        return spawnNode(['-e', LISTEN], { ...options, cwd: undefined })
+      },
+    }
+  }
+
+  test('an ASGI app runs with python -m uvicorn on the port and host', async () => {
+    const recorded = recordingSpawn()
+    const detectApp = jest.fn(async () => ({ kind: 'asgi', uvicorn: true }))
+    const { server } = make({
+      start,
+      deps: { spawn: recorded.spawn, detectApp },
+    })
+    await server.start()
+    expect(await server.ready).toBe(true)
+    expect(recorded.calls).toEqual([
+      {
+        file: '/svc/.venv/bin/python',
+        args: [
+          '-u',
+          '-m',
+          'uvicorn',
+          'src.main:app',
+          '--host',
+          '127.0.0.1',
+          '--port',
+          String(server.port),
+        ],
+        cwd: '/svc',
+        shell: false,
+      },
+    ])
+    expect(detectApp.mock.calls[0][0]).toMatchObject({
+      start,
+      env: {
+        PORT: String(server.port),
+        HOSTNAME: '127.0.0.1',
+        PYTHONDONTWRITEBYTECODE: '1',
+        PYTHONUNBUFFERED: '1',
+      },
+    })
+  })
+
+  test('a WSGI app runs with the shipped runner', async () => {
+    const recorded = recordingSpawn()
+    const { server } = make({
+      start: { ...start, kind: 'wsgi' },
+      deps: { spawn: recorded.spawn, detectApp: jest.fn() },
+    })
+    await server.start()
+    expect(await server.ready).toBe(true)
+    expect(recorded.calls[0].args).toEqual([
+      '-u',
+      clientPath(CLIENT_FILES.pythonWsgi),
+      'src.main:app',
+      '127.0.0.1',
+      String(server.port),
+    ])
+  })
+
+  test('the kind is kept while the server serves, and looked at again after a run that did not', async () => {
+    const recorded = recordingSpawn()
+    const detectApp = jest.fn(async () => ({ kind: 'wsgi', uvicorn: false }))
+    const { server } = make({
+      start: { ...start, kind: 'asgi' },
+      deps: { spawn: recorded.spawn, detectApp },
+    })
+    await server.start()
+    expect(await server.ready).toBe(true)
+    expect(await server.restart()).toBe(true)
+    // Known from before the attach, and the server served: no import before either start.
+    expect(detectApp).not.toHaveBeenCalled()
+    expect(recorded.calls.map(({ args }) => args[2])).toEqual([
+      'uvicorn',
+      'uvicorn',
+    ])
+  })
+
+  test("a reload that saved the app's module looks at its kind again", async () => {
+    const recorded = recordingSpawn()
+    const detectApp = jest.fn(async () => ({ kind: 'asgi', uvicorn: true }))
+    const { server } = make({
+      start: { ...start, kind: 'wsgi' },
+      deps: { spawn: recorded.spawn, detectApp },
+    })
+    await server.start()
+    expect(await server.ready).toBe(true)
+    // Another file: the kind is kept.
+    expect(await server.reload(['/svc/src/other.py'])).toBe(true)
+    expect(detectApp).not.toHaveBeenCalled()
+    // The app's module: it is now ASGI.
+    expect(await server.reload([start.entryFile])).toBe(true)
+    expect(detectApp).toHaveBeenCalledTimes(1)
+    expect(recorded.calls.map(({ args }) => args[2])).toEqual([
+      'src.main:app',
+      'src.main:app',
+      'uvicorn',
+    ])
+  })
+
+  test('an ASGI app whose interpreter lost uvicorn says what to install', async () => {
+    const lines = []
+    const spawn = jest.fn()
+    const { server, logger } = make({
+      start,
+      onLine: (line) => lines.push(line),
+      restartBackoff: { initialMs: 60_000, maxMs: 60_000 },
+      deps: {
+        spawn,
+        detectApp: async () => ({ kind: 'asgi', uvicorn: false }),
+      },
+    })
+    await server.start()
+    expect(await server.ready).toBe(false)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(lines).toEqual([
+      {
+        webApp: 'web',
+        stream: 'stderr',
+        text: 'webApp web is an ASGI app; install uvicorn in /svc/.venv/bin/python (pip install uvicorn) or set webApps.web.dev.command',
+      },
+    ])
+    expect(logger.lines.warning[0]).toMatch(
+      /^web's server on this machine could not start: uvicorn is not installed; /,
+    )
+  })
+
+  test('a stop while the app is looked at ends the look and starts nothing', async () => {
+    let aborted = null
+    const spawn = jest.fn()
+    const { server } = make({
+      start,
+      deps: {
+        spawn,
+        detectApp: ({ signal }) =>
+          new Promise((resolve) => {
+            signal.addEventListener('abort', () => {
+              aborted = true
+              resolve({ error: 'aborted' })
+            })
+          }),
+      },
+    })
+    const starting = server.start()
+    await settle(20)
+    await server.stop()
+    await starting
+    expect(aborted).toBe(true)
+    expect(spawn).not.toHaveBeenCalled()
   })
 })

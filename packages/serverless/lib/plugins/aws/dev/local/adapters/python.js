@@ -54,7 +54,7 @@ const versionNames = (text) =>
 /**
  * The interpreters pyenv-win would run here, read from its own files: its shims are .bat files
  * that only a shell can start, and Dev Mode never spawns through a shell. The selection is
- * PYENV_VERSION, else the nearest .python-version from the service directory up, else the global
+ * PYENV_VERSION, else the nearest .python-version from the code root up, else the global
  * version file; versions that are not installed are skipped.
  */
 const pyenvWinPythons = ({ serviceDir, env, exists, readFile }) => {
@@ -82,17 +82,23 @@ const pyenvWinPythons = ({ serviceDir, env, exists, readFile }) => {
 }
 
 /**
- * The interpreters to try, in order: the active virtualenv, the service's .venv, then PATH, and
- * on Windows the ones pyenv-win selects. The py launcher comes last (see `detectLocal`).
+ * The interpreters to try, in order: the active virtualenv, the code root's .venv (a web app's
+ * `module` directory, when given), the service's .venv, then PATH, and on Windows the ones
+ * pyenv-win selects. The py launcher comes last (see `detectLocal`).
  */
 export const pythonCandidates = ({
   serviceDir,
+  codeRoot = serviceDir,
   env = process.env,
   platform = process.platform,
   exists = fs.existsSync,
   readFile = readText,
 }) => {
-  const venvs = [env.VIRTUAL_ENV, path.join(serviceDir, '.venv')]
+  const venvs = [
+    env.VIRTUAL_ENV,
+    path.join(codeRoot, '.venv'),
+    path.join(serviceDir, '.venv'),
+  ]
     .filter(Boolean)
     .map((dir) => venvPython(dir, platform))
     .filter((file) => exists(file))
@@ -100,7 +106,7 @@ export const pythonCandidates = ({
     platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']
   const pyenv =
     platform === 'win32'
-      ? pyenvWinPythons({ serviceDir, env, exists, readFile })
+      ? pyenvWinPythons({ serviceDir: codeRoot, env, exists, readFile })
       : []
   return [...new Set([...venvs, ...onPath, ...pyenv])]
 }
@@ -165,6 +171,7 @@ export const pythonAdapter = Object.freeze({
       : `Python not found on this machine (install Python ${deployedVersion(runtime) ?? '3'}, or create .venv in the service directory)`,
   async detectLocal({
     serviceDir,
+    codeRoot,
     env = process.env,
     platform = process.platform,
     exists = fs.existsSync,
@@ -175,6 +182,7 @@ export const pythonAdapter = Object.freeze({
     const runner = { execFile, env }
     for (const command of pythonCandidates({
       serviceDir,
+      codeRoot,
       env,
       platform,
       exists,

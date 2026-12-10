@@ -3,6 +3,12 @@ import { globSync } from 'glob'
 import path from 'path'
 import JSZip from 'jszip'
 import { writeZip, zipFile } from './zipTree.js'
+import { installWebAppRequirements } from './pip.js'
+import {
+  checkForAndDeleteMaxCacheVersions,
+  webAppInstallTarget,
+} from './shared.js'
+import { WEB_APPS_DIR } from '../../aws/web-apps/constants.js'
 
 /**
  * Inject requirements into packaged application.
@@ -10,6 +16,8 @@ import { writeZip, zipFile } from './zipTree.js'
  * @param {string} packagePath target package path
  * @param {string} injectionRelativePath installation directory in target package
  * @param {Object} options our options object
+ * @param {string[]} [skipFiles] files at the requirements folder's root to
+ *   leave out of the package
  * @return {Promise} the JSZip object constructed.
  */
 async function injectRequirements(
@@ -17,7 +25,9 @@ async function injectRequirements(
   packagePath,
   injectionRelativePath,
   options,
+  skipFiles = [],
 ) {
+  const skip = new Set(skipFiles)
   const noDeploy = new Set(options.noDeploy || [])
   const buffer = await fse.readFile(packagePath)
   const zip = await JSZip.loadAsync(buffer)
@@ -37,6 +47,7 @@ async function injectRequirements(
     .filter(
       ([file, relativeFile]) =>
         !file.endsWith('/') &&
+        !skip.has(path.relative(requirementsPath, file)) &&
         !relativeFile.match(/^__pycache__[\\/]/) &&
         !noDeploy.has(relativeFile.split(/([-\\/]|\.py$|\.pyc$)/, 1)[0]),
     )
@@ -246,4 +257,60 @@ async function injectAllRequirements(funcArtifact) {
   }
 }
 
-export { injectAllRequirements }
+// The install folder's own files, which a web app zip doesn't take: the
+// filtered requirements.txt (the zip keeps the user's own, as packaged), the
+// install marker and uv's lock file.
+const WEB_APP_INSTALL_FILES = [
+  'requirements.txt',
+  '.completed_requirements',
+  '.lock',
+]
+
+/**
+ * Add each Python web app's dependencies to its zip, at the zip root: the zip
+ * packaging wrote to `.serverless/webapps/<name>.zip` (with `module`, the
+ * module directory is already its root). `layer` and `zip` don't apply: a web
+ * app takes no layers, so its dependencies always go in its own zip. Runs
+ * before the web-apps plugin hashes the zips on package:compileFunctions.
+ * @return {Promise<undefined>}
+ */
+async function injectWebAppsRequirements() {
+  const webApps = this.targetWebApps
+  if (webApps.length === 0) return
+  checkForAndDeleteMaxCacheVersions(this)
+  for (const webApp of webApps) {
+    const packagePath = path.join(
+      this.serverless.serviceDir,
+      '.serverless',
+      WEB_APPS_DIR,
+      `${webApp.name}.zip`,
+    )
+    // Packaging didn't write this web app's zip (another plugin did, or none)
+    if (!fse.existsSync(packagePath)) continue
+
+    if (this.log) {
+      this.log.info(
+        `Installing Python requirements for web app "${webApp.name}" (Linux arm64, ${webApp.runtime})`,
+      )
+    }
+    const requirementsPath = await installWebAppRequirements(this, {
+      name: webApp.name,
+      sourceDir: webApp.module,
+      target: webAppInstallTarget(webApp.runtime),
+    })
+    if (!requirementsPath) continue
+
+    if (this.log) {
+      this.log.info(`Injecting Python packages into web app "${webApp.name}"`)
+    }
+    await injectRequirements(
+      requirementsPath,
+      packagePath,
+      '.',
+      this.options,
+      WEB_APP_INSTALL_FILES,
+    )
+  }
+}
+
+export { injectAllRequirements, injectWebAppsRequirements }

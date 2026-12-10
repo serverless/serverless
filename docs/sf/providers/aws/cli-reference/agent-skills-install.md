@@ -21,7 +21,7 @@ keywords:
 
 # serverless agent skills install
 
-`serverless agent skills install` writes the [Agent Skills](../../../guides/agent-skills.md) bundled with the Serverless Framework CLI to disk: the project skills into the service directory, and the user-level `serverless-framework` skill into your home directory. Skills are instruction files that AI coding agents (Claude Code, Codex, Cursor and other agents that read the [open Agent Skills format](https://agentskills.io)) load when a task involves their feature. Use it to install or refresh skills only; [`serverless agent setup`](./agent-setup.md) installs the same skills and also reports whether sign-in and AWS credentials are ready.
+`serverless agent skills install` writes the [Agent Skills](../../../guides/agent-skills.md) bundled with the Serverless Framework CLI to disk: the project skills into the service directory, and the user-level `serverless-framework` skill into your home directory. Skills are instruction files that AI coding agents (Claude Code, Codex, Cursor and other agents that read the [open Agent Skills format](https://agentskills.io)) load when a task involves their feature. Use it to install or refresh skills only; [`serverless agent setup`](./agent-setup.md) installs the same skills and also reports whether sign-in and AWS credentials are ready. In Claude Code, Codex, GitHub Copilot CLI and Gemini CLI, the Framework's [agent plugin](https://github.com/serverless/agent-plugins) is the alternative to both commands ([Install the agent plugin](../../../guides/agent-skills.md#install-the-agent-plugin)).
 
 ```bash
 serverless agent skills install
@@ -53,7 +53,7 @@ Each skill is a folder named after the skill, with its `SKILL.md` and reference 
 
 - **The user-level `serverless-framework` skill** goes into `~/.claude/skills/` and `~/.agents/skills/`: with `--dir`, the directories it names; without it, those of the agents found in your home directory (the markers in rule 3), or both when none is found. When the environment has no home directory, the user-level install is skipped and the output says so. When an installed Claude Code plugin already provides the skill at the bundled version or newer, the command doesn't add a copy to `~/.claude/skills/`, unless you pass `--dir claude`; see [Skills that Claude Code loads from a plugin](../../../guides/agent-skills.md#skills-that-claude-code-loads-from-a-plugin).
 
-Commit the project skills so teammates' agents get them. `serverless deploy` and `serverless package` leave `.claude/skills/serverless-*` and `.agents/skills/serverless-*` out of the function package.
+Committing the project skills is optional: commit them when cloud or CI agents work from a fresh clone of the repository (see [Share the skills with your team](../../../guides/agent-skills.md#share-the-skills-with-your-team)). `serverless deploy` and `serverless package` leave `.claude/skills/serverless-*` and `.agents/skills/serverless-*` out of the function package.
 
 ## Re-running and customized skills
 
@@ -110,4 +110,5 @@ serverless agent skills install --dir claude,agents
 
 - [`serverless agent setup`](./agent-setup.md): install the skills and report the environment status.
 - [`serverless agent skills list and read`](./agent-skills-read.md): see a bundled skill without installing it.
+- [Install the agent plugin](../../../guides/agent-skills.md#install-the-agent-plugin): get the same skills as a plugin in Claude Code, Codex, GitHub Copilot CLI or Gemini CLI.
 - [Agent Skills](../../../guides/agent-skills.md): how agents load the skills, and how to customize one.

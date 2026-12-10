@@ -1,6 +1,7 @@
 'use strict'
 
-import { getWebAppRuntime } from '../runtime.js'
+import { ENTRYPOINT_ENV } from '../constants.js'
+import { getWebAppLanguage, getWebAppRuntime } from '../runtime.js'
 import { resolveLogLevels } from '../../lib/log-levels.js'
 import {
   DEFAULT_EXECUTION_ROLE_LOGICAL_ID,
@@ -97,8 +98,10 @@ export function setRevisionExecutionRole(revision, roleLogicalId) {
  * @param {string} params.functionName
  * @param {object} params.webApp
  * @param {ReturnType<import('./function.js').getWebAppLogicalIds>} params.logicalIds
- * @param {{ key: string, entrypoint: string }} params.artifact - S3 key and the
- *   file the runtime starts (`AWS_LAMBDA_NODEJS_ENTRYPOINT`)
+ * @param {{ key: string, entrypoint: string }} params.artifact - S3 key and
+ *   what the runtime starts: the file (`AWS_LAMBDA_NODEJS_ENTRYPOINT`), or
+ *   for Python the application object (`AWS_LAMBDA_PYTHON_ENTRYPOINT`,
+ *   `<module>:<callable>`)
  * @param {string|object} params.bucketRef - from `resolveBucketRef`
  * @param {object} params.provider - the AWS provider
  * @param {object} params.providerConfig - `serverless.service.provider`
@@ -132,11 +135,12 @@ export function compileRevision({
     serviceConfig.MaxConcurrencyPerEnvironment = Number(webApp.maxConcurrency)
   }
   // The entrypoint goes last: a provider-level value must not bypass the
-  // bootstrap (an entry-level one is rejected at validation).
+  // bootstrap or the configured entry (an entry-level one is rejected at
+  // validation). Each language gets only its own variable.
   serviceConfig.EnvironmentVariables = {
     ...providerConfig.environment,
     ...webApp.environment,
-    AWS_LAMBDA_NODEJS_ENTRYPOINT: artifact.entrypoint,
+    [ENTRYPOINT_ENV[getWebAppLanguage(webApp)]]: artifact.entrypoint,
   }
   if (egressConnectorLogicalId) {
     // The revision takes a versioned connector ARN; a connector change makes a
