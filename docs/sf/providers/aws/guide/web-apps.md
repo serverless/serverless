@@ -468,7 +468,7 @@ webApps:
 
 - Web apps without their own `vpc` use `provider.vpc` and share one connector, dual-stack with `provider.vpc.ipv6AllowedForDualStack: true`. A web app with its own `vpc` gets its own connector. A web app can't opt out of an inherited `provider.vpc` except by setting its own.
 - Creating a connector takes about 4 minutes, once. Right after that deploy, connections into the VPC can time out for up to about a minute.
-- Use subnets in at least two Availability Zones, with a route to a NAT gateway for the internet and for AWS services you don't reach through VPC endpoints ([VPC networking](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html#web-functions-networking-vpc)).
+- Use subnets in at least two Availability Zones, with a route to a NAT gateway for the internet and for AWS services you don't reach through VPC endpoints ([VPC networking](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html#web-functions-networking-vpc)), or public subnets with [Elastic IPs](#elastic-ips).
 
 ### Environment variables
 
@@ -497,6 +497,79 @@ webApps:
 - `role` uses an existing role: an ARN, a role name or a CloudFormation reference. It must trust `lambda.amazonaws.com` and allow writing to the web app's two log groups ([execution role](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-permissions.html#web-functions-permissions-execution-role-create)). `role` can't be combined with `iam.role.statements` or `managedPolicies`, and when `provider.iam.role` names an existing role, a web app's `iam` doesn't apply.
 - The function-level keys `iamRoleStatements`, `iamRoleStatementsInherit`, `iamRoleStatementsName` and `iamPermissionsBoundary` aren't accepted on web apps; the error names the `iam` key to use. With the `serverless-iam-roles-per-function` plugin loaded, a web app's `iam` stops the command with `webApps.<name>.iam is not applied while the serverless-iam-roles-per-function plugin is loaded`; remove the plugin, since the Framework gives functions and web apps roles of their own without it.
 
+## Elastic IPs
+
+A web app with Elastic IPs sends its outbound internet traffic from public IPv4 addresses that belong to your account, so APIs, databases and partners that allow only listed IP addresses accept its requests, without a NAT gateway. Set `elasticIp: true` in the web app's own `vpc`, with public subnets:
+
+```yaml
+webApps:
+  api:
+    entry: src/server.ts
+    vpc:
+      subnetIds:
+        - subnet-0a1b2c3d4e5f60718 # public subnets: a route to an internet gateway
+        - subnet-0f1e2d3c4b5a69788
+      securityGroupIds:
+        - sg-0123456789abcdef0
+      elasticIp: true
+```
+
+Lambda gives each network interface of the web app's network connector a service-managed Elastic IP address, and traffic to the internet leaves from those addresses. Traffic to resources in the VPC still uses the interfaces' private addresses. The deploy output lists the addresses under `outbound ips`:
+
+```text
+outbound ips:
+  api: 198.51.100.24, 203.0.113.75
+```
+
+`serverless info` prints the same section, and `serverless info --json` gives it as `info.outboundIps`, one entry per web app or sandbox with Elastic IPs: `{ "name": "api", "type": "webApp", "addresses": ["198.51.100.24", "203.0.113.75"] }`. Allow every listed address; Lambda decides how many network interfaces a connector has. In the AWS console, the addresses are on the EC2 **Elastic IPs** page, tagged with `aws:lambda:networkConnectorId`.
+
+### Requirements for Elastic IPs
+
+- **The web app's own `vpc`.** `elasticIp` goes in `webApps.<name>.vpc`, next to that web app's `subnetIds` and `securityGroupIds`; each web app with Elastic IPs gets a network connector and addresses of its own. `provider.vpc` and a function's `vpc` don't take `elasticIp`.
+- **Public subnets.** The VPC needs an attached internet gateway, and each subnet a route (`0.0.0.0/0`) to it. Before it updates the stack, `serverless deploy` checks that the VPC of the listed subnets has an internet gateway, and stops if it doesn't. It doesn't check routes: a subnet without a route to the gateway gets an address, and connections from it time out. When `resources` in the same service creates the VPC and its gateway, the deploy skips that check, and the connector must wait for the gateway: add `DependsOn` with the gateway route's logical ID under `resources.extensions.<Name>WebFunctionNetworkConnector` (`ApiWebFunctionNetworkConnector` for a web app named `api`; see [Override AWS CloudFormation resource](./resources.md#override-aws-cloudformation-resource)). The [Elastic IPs example](https://github.com/serverless/examples/tree/v4/aws-node-web-app-elastic-ip) does this.
+- **VPC Block Public Access.** If it is on in the Region, the subnets need a bidirectional exclusion; without one, the deploy succeeds and outbound connections time out ([VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html)).
+- **IPv6.** Elastic IPs are IPv4. With `ipv6AllowedForDualStack: true`, IPv6 traffic leaves through the subnets' IPv6 routes, such as an egress-only internet gateway.
+
+Functions can't use public subnets for internet access, because their network interfaces get only private addresses. A service with both keeps `provider.vpc` on private subnets with a NAT gateway for its functions, and gives the web app its own `vpc` on public subnets:
+
+```yaml
+provider:
+  name: aws
+  vpc: # functions: private subnets with a NAT gateway
+    subnetIds:
+      - subnet-0aaaaaaaaaaaaaaa1
+      - subnet-0aaaaaaaaaaaaaaa2
+    securityGroupIds:
+      - sg-0123456789abcdef0
+
+webApps:
+  api:
+    entry: src/server.ts
+    vpc: # the web app: public subnets with Elastic IPs
+      subnetIds:
+        - subnet-0bbbbbbbbbbbbbbb1
+        - subnet-0bbbbbbbbbbbbbbb2
+      securityGroupIds:
+        - sg-0123456789abcdef0
+      elasticIp: true
+```
+
+### When the addresses change
+
+An address stays the same for the life of its network interface. A deploy that changes the web app's `vpc` (subnets, security groups, `ipv6AllowedForDualStack` or `elasticIp`) publishes a new version of its network connector, and the web app moves to it as soon as its new revision is ready. The new version gets new interfaces and new addresses, except where a version that still exists has the same subnets and security groups: those versions share interfaces and addresses. Check `outbound ips` after such a deploy and update the allow lists that name the addresses. To give partners one range that survives these changes, have Lambda take the addresses from your own IPAM pool ([Allocate Elastic IP addresses with IPAM](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html#web-functions-networking-vpc-ipam)).
+
+Each connector version keeps its interfaces and addresses until it is deleted, and Lambda releases an address a few minutes after no version uses it. After every deploy that updates the stack, the Framework deletes the versions of the web app's connector that no revision of the web app uses. With `--verbose`, it says so:
+
+```text
+Pruned network connector version 1 of api; Lambda releases the Elastic IP addresses no other version uses.
+```
+
+A version that a revision still uses stays, with a warning that names the revision. `outbound ips` lists the addresses of the connector's latest version, and names the addresses only an earlier version still uses after them: `api: 203.0.113.75 (earlier connector versions still use 198.51.100.24)`, given as `earlierAddresses` in `serverless info --json`. The deploy leaves out the addresses of the versions it deleted, which Lambda releases within minutes; a `serverless info` run in those minutes still names them as earlier. `serverless prune` runs the same cleanup. The Framework never deletes the connector's latest version, and when it can't tell whether a version is in use, it keeps them all and warns.
+
+### Cost of Elastic IPs
+
+Each address is billed per hour as a public IPv4 address while its network interface exists, also when the web app gets no traffic ([Amazon VPC pricing](https://aws.amazon.com/vpc/pricing/)). There is no NAT gateway to pay for. The addresses don't count toward the account's Elastic IP quota, and you can't release them by hand. A deploy that removes `elasticIp` releases them once it has deleted the connector's earlier versions ([Network connector versions](./prune.md#network-connector-versions)), and `serverless remove` releases them.
+
 ## Deploying
 
 `serverless deploy` uploads each web app's zip to the [deployment bucket](../../../guides/deployment-bucket.md) under a name derived from its content, only when that content is new, so an unchanged service gets `No changes to deploy`, with or without functions. Any service skips an unchanged deploy only while its stack holds the last deploy: after a deploy that failed or rolled back, the next deploy runs even when nothing changed. These uploads sit outside the per-deploy directories: cleanup of old deployments and `serverless prune` leave them, and `serverless remove` deletes them.
@@ -515,7 +588,8 @@ The identity that runs `serverless deploy` needs these permissions for web apps,
 - On the deployment bucket, `s3:GetBucketPolicy` and `s3:PutBucketPolicy` for the Framework-managed bucket, or `s3:GetBucketVersioning` for one you name. With `s3:GetBucketPolicy`, the deploy also checks that the policy lets Lambda read your code.
 - With a `package.artifact` S3 URI, `s3:GetObject` on it (and `s3:ListBucket` to get not found rather than access denied for a missing object).
 - With `kmsKeyArn`, `kms:CreateGrant`, `kms:Decrypt`, `kms:DescribeKey` and `kms:GenerateDataKey`.
-- With a `vpc`, own or inherited, `lambda:CreateNetworkConnector`, `lambda:GetNetworkConnector`, `lambda:UpdateNetworkConnector`, `lambda:DeleteNetworkConnector`, `lambda:ListNetworkConnectors`, `lambda:PassNetworkConnector`, `ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups` and `iam:CreateServiceLinkedRole`.
+- With a `vpc`, own or inherited, `lambda:CreateNetworkConnector`, `lambda:GetNetworkConnector`, `lambda:UpdateNetworkConnector`, `lambda:DeleteNetworkConnector`, `lambda:ListNetworkConnectors`, `lambda:PassNetworkConnector`, `ec2:DescribeSubnets`, `ec2:DescribeSecurityGroups` and `iam:CreateServiceLinkedRole`. After the deploy, deleting old versions of the network connector also needs `lambda:ListNetworkConnectorVersions` and `cloudformation:DescribeStackResource`; without them, the Framework keeps every version.
+- With [Elastic IPs](#elastic-ips), `ec2:DescribeInternetGateways` for the internet gateway check and `ec2:DescribeAddresses` to list the addresses, and `ec2:DescribeNetworkInterfaces` to tell the latest connector version's addresses from earlier ones. Without them, the deploy skips the check, the list, or that split. The connector's operator role, which the Framework creates, allocates the addresses, so the deploying identity needs no `ec2:AllocateAddress`.
 - With a [custom domain](#custom-domains): the CloudFront distribution and origin access control actions CloudFormation needs (`cloudfront:CreateDistribution`, `GetDistribution`, `UpdateDistribution`, `DeleteDistribution`, `TagResource`, `CreateOriginAccessControl`, `GetOriginAccessControl`, `UpdateOriginAccessControl`, `DeleteOriginAccessControl`); `lambda:PutResourcePolicy`, `lambda:GetResourcePolicy` and `lambda:DeleteResourcePolicy`; `acm:ListCertificates`, `acm:DescribeCertificate` and `acm:RequestCertificate` in us-east-1; `route53:ListHostedZones` and `route53:ChangeResourceRecordSets`; and `apigateway:GET`.
 
 Before it deploys, `serverless deploy` (and `serverless rollback --timestamp`) restores web apps a [Dev Mode](./dev-mode.md#stopping-and-restoring-web-apps) session left on its own revisions. Without `lambda:ListWebFunctionEndpoints` and `lambda:GetWebFunctionRevision`, it skips that check, with the warning `Dev Mode check of web apps skipped: …` where a session ran.
@@ -645,6 +719,7 @@ Web apps are defined under the top-level `webApps` key. Each key is a web app's 
 | `iam.inheritStatements`                                                                 | boolean              | `false` (`true` in `perFunction` mode)                                                           | Add `provider.iam.role.statements` to the web app's own role.                                                                                                                                                                                                     |
 | `iam.role.statements`, `managedPolicies`, `name`, `path`, `permissionsBoundary`, `tags` |                      | none                                                                                             | The web app's own role. See [IAM](#iam).                                                                                                                                                                                                                          |
 | `vpc`                                                                                   | map                  | `provider.vpc`                                                                                   | `subnetIds` and `securityGroupIds` for outbound access to your VPC. See [VPC](#vpc).                                                                                                                                                                              |
+| `vpc.elasticIp`                                                                         | boolean              | `false`                                                                                          | Outbound internet traffic from Elastic IP addresses; only in the web app's own `vpc`. See [Elastic IPs](#elastic-ips).                                                                                                                                            |
 | `kmsKeyArn`                                                                             | string               | `provider.kmsKeyArn`                                                                             | KMS key that encrypts the environment variables.                                                                                                                                                                                                                  |
 | `tags`                                                                                  | map                  | `provider.tags`                                                                                  | Merged over `provider.tags`; values can be CloudFormation references.                                                                                                                                                                                             |
 | `build`                                                                                 | `false` or string    | esbuild for a TypeScript `entry`                                                                 | `false` skips esbuild; `esbuild` bundles any `entry`. See [Packaging](#packaging). On a Python web app, only `false`, which skips the dependency install: see [Prebuilt Python code](#prebuilt-python-code).                                                      |
@@ -660,7 +735,7 @@ The [`serverless.yml` reference](./serverless.yml.md#web-apps-lambda-web-functio
 
 ## Limits and behavior
 
-- **Resources**: per web app, an `AWS::Lambda::WebFunction` (`<Name>WebFunction`), its revision and endpoint (`<Name>WebFunctionRevision`, `<Name>WebFunctionEndpoint`), two log groups, and the stack output `<Name>WebFunctionUrl`. A `vpc` adds a network connector and its operator role, and a custom domain a CloudFront distribution, an origin access control per web app, alias records and, when requested, an ACM certificate.
+- **Resources**: per web app, an `AWS::Lambda::WebFunction` (`<Name>WebFunction`), its revision and endpoint (`<Name>WebFunctionRevision`, `<Name>WebFunctionEndpoint`), two log groups, and the stack output `<Name>WebFunctionUrl`. A `vpc` adds a network connector and its operator role (with `elasticIp`, the role also gets permission to allocate and associate the connector's Elastic IP addresses), and a custom domain a CloudFront distribution, an origin access control per web app, alias records and, when requested, an ACM certificate.
 - **Size**: each environment has 2 GB of memory and 2 vCPUs, on arm64.
 - **Scale**: up to the account's vCPU quota, 2,000 vCPUs per Region by default, shared by all endpoints; up to 128 concurrent requests per environment.
 - **Cost**: requests, the CPU time your code uses, and the memory each environment consumes while it runs ([AWS Lambda pricing](https://aws.amazon.com/lambda/pricing/)); environments that serve many waiting requests share that cost. The Framework adds two log groups and S3 storage for each distinct build. A custom domain adds CloudFront charges beyond its free tier ([CloudFront pricing](https://aws.amazon.com/cloudfront/pricing/)).
@@ -735,12 +810,37 @@ A web app and a function have the same key, so both would deploy as the same Lam
 
 The deploy would exceed the account's origin access control quota (100 by default), one per web app on a domain. Request a higher quota through AWS Support ([CloudFront quotas](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html#limits-web-distributions)).
 
+### `webApps.<name>.vpc.elasticIp needs securityGroupIds and subnetIds in webApps.<name>.vpc...`
+
+```text
+webApps.api.vpc.elasticIp needs securityGroupIds and subnetIds in webApps.api.vpc: Elastic IPs go on a network connector of the web app's own, not the one it would share through provider.vpc. List public subnets with a route to an internet gateway.
+```
+
+The web app's `vpc` sets `elasticIp` without its own subnets and security groups. Add `subnetIds` and `securityGroupIds` of public subnets to the web app's `vpc` ([Elastic IPs](#elastic-ips)).
+
+### `provider.vpc.elasticIp: set elasticIp on the vpc of each web app or sandbox that needs it...`
+
+`elasticIp` is under `provider.vpc` (code `ELASTIC_IP_NOT_ON_PROVIDER_VPC`) or a function's `vpc` (`functions.<name>.vpc.elasticIp: Elastic IPs work only for web apps and sandboxes...`, code `ELASTIC_IP_NOT_FOR_FUNCTIONS`). Move it to the `vpc` of each web app that needs it.
+
+### `...elasticIp needs an internet gateway attached to vpc-...`
+
+```text
+webApps.api.vpc.elasticIp needs an internet gateway attached to vpc-0123456789abcdef0, the VPC of its subnets, and a route to it from each subnet. Attach one, or remove elasticIp.
+```
+
+The VPC of the listed subnets has no attached internet gateway (code `ELASTIC_IP_NO_INTERNET_GATEWAY`), so Lambda can't create the connector's Elastic IPs. Attach an internet gateway and add a `0.0.0.0/0` route to it in the subnets' route tables, or use other subnets. A deploy that gets past this check because it couldn't run it (no `ec2:DescribeInternetGateways`, or subnets given as references) fails when the connector does, with Lambda's reason after `Lambda reports:` and the same advice.
+
+### Outbound requests time out with Elastic IPs
+
+The deploy succeeded and `outbound ips` lists addresses, but requests to the internet time out. Check that each subnet's route table sends `0.0.0.0/0` to the internet gateway, that the security groups allow the outbound traffic, and that VPC Block Public Access, if on, has a bidirectional exclusion for the subnets.
+
 ## Examples
 
 - [Express web app](https://github.com/serverless/examples/tree/v4/aws-node-express-web-app): an Express API with a public endpoint.
 - [Next.js web app](https://github.com/serverless/examples/tree/v4/aws-node-nextjs-web-app): a Next.js app deployed from its standalone output.
 - [Web apps on a custom domain](https://github.com/serverless/examples/tree/v4/aws-node-web-app-custom-domain): a Next.js frontend and an Express API sharing one domain by `basePath`.
 - [FastAPI web app](https://github.com/serverless/examples/tree/v4/aws-python-fastapi-web-app): a FastAPI app on the Python runtime, with its dependencies installed by the Framework.
+- [Web app with Elastic IPs](https://github.com/serverless/examples/tree/v4/aws-node-web-app-elastic-ip): a web app in its own VPC whose outbound requests come from fixed Elastic IP addresses.
 
 ## Related
 

@@ -21,6 +21,7 @@ import validateTemplate from './lib/validate-template.js'
 import updateStack from '../lib/update-stack.js'
 import ensureValidBucketExists from './lib/ensure-valid-bucket-exists.js'
 import ensureReferenceCodeStorage from './lib/ensure-reference-code-storage.js'
+import { assertInternetGatewaysForElasticIps } from '../lib/elastic-ip-gateway-check.js'
 import path from 'path'
 import { log, progress, style } from '@serverless/util'
 import memoize from 'memoizee'
@@ -185,6 +186,11 @@ class AwsDeploy {
         await this.ensureReferenceCodeStoragePrereqs()
         await this.checkForChanges()
         if (this.serverless.service.provider.shouldNotDeploy) return
+        await assertInternetGatewaysForElasticIps({
+          serverless: this.serverless,
+          provider: this.provider,
+          log: log.get('elastic-ip'),
+        })
 
         if (this.state.console) {
           throw new ServerlessError(

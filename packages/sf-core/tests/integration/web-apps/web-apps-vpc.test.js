@@ -12,6 +12,12 @@ import {
   DescribeLogGroupsCommand,
 } from '@aws-sdk/client-cloudwatch-logs'
 import {
+  LambdaCoreClient,
+  ListNetworkConnectorVersionsCommand,
+} from '@aws-sdk/client-lambda-core'
+import {
+  DescribeAddressesCommand,
+  DescribeNetworkInterfacesCommand,
   DescribeSecurityGroupsCommand,
   DescribeSubnetsCommand,
   DescribeVpcsCommand,
@@ -70,7 +76,7 @@ const pollJson = async (
 }
 
 /**
- * Two subnets and the default security group of the Region's default VPC,
+ * Three subnets and the default security group of the Region's default VPC,
  * and the VPC's DNS resolver address (the VPC CIDR base plus two).
  */
 const defaultVpcNetwork = async (ec2) => {
@@ -94,8 +100,8 @@ const defaultVpcNetwork = async (ec2) => {
   const subnets = Subnets.filter(
     (subnet) => !UNSUPPORTED_ZONE_IDS.has(subnet.AvailabilityZoneId),
   ).sort((a, b) => a.AvailabilityZoneId.localeCompare(b.AvailabilityZoneId))
-  if (subnets.length < 2) {
-    throw new Error(`The default VPC ${VpcId} has fewer than two subnets`)
+  if (subnets.length < 3) {
+    throw new Error(`The default VPC ${VpcId} has fewer than three subnets`)
   }
   const { SecurityGroups = [] } = await ec2.send(
     new DescribeSecurityGroupsCommand({
@@ -107,7 +113,7 @@ const defaultVpcNetwork = async (ec2) => {
   )
   const [a, b, c, d] = CidrBlock.split('/')[0].split('.').map(Number)
   return {
-    subnetIds: [subnets[0].SubnetId, subnets[1].SubnetId],
+    subnetIds: [subnets[0].SubnetId, subnets[1].SubnetId, subnets[2].SubnetId],
     securityGroupId: SecurityGroups[0].GroupId,
     resolver: [a, b, c, d + 2].join('.'),
   }
@@ -122,6 +128,8 @@ describe('Serverless Framework Service - Web Apps in a VPC', () => {
   const cfnClient = new CloudFormationClient({ region: TEST_REGION })
   const logsClient = new CloudWatchLogsClient({ region: TEST_REGION })
   const ec2Client = new EC2Client({ region: TEST_REGION })
+  const lambdaCoreClient = new LambdaCoreClient({ region: TEST_REGION })
+  let subnetC
 
   const run = (command, params = {}) =>
     runSfCore({
@@ -142,12 +150,67 @@ describe('Serverless Framework Service - Web Apps in a VPC', () => {
     }
   }
 
+  const stackOutputs = async () => {
+    const { Stacks } = await cfnClient.send(
+      new DescribeStacksCommand({ StackName: stackName }),
+    )
+    return Object.fromEntries(
+      Stacks[0].Outputs.map((o) => [o.OutputKey, o.OutputValue]),
+    )
+  }
+
+  // The `own` web app's connector, and the Elastic IP addresses Lambda tagged
+  // with it that are on a network interface, with that interface's subnet
+  const ownConnector = async () => {
+    const { StackResources } = await cfnClient.send(
+      new DescribeStackResourcesCommand({
+        StackName: stackName,
+        LogicalResourceId: 'OwnWebFunctionNetworkConnector',
+      }),
+    )
+    const arn = StackResources[0].PhysicalResourceId.replace(/:\d+$/, '')
+    const id = /:network-connector:([^:]+)/.exec(arn)[1]
+    const { Addresses = [] } = await ec2Client.send(
+      new DescribeAddressesCommand({
+        Filters: [{ Name: 'tag:aws:lambda:networkConnectorId', Values: [id] }],
+      }),
+    )
+    const associated = Addresses.filter((a) => a.NetworkInterfaceId)
+    const { NetworkInterfaces = [] } = associated.length
+      ? await ec2Client.send(
+          new DescribeNetworkInterfacesCommand({
+            NetworkInterfaceIds: associated.map((a) => a.NetworkInterfaceId),
+          }),
+        )
+      : {}
+    const subnetOf = Object.fromEntries(
+      NetworkInterfaces.map((eni) => [eni.NetworkInterfaceId, eni.SubnetId]),
+    )
+    return {
+      arn,
+      addresses: associated.map((a) => ({
+        ip: a.PublicIp,
+        allocationId: a.AllocationId,
+        subnet: subnetOf[a.NetworkInterfaceId],
+      })),
+    }
+  }
+
+  // Every Elastic IP allocation in the account and region, tagged or not
+  const allAllocationIds = async () => {
+    const { Addresses = [] } = await ec2Client.send(
+      new DescribeAddressesCommand({}),
+    )
+    return new Set(Addresses.map((a) => a.AllocationId))
+  }
+
   beforeAll(async () => {
     setGlobalRendererSettings({
       isInteractive: false,
       logLevel: 'error',
     })
     const network = await defaultVpcNetwork(ec2Client)
+    subnetC = network.subnetIds[2]
     process.env = {
       ...originalEnv,
       SERVERLESS_PLATFORM_STAGE: 'dev',
@@ -155,6 +218,7 @@ describe('Serverless Framework Service - Web Apps in a VPC', () => {
       SERVERLESS_ACCESS_KEY: undefined,
       WEB_APPS_TEST_SUBNET_A: network.subnetIds[0],
       WEB_APPS_TEST_SUBNET_B: network.subnetIds[1],
+      WEB_APPS_TEST_OWN_SUBNET_B: network.subnetIds[1],
       WEB_APPS_TEST_SECURITY_GROUP: network.securityGroupId,
       WEB_APPS_TEST_VPC_RESOLVER: network.resolver,
     }
@@ -211,6 +275,15 @@ describe('Serverless Framework Service - Web Apps in a VPC', () => {
         'Fn::GetAtt': [connector, 'LatestVersionArn'],
       })
     }
+
+    // Only the connector of the web app that sets vpc.elasticIp gets them
+    const elasticIpOf = (connector) =>
+      Resources[connector].Properties.Configuration.VpcEgressConfiguration
+        .ElasticIpConfiguration
+    expect(elasticIpOf('OwnWebFunctionNetworkConnector')).toEqual({
+      Type: 'ServiceManaged',
+    })
+    expect(elasticIpOf('WebAppsNetworkConnector')).toBeUndefined()
   })
 
   test('Every web app answers and reaches the VPC', async () => {
@@ -235,6 +308,62 @@ describe('Serverless Framework Service - Web Apps in a VPC', () => {
       ).toEqual({ app: name, vpcResolver: true })
     }
   })
+
+  test("The web app with Elastic IPs calls out from its connector's addresses", async () => {
+    const outputs = await stackOutputs()
+    const addresses = (await ownConnector()).addresses.map((a) => a.ip)
+    expect(addresses.length).toBeGreaterThan(0)
+    const body = await pollJson(`${outputs.OwnWebFunctionUrl}/ip`, (answer) =>
+      addresses.includes(answer.ip),
+    )
+    expect(addresses).toContain(body.ip)
+  })
+
+  test('Redeploy on other subnets: the old connector version is pruned and its addresses released', async () => {
+    const subnetB = process.env.WEB_APPS_TEST_OWN_SUBNET_B
+    const oldAllocations = (await ownConnector()).addresses
+      .filter((a) => a.subnet === subnetB)
+      .map((a) => a.allocationId)
+    expect(oldAllocations.length).toBeGreaterThan(0)
+    process.env.WEB_APPS_TEST_OWN_SUBNET_B = subnetC
+    await run(['deploy'])
+
+    // Only the latest version remains; one being deleted may still show
+    const { arn } = await ownConnector()
+    const { NetworkConnectorVersions = [] } = await lambdaCoreClient.send(
+      new ListNetworkConnectorVersionsCommand({ Identifier: arn }),
+    )
+    expect(
+      NetworkConnectorVersions.filter((v) => v.State !== 'DELETING').map(
+        (v) => v.Version,
+      ),
+    ).toEqual([2])
+
+    // Lambda releases the old subnet's addresses minutes after the delete:
+    // their allocations leave the account, not only their interface
+    const deadline = Date.now() + 600_000
+    for (;;) {
+      const existing = await allAllocationIds()
+      const left = oldAllocations.filter((id) => existing.has(id))
+      if (left.length === 0) break
+      if (Date.now() > deadline) {
+        throw new Error(
+          `Allocations of ${subnetB} still exist: ${left.join(', ')}`,
+        )
+      }
+      await sleep(15_000)
+    }
+    const { addresses } = await ownConnector()
+    expect(addresses.some((a) => a.subnet === subnetB)).toBe(false)
+    expect(addresses.some((a) => a.subnet === subnetC)).toBe(true)
+
+    const outputs = await stackOutputs()
+    const ips = addresses.map((a) => a.ip)
+    const body = await pollJson(`${outputs.OwnWebFunctionUrl}/ip`, (answer) =>
+      ips.includes(answer.ip),
+    )
+    expect(ips).toContain(body.ip)
+  }, 900000)
 
   test('Remove: no stack or log groups remain', async () => {
     await run(['remove'])

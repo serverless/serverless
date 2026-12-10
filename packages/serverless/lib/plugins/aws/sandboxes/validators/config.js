@@ -64,6 +64,12 @@ export function validateSandboxes(sandboxesConfig, { throwError }) {
         )
         continue
       }
+      // Also under `configValidationMode: warn`: only `true` turns it on, so
+      // any other value would be dropped silently
+      if (c.vpc.elasticIp != null && typeof c.vpc.elasticIp !== 'boolean') {
+        throwError(`sandboxes.${name}.vpc.elasticIp must be true or false`)
+        continue
+      }
     }
     const obs = c.observability
     if (obs && typeof obs === 'object') {

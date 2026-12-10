@@ -2240,6 +2240,7 @@ sandboxes:
       securityGroupIds:
         - sg-12345678 # 1–5 ids or references
       protocol: ipv4 # ipv4 (default) or dualstack
+      elasticIp: false # optional; true sends internet traffic from Elastic IP addresses (public subnets with an internet gateway)
     iam: # each role: an ARN or intrinsic of an existing role, or settings that extend the generated role
       executionRole:
         statements:
@@ -2352,6 +2353,8 @@ webApps:
         - subnet-0f1e2d3c4b5a69788
       securityGroupIds:
         - sg-0123456789abcdef0
+      # optional, internet traffic from Elastic IP addresses, in public subnets; only with this web app's own subnetIds and securityGroupIds (default: false)
+      elasticIp: true
     # optional, KMS key for environment variable encryption (default: provider.kmsKeyArn)
     kmsKeyArn: arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab
     # optional, merged over provider.tags

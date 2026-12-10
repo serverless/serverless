@@ -12,6 +12,7 @@ import { LOG_GROUP_CLASSES } from '../../lib/naming.js'
 import { log, ServerlessError } from '@serverless/util'
 import usesDedicatedPerFunctionRole from '../lib/uses-dedicated-per-function-role.js'
 import { assertStandardFunctionTimeout } from '../lib/function-timeout.js'
+import { assertElasticIpPlacement } from '../lib/elastic-ip-placement.js'
 import { resolveExecutionRoleRef } from '../../lib/execution-role.js'
 import { warnDeprecatedRuntimes } from '../lib/runtime-deprecation.js'
 import { resolveLogLevels } from '../../lib/log-levels.js'
@@ -1538,6 +1539,10 @@ class AwsCompileFunctions {
     warnDeprecatedRuntimes({
       serverless: this.serverless,
       provider: this.provider,
+    })
+    assertElasticIpPlacement({
+      provider: this.serverless.service.provider,
+      functions: this.serverless.service.functions,
     })
     // Every function's timeout is checked before any function compiles, as
     // compiling one function can build and push its image to ECR

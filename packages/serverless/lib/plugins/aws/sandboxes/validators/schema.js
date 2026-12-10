@@ -143,6 +143,12 @@ const sandboxConfigSchema = {
           $ref: '#/definitions/awsLambdaVpcConfig/properties/securityGroupIds',
         },
         protocol: { anyOf: ['ipv4', 'dualstack'].map(caseInsensitive) },
+        elasticIp: {
+          description: `Give the sandbox's network connector a service-managed Elastic IP address in each subnet, for a known outbound IP address without a NAT gateway. The subnets need a route to an internet gateway.
+@see https://www.serverless.com/framework/docs/providers/aws/guide/sandboxes#elastic-ips
+@default false`,
+          type: 'boolean',
+        },
       },
     },
     iam: {

@@ -639,6 +639,7 @@ functions:
 - Functions with `capacityProvider` never get a VPC configuration of their own; the capacity provider sets their networking.
 - To create network interfaces, a function in a VPC needs the AWS managed policy `AWSLambdaVPCAccessExecutionRole`. The Framework attaches it to the execution roles it creates. A role you supply through `provider.iam.role` or a function's `role` isn't changed: add the policy to its `ManagedPolicyArns`.
 - A function in a VPC reaches the internet, and AWS services without a VPC endpoint, only through a NAT gateway: place the NAT gateway in a public subnet, and route internet-bound traffic from the function's private subnets to it. See [Enable internet access for VPC-connected Lambda functions](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-internet.html) and [VPC endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/create-interface-endpoint.html).
+- A function's network interfaces get only private addresses, so a function in a public subnet has no internet access, and a function's `vpc` and `provider.vpc` don't take `elasticIp`. For a fixed outbound IP address, the function's internet traffic goes through a NAT gateway and leaves from the gateway's Elastic IP. [Web apps](./web-apps.md#elastic-ips) and [sandboxes](./sandboxes.md#elastic-ips) can have Elastic IPs of their own instead.
 
 ## Environment variables
 

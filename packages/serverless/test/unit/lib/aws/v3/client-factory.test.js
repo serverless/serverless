@@ -52,6 +52,18 @@ describe('client-factory', () => {
       expect(typeof ns[`${pascalCase('getParameter')}Command`]).toBe('function')
     })
 
+    it.each([
+      'describeSubnets',
+      'describeInternetGateways',
+      'describeNetworkInterfaces',
+      'describeAddresses',
+    ])('resolves EC2 to a namespace exposing EC2Client and %s', (method) => {
+      const ns = getNamespaceForService('EC2')
+      expect(ns).toBeDefined()
+      expect(typeof ns.EC2Client).toBe('function')
+      expect(typeof ns[`${pascalCase(method)}Command`]).toBe('function')
+    })
+
     it('returns undefined for an unknown service', () => {
       expect(getNamespaceForService('NonExistentService')).toBeUndefined()
     })

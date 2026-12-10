@@ -106,7 +106,29 @@ const webAppConfigSchema = {
     iam: getEntryIamSchema('web app'),
     vpc: {
       description: `VPC configuration. Overrides provider.vpc.`,
-      $ref: '#/definitions/awsLambdaVpcConfig',
+      type: 'object',
+      // The function shape (awsLambdaVpcConfig) plus elasticIp, which only
+      // network connectors support, so provider.vpc and functions.*.vpc
+      // don't offer it
+      properties: {
+        ipv6AllowedForDualStack: {
+          $ref: '#/definitions/awsLambdaVpcConfig/properties/ipv6AllowedForDualStack',
+        },
+        securityGroupIds: {
+          $ref: '#/definitions/awsLambdaVpcConfig/properties/securityGroupIds',
+        },
+        subnetIds: {
+          $ref: '#/definitions/awsLambdaVpcConfig/properties/subnetIds',
+        },
+        elasticIp: {
+          description: `Give the web app's network connector a service-managed Elastic IP address in each subnet, for a known outbound IP address without a NAT gateway. The subnets need a route to an internet gateway.
+@see https://www.serverless.com/framework/docs/providers/aws/guide/web-apps#elastic-ips
+@default false`,
+          type: 'boolean',
+        },
+      },
+      additionalProperties: false,
+      required: ['securityGroupIds', 'subnetIds'],
     },
     kmsKeyArn: {
       description: `KMS key ARN for environment encryption.`,

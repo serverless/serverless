@@ -4,9 +4,46 @@ import getStackInfo from './get-stack-info.js'
 import getResourceCount from './get-resource-count.js'
 import getApiKeyValues from './get-api-key-values.js'
 import display from './display.js'
+import { formatOutboundIps, getOutboundIps } from './outbound-ips.js'
 import { writeText } from '@serverless/util'
 
 class AwsInfo {
+  isDeployCommand() {
+    return this.serverless.processedInput.commands.join(' ') === 'deploy'
+  }
+
+  /**
+   * The Elastic IP addresses of web apps and sandboxes, as
+   * `gatheredData.info.outboundIps` (only in a service that has a connector
+   * with Elastic IPs, so `info --json` stays as it was for every other
+   * service).
+   */
+  async gatherOutboundIps() {
+    const outboundIps = await getOutboundIps({
+      serverless: this.serverless,
+      provider: this.provider,
+      log: this.logger,
+    })
+    // After a deploy pruned every earlier version of a connector, its other
+    // addresses are being released, not used
+    const latestOnly = this.serverless.networkConnectorsWithLatestVersionOnly
+    const listed = outboundIps.map(({ earlierAddresses, ...entry }) =>
+      earlierAddresses && !latestOnly?.has(`${entry.type}:${entry.name}`)
+        ? { ...entry, earlierAddresses }
+        : entry,
+    )
+    if (listed.length) this.gatheredData.info.outboundIps = listed
+  }
+
+  displayOutboundIps() {
+    const outboundIps = this.gatheredData?.info?.outboundIps
+    if (!outboundIps?.length) return
+    this.serverless.serviceOutputs.set(
+      'outbound ips',
+      formatOutboundIps(outboundIps),
+    )
+  }
+
   constructor(serverless, options, pluginUtils) {
     this.serverless = serverless
     this.logger = pluginUtils.log
@@ -59,10 +96,21 @@ class AwsInfo {
         await this.getStackInfo()
         await this.getResourceCount()
         await this.getApiKeyValues()
+        // A deploy lists the addresses at the end, once old connector
+        // versions are pruned (before:deploy:finalize)
+        if (!this.isDeployCommand()) await this.gatherOutboundIps()
       },
       'aws:info:displayServiceInfo': async () => this.displayServiceInfo(),
       'aws:info:displayApiKeys': async () => this.displayApiKeys(),
-      'aws:info:displayEndpoints': async () => this.displayEndpoints(),
+      'aws:info:displayEndpoints': async () => {
+        await this.displayEndpoints()
+        this.displayOutboundIps()
+      },
+      'before:deploy:finalize': async () => {
+        if (!this.gatheredData) return
+        await this.gatherOutboundIps()
+        this.displayOutboundIps()
+      },
       'aws:info:displayFunctions': async () => this.displayFunctions(),
       'aws:info:displayLayers': async () => this.displayLayers(),
       'aws:info:displayAgents': async () => this.displayAgents(),

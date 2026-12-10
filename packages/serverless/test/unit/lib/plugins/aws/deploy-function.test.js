@@ -217,6 +217,38 @@ describe('AwsDeployFunction', () => {
     })
   })
 
+  describe('elasticIp placement', () => {
+    beforeEach(() => {
+      awsDeployFunction.validate = jest.fn()
+      awsDeployFunction.checkIfFunctionExists = jest.fn()
+      awsDeployFunction.deployFunction = jest.fn()
+      awsDeployFunction.options.function = 'first'
+      serverless.service.getFunction.mockImplementation(
+        (name) => serverless.service.functions[name],
+      )
+    })
+
+    it('refuses functions.<name>.vpc.elasticIp before anything is deployed', async () => {
+      serverless.service.functions.first.vpc = {
+        subnetIds: ['subnet-1'],
+        securityGroupIds: ['sg-1'],
+        elasticIp: true,
+      }
+      await expect(
+        awsDeployFunction.hooks['deploy:function:initialize'](),
+      ).rejects.toMatchObject({ code: 'ELASTIC_IP_NOT_FOR_FUNCTIONS' })
+      expect(awsDeployFunction.checkIfFunctionExists).not.toHaveBeenCalled()
+      expect(awsDeployFunction.deployFunction).not.toHaveBeenCalled()
+    })
+
+    it('refuses provider.vpc.elasticIp', async () => {
+      serverless.service.provider.vpc = { elasticIp: false }
+      await expect(
+        awsDeployFunction.hooks['deploy:function:initialize'](),
+      ).rejects.toMatchObject({ code: 'ELASTIC_IP_NOT_ON_PROVIDER_VPC' })
+    })
+  })
+
   describe('#checkFunctionTimeout()', () => {
     const prepare = (functionObj, providerTimeout) => {
       awsDeployFunction.options.function = 'first'

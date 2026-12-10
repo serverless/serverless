@@ -24,7 +24,9 @@ webApps:
     entry: src/server.js
     environment:
       APP_NAME: two
-  # Its own vpc: its own network connector
+  # Its own vpc: its own network connector, with Elastic IPs (the default
+  # VPC's subnets are public). The suite moves it to another pair of subnets
+  # to publish a second connector version.
   own:
     entry: src/server.js
     environment:
@@ -32,6 +34,7 @@ webApps:
     vpc:
       subnetIds:
         - ${env:WEB_APPS_TEST_SUBNET_A}
-        - ${env:WEB_APPS_TEST_SUBNET_B}
+        - ${env:WEB_APPS_TEST_OWN_SUBNET_B}
       securityGroupIds:
         - ${env:WEB_APPS_TEST_SECURITY_GROUP}
+      elasticIp: true

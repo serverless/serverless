@@ -99,7 +99,12 @@ describe('webApps schema', () => {
           logs: { applicationLogLevel: 'debug', systemLogLevel: 'WARN' },
           logRetentionInDays: 14,
           role: 'arn:aws:iam::123456789012:role/web',
-          vpc: { subnetIds: ['subnet-1'], securityGroupIds: ['sg-1'] },
+          vpc: {
+            subnetIds: ['subnet-1'],
+            securityGroupIds: ['sg-1'],
+            ipv6AllowedForDualStack: false,
+            elasticIp: true,
+          },
           kmsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/abc',
           tags: { team: 'web' },
           package: { patterns: ['!test/**'], artifact: 'dist/app.zip' },
@@ -108,6 +113,40 @@ describe('webApps schema', () => {
         },
       }),
     ).toBeNull()
+  })
+
+  // The schema coerces 'true' to true, as for every boolean
+  it.each([['an object', { type: 'ServiceManaged' }]])(
+    'rejects vpc.elasticIp that is %s',
+    async (_title, elasticIp) => {
+      expect(
+        await validate({
+          api: {
+            entry: 'src/server.ts',
+            vpc: {
+              subnetIds: ['subnet-1'],
+              securityGroupIds: ['sg-1'],
+              elasticIp,
+            },
+          },
+        }),
+      ).toMatch(/'webApps\.api\.vpc\.elasticIp'/)
+    },
+  )
+
+  it('rejects an unknown vpc key', async () => {
+    expect(
+      await validate({
+        api: {
+          entry: 'src/server.ts',
+          vpc: {
+            subnetIds: ['subnet-1'],
+            securityGroupIds: ['sg-1'],
+            eip: true,
+          },
+        },
+      }),
+    ).toMatch(/'webApps\.api\.vpc'/)
   })
 
   it.each(['my app', 'shop.dev', 'x'.repeat(65)])(

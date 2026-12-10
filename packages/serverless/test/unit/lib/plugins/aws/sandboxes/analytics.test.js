@@ -233,6 +233,34 @@ describe('deriveSandboxesBlock — vpc / envVarCounts / osCapabilities / tags', 
     expect(out.vpc).toBe(1)
   })
 
+  test('elasticIp counts sandboxes with vpc.elasticIp: true, dual-stack ones and own operator roles', () => {
+    const vpc = { subnetIds: ['s-1'], securityGroupIds: ['sg-1'] }
+    const out = deriveSandboxesBlock({
+      a: { artifact: './a', vpc: { ...vpc, elasticIp: true } },
+      b: {
+        artifact: './b',
+        vpc: { ...vpc, elasticIp: true, protocol: 'DualStack' },
+        iam: { operatorRole: 'arn:aws:iam::123456789012:role/op' },
+      },
+      c: { artifact: './c', vpc: { ...vpc, elasticIp: false } },
+      d: { artifact: './d', vpc },
+    })
+    expect(out.vpc).toBe(4)
+    expect(out.elasticIp).toEqual({
+      count: 2,
+      dualStack: 1,
+      existingOperatorRole: 1,
+    })
+    expect(JSON.stringify(out)).not.toContain('arn:')
+  })
+
+  test('elasticIp is absent when no sandbox turns it on', () => {
+    const out = deriveSandboxesBlock({
+      a: { artifact: './a', vpc: { subnetIds: ['s-1'], elasticIp: false } },
+    })
+    expect(out).not.toHaveProperty('elasticIp')
+  })
+
   test('envVarCounts: one ascending entry per sandbox that declares vars — never names', () => {
     const out = deriveSandboxesBlock({
       a: { artifact: './a', environment: { X: '1', Y: '2', Z: '3' } },
