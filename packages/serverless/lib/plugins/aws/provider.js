@@ -29,9 +29,9 @@ import {
 const { ALB_LISTENER_REGEXP } = albValidate
 
 const isLambdaArn = RegExp.prototype.test.bind(/^arn:[^:]+:lambda:/)
-const isEcrUri = RegExp.prototype.test.bind(
-  /^\d+\.dkr\.ecr\.[a-z0-9-]+..amazonaws.com\/([^@]+)|([^@:]+@sha256:[a-f0-9]{64})$/,
-)
+const ecrImageUriPattern =
+  /^(?:\d+\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?\/[^@]+|[^@:]+@sha256:[a-f0-9]{64})$/
+export const isEcrUri = RegExp.prototype.test.bind(ecrImageUriPattern)
 
 function caseInsensitive(str) {
   return { type: 'string', regexp: new RegExp(`^${str}$`, 'i').toString() }
@@ -1475,8 +1475,7 @@ tags:
           ecrImageUri: {
             description: `ECR container image URI.`,
             type: 'string',
-            pattern:
-              '^\\d+\\.dkr\\.ecr\\.[a-z0-9-]+..amazonaws.com\\/([^@]+)|([^@:]+@sha256:[a-f0-9]{64})$',
+            pattern: ecrImageUriPattern.source,
           },
           filterPatterns: {
             description: `Event filter pattern for SQS, DynamoDB Streams, Kinesis.`,
