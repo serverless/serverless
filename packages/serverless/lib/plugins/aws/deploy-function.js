@@ -8,6 +8,7 @@ import {
   assertStandardFunctionTimeout,
   STANDARD_MAX_TIMEOUT,
 } from './package/lib/function-timeout.js'
+import { assertElasticIpPlacement } from './package/lib/elastic-ip-placement.js'
 import filesize from '../../utils/filesize.js'
 import ServerlessError from '../../serverless-error.js'
 import {
@@ -52,6 +53,16 @@ class AwsDeployFunction {
       'deploy:function:initialize': async () => {
         this.logger.debug('validating')
         await this.validate()
+        // The schema accepts elasticIp here only so that this error is the one
+        // message shown; a full deploy raises it when compiling functions
+        assertElasticIpPlacement({
+          provider: this.serverless.service.provider,
+          functions: {
+            [this.options.function]: this.serverless.service.getFunction(
+              this.options.function,
+            ),
+          },
+        })
         this.logger.debug('checking if function exists')
         await this.checkIfFunctionExists()
         this.logger.debug('checking if function changed')

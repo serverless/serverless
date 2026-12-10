@@ -219,6 +219,14 @@ describe('defineSandboxesSchema', () => {
     expect(perFilter.properties.evaluationPeriods.type).toBe('number')
   })
 
+  test('per-sandbox schema vpc takes elasticIp as a boolean', () => {
+    defineSandboxesSchema(mockServerless)
+    const s = capturedSandboxesSchema.additionalProperties
+    expect(s.properties.vpc.properties.elasticIp).toMatchObject({
+      type: 'boolean',
+    })
+  })
+
   test('per-sandbox schema vpc rejects unknown keys', () => {
     defineSandboxesSchema(mockServerless)
     const s = capturedSandboxesSchema.additionalProperties

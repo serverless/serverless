@@ -276,13 +276,40 @@ sandboxes:
 
 `subnetIds` (1 to 16) and `securityGroupIds` (1 to 5) take the same value shapes as a function's `vpc`: lists of IDs or CloudFormation references, or one expression that yields the list (`!Split`, `!FindInMap`). `protocol` is `ipv4` (default) or `dualstack`. The image build always uses `INTERNET_EGRESS`, whatever `vpc` says. `serverless invoke --sandbox` attaches the connector to the instances it launches; your own launch calls pass the `<Name>ConnectorArn` stack output as an egress connector.
 
+Traffic to the internet through `vpc` needs a route to a NAT gateway in the subnets, or public subnets with [Elastic IPs](#elastic-ips).
+
+## Elastic IPs
+
+A sandbox with Elastic IPs sends its instances' outbound internet traffic from public IPv4 addresses that belong to your account, so services that allow only listed IP addresses accept its requests, without a NAT gateway. Set `elasticIp: true` in the sandbox's `vpc`, with public subnets:
+
+```yaml
+sandboxes:
+  agent:
+    artifact: ./app
+    vpc:
+      subnetIds:
+        - subnet-0a1b2c3d4e5f60718 # public subnets: a route to an internet gateway
+        - subnet-0f1e2d3c4b5a69788
+      securityGroupIds:
+        - sg-0123456789abcdef0
+      elasticIp: true
+```
+
+Lambda gives each network interface of the sandbox's network connector a service-managed Elastic IP address, and instances launched with the connector reach the internet from those addresses. The deploy output and `serverless info` list them under `outbound ips` (`info.outboundIps` in `serverless info --json`, with `"type": "sandbox"`); allow every listed address.
+
+- **Public subnets**: the VPC needs an attached internet gateway, and each subnet a `0.0.0.0/0` route to it. `serverless deploy` checks for the gateway before it updates the stack, and stops if there is none; it doesn't check routes. If VPC Block Public Access is on in the Region, the subnets need a bidirectional exclusion ([VPC Block Public Access](https://docs.aws.amazon.com/vpc/latest/userguide/security-vpc-bpa.html)).
+- **Operator role**: the generated role gets `ec2:AllocateAddress` and `ec2:AssociateAddress`, limited to the connector's addresses and network interfaces. An existing role in `iam.operatorRole` needs them too ([Elastic IP prerequisites](https://docs.aws.amazon.com/lambda/latest/dg/microvms-networking.html#microvms-networking-connectors-elastic-ip)); without them, the connector fails to create.
+- **When the addresses change**: an address stays the same for the life of its network interface. A deploy that changes the sandbox's `vpc` or `tags` can publish a new connector version, used by instances launched after the deploy. It gets new interfaces and new addresses, except where a version that still exists has the same subnets and security groups: those versions share interfaces and addresses. Instances that were already running keep the addresses of the version they started with, and `outbound ips` names those after the latest version's (`earlier connector versions still use …`). Check `outbound ips` after such a deploy. To give partners one range that survives these changes, have Lambda take the addresses from your own IPAM pool ([IPAM for connectors](https://docs.aws.amazon.com/lambda/latest/dg/microvms-networking.html#microvms-networking-connectors-ipam)).
+- **Old versions**: after every deploy that updates the stack, and on `serverless prune`, the Framework deletes the connector versions no instance of the sandbox may still use, releasing their addresses. An instance that is pending, running or suspended keeps the version it was launched with, with a warning; when an instance was launched with the unqualified connector ARN, the Framework keeps every version that may have been the latest at its launch, with 15 minutes of margin.
+- **Cost**: each address is billed per hour as a public IPv4 address while its network interface exists, also with no instance running ([Amazon VPC pricing](https://aws.amazon.com/vpc/pricing/)). A deploy that removes `elasticIp` releases the addresses once it has deleted the connector's earlier versions, which a running MicroVM can delay ([Network connector versions](./prune.md#network-connector-versions)); `outbound ips` lists addresses only while `elasticIp` is on. `serverless remove` releases them.
+
 ## IAM roles for sandboxes
 
 The Framework creates these roles for each sandbox:
 
 - **Build role** (`<Name>ImageBuildRole`), used by Lambda to build the image: `s3:GetObject` on the deployment bucket and on the bucket of an `s3://` artifact, and `logs:CreateLogGroup`, `logs:CreateLogStream` and `logs:PutLogEvents` on the sandbox's log group.
 - **Execution role** (`<Name>ExecutionRole`), assumed by running instances: the same three `logs:*` actions on the log group, and no others, so add the permissions your code needs.
-- **Connector operator role** (`<Name>ConnectorOperatorRole`, with `vpc` only), assumed by `network-connectors.lambda.amazonaws.com`: `ec2:CreateNetworkInterface` on network interfaces, subnets and security groups of the deploying account, and `ec2:CreateTags` on network interfaces it manages.
+- **Connector operator role** (`<Name>ConnectorOperatorRole`, with `vpc` only), assumed by `network-connectors.lambda.amazonaws.com`: `ec2:CreateNetworkInterface` on network interfaces, subnets and security groups of the deploying account, and `ec2:CreateTags` on network interfaces it manages. With [Elastic IPs](#elastic-ips), also `ec2:AllocateAddress` and `ec2:AssociateAddress` for the connector's addresses and network interfaces.
 
 The build and execution roles trust `lambda.amazonaws.com` with an `aws:SourceAccount` condition.
 
@@ -342,7 +369,7 @@ sandboxes:
         Fn::ImportValue: SharedExecutionRoleArn
 ```
 
-An existing operator role must trust `network-connectors.lambda.amazonaws.com` without an `aws:SourceAccount` condition, which that service doesn't present. `iam.operatorRole` applies only with `vpc`.
+An existing operator role must trust `network-connectors.lambda.amazonaws.com` (the principal of the generated role) or `lambda.amazonaws.com`, without an `aws:SourceAccount` condition, which Lambda doesn't present when it assumes the role. With `elasticIp`, it also needs `ec2:AllocateAddress` and `ec2:AssociateAddress` ([Elastic IPs](#elastic-ips)). `iam.operatorRole` applies only with `vpc`.
 
 ## Invoking a sandbox
 
@@ -530,6 +557,7 @@ Sandboxes are defined under the top-level `sandboxes` key, one entry per sandbox
 | `osCapabilities`                                         | list                | `[]`                                                                                                                                                        | Additional OS capabilities; `all` (case-insensitive) is the accepted value.                                                                                                                   |
 | `hooks`                                                  | map                 | none                                                                                                                                                        | `port` (1–65535, default `9000`) and `ready`, `validate`, `run`, `resume`, `suspend`, `terminate`, each `true` or `{ timeout: <seconds> }`. See [Lifecycle hooks](#lifecycle-hooks).          |
 | `vpc`                                                    | map                 | none                                                                                                                                                        | `subnetIds` and `securityGroupIds` (both required), and `protocol`: `ipv4` (default) or `dualstack`. See [Connect a sandbox to your VPC](#connect-a-sandbox-to-your-vpc).                     |
+| `vpc.elasticIp`                                          | boolean             | `false`                                                                                                                                                     | Outbound internet traffic from Elastic IP addresses, in public subnets. See [Elastic IPs](#elastic-ips).                                                                                      |
 | `iam.buildRole`, `iam.executionRole`, `iam.operatorRole` | map or ARN          | generated roles                                                                                                                                             | `statements`, `managedPolicies` and `permissionsBoundary` to extend a generated role, or an ARN or intrinsic to use an existing one. See [IAM roles for sandboxes](#iam-roles-for-sandboxes). |
 | `observability`                                          | boolean or map      | `true`                                                                                                                                                      | `false` turns off metrics, alarms and the dashboard section. See [Logs and monitoring](#logs-and-monitoring).                                                                                 |
 | `observability.logs.enabled`                             | boolean             | `true`                                                                                                                                                      | `false` turns off logging and everything that reads the log group.                                                                                                                            |
@@ -604,7 +632,15 @@ Grant the listed actions to the identity running `serverless invoke --sandbox`, 
 
 ### `unable to assume the provided NetworkConnectorOperatorRole`
 
-The operator role doesn't trust `network-connectors.lambda.amazonaws.com`, or its trust policy has an `aws:SourceAccount` condition. Fix the existing role's trust policy, or remove `iam.operatorRole` to use the generated role.
+The operator role trusts neither `network-connectors.lambda.amazonaws.com` nor `lambda.amazonaws.com`, or its trust policy has an `aws:SourceAccount` condition. Fix the existing role's trust policy, or remove `iam.operatorRole` to use the generated role.
+
+### `sandboxes.<name>.vpc.elasticIp needs an internet gateway attached to vpc-...`
+
+```text
+sandboxes.agent.vpc.elasticIp needs an internet gateway attached to vpc-0123456789abcdef0, the VPC of its subnets, and a route to it from each subnet. Attach one, or remove elasticIp.
+```
+
+The VPC of the listed subnets has no attached internet gateway (code `ELASTIC_IP_NO_INTERNET_GATEWAY`), so Lambda can't create the connector's Elastic IPs. Attach an internet gateway and add a `0.0.0.0/0` route to it in the subnets' route tables, or use other subnets. When the deploy couldn't run the check (no `ec2:DescribeInternetGateways`, or subnets given as references), it fails when the connector does, with Lambda's reason after `Lambda reports:` and the same advice.
 
 ### `Port 9100 is already in use for the local MicroVMs API...`
 
@@ -618,5 +654,6 @@ Another `serverless dev --sandbox` session or another program uses the port. Sto
 
 - [Web Apps](./web-apps.md): HTTP servers as AWS Lambda Web Functions.
 - [Prune](./prune.md#sandbox-image-versions): image version cleanup.
+- [Web Apps Elastic IPs](./web-apps.md#elastic-ips): the same setting for web apps.
 - [`serverless invoke`](../cli-reference/invoke.md) and [`serverless logs`](../cli-reference/logs.md): the `--sandbox` options.
 - [`serverless dev`](../cli-reference/dev.md): the Dev Mode command.

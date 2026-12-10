@@ -77,6 +77,23 @@ describe('validateSandboxes', () => {
       ),
     ).toThrow(/securityGroup/i)
   })
+  test('vpc.elasticIp that is not a boolean → error', () => {
+    expect(() =>
+      validateSandboxes(
+        {
+          a: {
+            artifact: './x',
+            vpc: {
+              subnetIds: ['subnet-aaa'],
+              securityGroupIds: ['sg-111'],
+              elasticIp: { type: 'ServiceManaged' },
+            },
+          },
+        },
+        { throwError: err() },
+      ),
+    ).toThrow('sandboxes.a.vpc.elasticIp must be true or false')
+  })
   test('vpc with empty securityGroupIds array → error', () => {
     expect(() =>
       validateSandboxes(

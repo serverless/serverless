@@ -122,6 +122,32 @@ const buildIam = (cfgs) => {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+// Sandboxes with `vpc.elasticIp: true`, and among them the ones whose
+// connector is dual-stack, and the ones that bring their own operator role
+// (which must allow the Elastic IP actions itself).
+const buildElasticIp = (cfgs) => {
+  const on = cfgs.filter((c) => isObj(c.vpc) && c.vpc.elasticIp === true)
+  if (on.length === 0) return undefined
+  const out = { count: on.length }
+  addIfPositive(
+    out,
+    'dualStack',
+    on.filter(
+      (c) =>
+        typeof c.vpc.protocol === 'string' &&
+        c.vpc.protocol.toLowerCase() === 'dualstack',
+    ).length,
+  )
+  addIfPositive(
+    out,
+    'existingOperatorRole',
+    on.filter(
+      (c) => isObj(c.iam) && classifyRole(c.iam.operatorRole) === 'existing',
+    ).length,
+  )
+  return out
+}
+
 // Reports RAW config presence (explicit-only), mirroring — not calling — the
 // interpretation in compilers/observability.js resolveObservability. The
 // anti-drift test in analytics.test.js pins the two together.
@@ -247,6 +273,9 @@ const deriveSandboxesBlock = (sandboxesConfig) => {
     if (iam) block.iam = iam
 
     addIfPositive(block, 'vpc', cfgs.filter((c) => isObj(c.vpc)).length)
+
+    const elasticIp = buildElasticIp(cfgs)
+    if (elasticIp) block.elasticIp = elasticIp
 
     const observability = buildObservability(cfgs)
     if (observability) block.observability = observability

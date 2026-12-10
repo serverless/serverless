@@ -8,6 +8,10 @@ import {
 } from '../../lib/network-connector.js'
 import { getStageScopedName } from '../../lib/resource-naming.js'
 import {
+  SHARED_WEB_APPS_CONNECTOR_LOGICAL_ID,
+  isVpcConfigured,
+} from '../../lib/service-connectors.js'
+import {
   compileWebFunction,
   getWebAppFunctionName,
   getWebAppLogicalIds,
@@ -20,21 +24,8 @@ import { compileWebAppDomains, listWebAppDomains } from '../compilers/domain.js'
 
 /** The connector shared by every web app that inherits `provider.vpc`. */
 const SHARED_CONNECTOR_LOGICAL_IDS = {
-  networkConnector: 'WebAppsNetworkConnector',
+  networkConnector: SHARED_WEB_APPS_CONNECTOR_LOGICAL_ID,
   networkConnectorOperatorRole: 'WebAppsNetworkConnectorOperatorRole',
-}
-
-/**
- * Whether a `vpc` (the function shape) puts the compute in a VPC: it names
- * subnets or security groups. An empty object counts as unset, because the
- * functions compiler sets an unset `provider.vpc` to `{}` before web apps
- * compile.
- *
- * @param {object} [vpc]
- * @returns {boolean}
- */
-function isVpcConfigured(vpc) {
-  return Boolean(vpc?.subnetIds || vpc?.securityGroupIds)
 }
 
 /**
@@ -46,6 +37,9 @@ function isVpcConfigured(vpc) {
  * @param {object} params
  * @param {object} params.vpc - `securityGroupIds`, `subnetIds`,
  *   `ipv6AllowedForDualStack`
+ * @param {boolean} [params.elasticIp] - Elastic IPs on the connector: only a
+ *   web app's own `vpc.elasticIp`, never inherited; the shared `provider.vpc`
+ *   connector never has them
  * @param {boolean} [params.inheritedIpv6AllowedForDualStack] - the provider's
  *   flag, used when `vpc` does not set one (as for functions)
  * @param {string} params.physicalName - the connector's `Name`
@@ -54,6 +48,7 @@ function isVpcConfigured(vpc) {
  */
 function compileVpcEgress({
   vpc,
+  elasticIp = false,
   inheritedIpv6AllowedForDualStack,
   physicalName,
   logicalIds,
@@ -64,6 +59,7 @@ function compileVpcEgress({
   return {
     [roleId]: generateOperatorRole({
       policyName: 'web-apps-network-connector-policy',
+      elasticIp,
     }),
     [logicalIds.networkConnector]: compileNetworkConnector({
       physicalName,
@@ -71,6 +67,7 @@ function compileVpcEgress({
         subnetIds: vpc.subnetIds,
         securityGroupIds: vpc.securityGroupIds,
         protocol: ipv6AllowedForDualStack === true ? 'dualstack' : 'ipv4',
+        elasticIp,
       },
       operatorRoleArn: { 'Fn::GetAtt': [roleId, 'Arn'] },
       computeResourceType: 'WebFunction',
@@ -151,6 +148,7 @@ export function compileWebApps({
         template.Resources,
         compileVpcEgress({
           vpc: webApp.vpc,
+          elasticIp: webApp.vpc.elasticIp === true,
           inheritedIpv6AllowedForDualStack:
             providerConfig.vpc?.ipv6AllowedForDualStack,
           physicalName: getStageScopedName(

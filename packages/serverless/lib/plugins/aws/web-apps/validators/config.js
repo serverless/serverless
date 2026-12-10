@@ -172,6 +172,13 @@ const VALUE_TYPE_RULES = [
     message: 'must be an object with securityGroupIds and subnetIds.',
   },
   {
+    field: 'vpc.elasticIp',
+    get: (webApp) =>
+      isPlainObject(webApp.vpc) ? webApp.vpc.elasticIp : undefined,
+    isValid: (elasticIp) => typeof elasticIp === 'boolean',
+    message: 'must be true or false.',
+  },
+  {
     field: 'package',
     isValid: isPlainObject,
     message: 'must be an object with patterns or artifact.',
@@ -436,6 +443,20 @@ function validateEnvironment(name, webApp, providerEnvironment) {
  *   serverless-iam-roles-per-function plugin is loaded
  * @returns {string[]}
  */
+/**
+ * `vpc.elasticIp` needs the web app's own connector: without its own subnets
+ * and security groups the web app shares the `provider.vpc` connector, which
+ * never gets Elastic IPs, so the key would do nothing.
+ */
+function validateElasticIp(name, webApp) {
+  const vpc = webApp.vpc
+  if (!isPlainObject(vpc) || vpc.elasticIp !== true) return []
+  if (vpc.subnetIds && vpc.securityGroupIds) return []
+  return [
+    `webApps.${name}.vpc.elasticIp needs securityGroupIds and subnetIds in webApps.${name}.vpc: Elastic IPs go on a network connector of the web app's own, not the one it would share through provider.vpc. List public subnets with a route to an internet gateway.`,
+  ]
+}
+
 export function validateWebApps({
   webApps,
   functions,
@@ -542,6 +563,7 @@ export function validateWebApps({
     }
 
     messages.push(...validateLiteralValues(name, webApp))
+    messages.push(...validateElasticIp(name, webApp))
     messages.push(...validateEnumValues(name, webApp))
     if (webApp.environment == null || isPlainObject(webApp.environment)) {
       messages.push(...validateEnvironment(name, webApp, provider.environment))

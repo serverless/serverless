@@ -104,6 +104,29 @@ describe('compileNetworkConnector', () => {
     expect(r.Properties.OperatorRole).toEqual(operatorRoleArn)
   })
 
+  test('elasticIp: true adds service-managed Elastic IPs', () => {
+    const r = compile({
+      subnetIds: ['subnet-1'],
+      securityGroupIds: ['sg-1'],
+      elasticIp: true,
+    })
+    expect(egressOf(r).ElasticIpConfiguration).toEqual({
+      Type: 'ServiceManaged',
+    })
+  })
+
+  test.each([false, undefined])(
+    'elasticIp: %s emits no ElasticIpConfiguration',
+    (elasticIp) => {
+      const r = compile({
+        subnetIds: ['subnet-1'],
+        securityGroupIds: ['sg-1'],
+        elasticIp,
+      })
+      expect(egressOf(r)).not.toHaveProperty('ElasticIpConfiguration')
+    },
+  )
+
   test('Name is the physicalName', () => {
     const r = compile({ subnetIds: ['subnet-1'], securityGroupIds: ['sg-1'] })
     expect(r.Properties.Name).toBe('svc-runner-dev')
@@ -180,6 +203,65 @@ describe('generateOperatorRole', () => {
     )
     expect(stmt.Resource).not.toBe('*')
     expect(stmt.Resource['Fn::Sub']).toContain('network-interface/*')
+  })
+
+  describe('with elasticIp', () => {
+    const eipStatements = (r) =>
+      statements(r).filter((s) =>
+        [
+          'AllocateEIP',
+          'AssociateConnectorEIP',
+          'ManageEIPOnConnectorENI',
+        ].includes(s.Sid),
+      )
+    const sub = (path) => ({
+      'Fn::Sub': `arn:\${AWS::Partition}:ec2:\${AWS::Region}:\${AWS::AccountId}:${path}`,
+    })
+
+    test('adds no Elastic IP permission by default or when false', () => {
+      expect(eipStatements(role())).toEqual([])
+      expect(
+        eipStatements(
+          generateOperatorRole({ policyName: 'x', elasticIp: false }),
+        ),
+      ).toEqual([])
+    })
+
+    test('adds the three AWS-documented statements, scoped to the stack account and Region', () => {
+      const r = generateOperatorRole({ policyName: 'x', elasticIp: true })
+      expect(statements(r)).toHaveLength(5)
+      expect(eipStatements(r)).toEqual([
+        {
+          Sid: 'AllocateEIP',
+          Effect: 'Allow',
+          Action: 'ec2:AllocateAddress',
+          Resource: sub('elastic-ip/*'),
+        },
+        {
+          Sid: 'AssociateConnectorEIP',
+          Effect: 'Allow',
+          Action: 'ec2:AssociateAddress',
+          Resource: sub('elastic-ip/*'),
+          Condition: {
+            StringLike: {
+              'aws:ResourceTag/aws:lambda:networkConnectorId': 'nc-*',
+            },
+          },
+        },
+        {
+          Sid: 'ManageEIPOnConnectorENI',
+          Effect: 'Allow',
+          Action: ['ec2:AllocateAddress', 'ec2:AssociateAddress'],
+          Resource: sub('network-interface/*'),
+          Condition: {
+            StringEquals: {
+              'ec2:ManagedResourceOperator':
+                'network-connectors.lambda.amazonaws.com',
+            },
+          },
+        },
+      ])
+    })
   })
 
   test('returns a fresh object on every call', () => {

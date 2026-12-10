@@ -569,6 +569,24 @@ describe('validateWebApps', () => {
         'webApps.api.vpc must be an object with securityGroupIds and subnetIds.',
       ],
       [
+        {
+          vpc: {
+            securityGroupIds: ['sg-1'],
+            subnetIds: ['subnet-1'],
+            elasticIp: 'true',
+          },
+        },
+        'webApps.api.vpc.elasticIp must be true or false.',
+      ],
+      [
+        { vpc: { elasticIp: true } },
+        "webApps.api.vpc.elasticIp needs securityGroupIds and subnetIds in webApps.api.vpc: Elastic IPs go on a network connector of the web app's own, not the one it would share through provider.vpc. List public subnets with a route to an internet gateway.",
+      ],
+      [
+        { vpc: { subnetIds: ['subnet-1'], elasticIp: true } },
+        "webApps.api.vpc.elasticIp needs securityGroupIds and subnetIds in webApps.api.vpc: Elastic IPs go on a network connector of the web app's own, not the one it would share through provider.vpc. List public subnets with a route to an internet gateway.",
+      ],
+      [
         { package: 'src/**' },
         'webApps.api.package must be an object with patterns or artifact.',
       ],

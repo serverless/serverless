@@ -12,7 +12,12 @@ const SDK = { sdkVersion: 3 }
 
 // MicroVM states that still depend on the image version they started from;
 // a suspended MicroVM resumes from that version's snapshot.
-const IN_USE_STATES = new Set(['PENDING', 'RUNNING', 'SUSPENDING', 'SUSPENDED'])
+export const IN_USE_STATES = new Set([
+  'PENDING',
+  'RUNNING',
+  'SUSPENDING',
+  'SUSPENDED',
+])
 
 // Version states that are still building (a concurrent deploy).
 const BUILDING_STATES = new Set(['PENDING', 'IN_PROGRESS'])

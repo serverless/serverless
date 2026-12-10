@@ -257,6 +257,84 @@ describe('compileWebApps VPC egress', () => {
     }
   })
 
+  describe('elasticIp', () => {
+    const eipSids = (role) =>
+      role.Properties.Policies[0].PolicyDocument.Statement.map(
+        (s) => s.Sid,
+      ).filter(Boolean)
+
+    it("gives a web app's own connector Elastic IPs and its role the permissions", () => {
+      const resources = compile({
+        webApps: {
+          api: {
+            entry: 'src/api.ts',
+            vpc: {
+              securityGroupIds: ['sg-api'],
+              subnetIds: ['subnet-api-a'],
+              elasticIp: true,
+            },
+          },
+        },
+      })
+      expect(
+        resources.ApiWebFunctionNetworkConnector.Properties.Configuration
+          .VpcEgressConfiguration.ElasticIpConfiguration,
+      ).toEqual({ Type: 'ServiceManaged' })
+      expect(
+        eipSids(resources.ApiWebFunctionNetworkConnectorOperatorRole),
+      ).toEqual([
+        'AllocateEIP',
+        'AssociateConnectorEIP',
+        'ManageEIPOnConnectorENI',
+      ])
+    })
+
+    it('leaves the shared provider.vpc connector and other web apps without Elastic IPs', () => {
+      const resources = compile({
+        webApps: {
+          api: {
+            entry: 'src/api.ts',
+            vpc: {
+              securityGroupIds: ['sg-api'],
+              subnetIds: ['subnet-api-a'],
+              elasticIp: true,
+            },
+          },
+          site: { entry: 'src/site.ts' },
+          admin: {
+            entry: 'src/admin.ts',
+            vpc: {
+              securityGroupIds: ['sg-admin'],
+              subnetIds: ['subnet-admin'],
+            },
+          },
+        },
+        // In warn mode an unknown provider.vpc key reaches the compiler
+        providerConfig: { vpc: { ...providerVpc, elasticIp: true } },
+      })
+      for (const id of [
+        'WebAppsNetworkConnector',
+        'AdminWebFunctionNetworkConnector',
+      ]) {
+        expect(
+          resources[id].Properties.Configuration.VpcEgressConfiguration,
+        ).not.toHaveProperty('ElasticIpConfiguration')
+        expect(eipSids(resources[`${id}OperatorRole`])).toEqual([])
+      }
+    })
+
+    it('compiles the same template for elasticIp: false as for no key', () => {
+      const vpc = { securityGroupIds: ['sg-api'], subnetIds: ['subnet-api-a'] }
+      expect(
+        compile({
+          webApps: {
+            api: { entry: 'src/api.ts', vpc: { ...vpc, elasticIp: false } },
+          },
+        }),
+      ).toEqual(compile({ webApps: { api: { entry: 'src/api.ts', vpc } } }))
+    })
+  })
+
   it('never attaches the VPC access managed policy', () => {
     const resources = compile({
       webApps: { api: { entry: 'src/api.ts' } },

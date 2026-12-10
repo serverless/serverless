@@ -288,6 +288,7 @@ export async function orchestrate({
         template.Resources[operatorRoleLogicalId] = withCustomizations(
           generateOperatorRole({
             policyName: 'sandboxes-network-connector-policy',
+            elasticIp: cfg.vpc.elasticIp === true,
           }),
           operatorRoleCfg,
         )

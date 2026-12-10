@@ -18,7 +18,10 @@ function normalizeProtocol(protocol) {
  *
  * @param {object} params
  * @param {string} params.physicalName - The connector's `Name`
- * @param {object} params.vpcCfg - VPC configuration: { subnetIds, securityGroupIds, protocol }
+ * @param {object} params.vpcCfg - VPC configuration: { subnetIds,
+ *   securityGroupIds, protocol, elasticIp }. `elasticIp: true` gives each of
+ *   the connector's network interfaces a service-managed Elastic IP; `false`
+ *   and unset emit nothing, so turning it off publishes no extra version.
  * @param {string|object} params.operatorRoleArn - Operator role ARN or intrinsic
  * @param {'MicroVm'|'WebFunction'} params.computeResourceType - What the connector serves
  * @returns {object} CloudFormation AWS::Lambda::NetworkConnector resource object
@@ -39,6 +42,9 @@ export function compileNetworkConnector({
           SecurityGroupIds: vpcCfg.securityGroupIds,
           NetworkProtocol: normalizeProtocol(vpcCfg.protocol),
           AssociatedComputeResourceTypes: [computeResourceType],
+          ...(vpcCfg.elasticIp === true && {
+            ElasticIpConfiguration: { Type: 'ServiceManaged' },
+          }),
         },
       },
       OperatorRole: operatorRoleArn,
@@ -49,9 +55,8 @@ export function compileNetworkConnector({
 /**
  * Generate the operator IAM role for an AWS::Lambda::NetworkConnector.
  *
- * The trust principal MUST be 'network-connectors.lambda.amazonaws.com' —
- * 'lambda.amazonaws.com' is rejected with "unable to assume the provided
- * NetworkConnectorOperatorRole" at deployment time.
+ * The trust principal is 'network-connectors.lambda.amazonaws.com', the
+ * service that assumes the role.
  *
  * NOTE: do NOT add an `aws:SourceAccount` condition here. Unlike the build and
  * execution roles (principal lambda.amazonaws.com), the network-connectors
@@ -62,12 +67,16 @@ export function compileNetworkConnector({
  * Permissions:
  *   - ec2:CreateNetworkInterface on network-interface / subnet / security-group ARNs
  *   - ec2:CreateTags with ec2:ManagedResourceOperator StringEquals condition
+ *   - with `elasticIp`: the three statements AWS documents for service-managed
+ *     Elastic IPs (allocate, associate to the connector's network
+ *     interfaces), scoped to the stack's account and Region
  *
  * @param {object} params
  * @param {string} params.policyName - Name of the role's single inline policy
+ * @param {boolean} [params.elasticIp] - Whether the connector uses Elastic IPs
  * @returns {object} CloudFormation AWS::IAM::Role resource object
  */
-export function generateOperatorRole({ policyName }) {
+export function generateOperatorRole({ policyName, elasticIp = false }) {
   return {
     Type: 'AWS::IAM::Role',
     Properties: {
@@ -124,10 +133,55 @@ export function generateOperatorRole({ policyName }) {
                   },
                 },
               },
+              ...(elasticIp ? elasticIpStatements() : []),
             ],
           },
         },
       ],
     },
   }
+}
+
+const ec2Arn = (resource) => ({
+  'Fn::Sub': `arn:\${AWS::Partition}:ec2:\${AWS::Region}:\${AWS::AccountId}:${resource}`,
+})
+
+/**
+ * The operator role statements for service-managed Elastic IPs, as AWS
+ * documents them, narrowed from any account and Region to the stack's own.
+ *
+ * @returns {object[]}
+ */
+function elasticIpStatements() {
+  return [
+    {
+      Sid: 'AllocateEIP',
+      Effect: 'Allow',
+      Action: 'ec2:AllocateAddress',
+      Resource: ec2Arn('elastic-ip/*'),
+    },
+    {
+      Sid: 'AssociateConnectorEIP',
+      Effect: 'Allow',
+      Action: 'ec2:AssociateAddress',
+      Resource: ec2Arn('elastic-ip/*'),
+      Condition: {
+        StringLike: {
+          'aws:ResourceTag/aws:lambda:networkConnectorId': 'nc-*',
+        },
+      },
+    },
+    {
+      Sid: 'ManageEIPOnConnectorENI',
+      Effect: 'Allow',
+      Action: ['ec2:AllocateAddress', 'ec2:AssociateAddress'],
+      Resource: ec2Arn('network-interface/*'),
+      Condition: {
+        StringEquals: {
+          'ec2:ManagedResourceOperator':
+            'network-connectors.lambda.amazonaws.com',
+        },
+      },
+    },
+  ]
 }

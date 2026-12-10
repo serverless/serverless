@@ -161,6 +161,24 @@ describe('buildWebAppsAnalytics', () => {
     ).toBeUndefined()
   })
 
+  test('elasticIp counts web apps whose own vpc turns it on, and the dual-stack ones', () => {
+    const vpc = { securityGroupIds: ['sg-1'], subnetIds: ['subnet-1'] }
+    const { webApps } = buildWebAppsAnalytics({
+      provider: { vpc: { ...vpc, ipv6AllowedForDualStack: true } },
+      webApps: {
+        a: { entry: 'a.js', vpc: { ...vpc, elasticIp: true } },
+        b: {
+          entry: 'b.js',
+          vpc: { ...vpc, elasticIp: true, ipv6AllowedForDualStack: false },
+        },
+        c: { entry: 'c.js', vpc: { ...vpc, elasticIp: false } },
+        d: { entry: 'd.js' },
+      },
+    })
+    expect(webApps.elasticIp).toEqual({ count: 2, dualStack: 1 })
+    expect(webApps.explicit.vpc).toBe(3)
+  })
+
   test('a malformed entry counts toward count and nothing else', () => {
     expect(
       buildWebAppsAnalytics({ webApps: { a: null, b: { entry: 42 } } }),

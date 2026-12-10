@@ -37,7 +37,7 @@ serverless prune --number 3
 | `--number`           | `-n`  | number    |                                               | Yes      | Number of versions to keep besides `$LATEST`, aliased versions and a sandbox's live version.                         |
 | `--function`         | `-f`  | string    | All functions                                 | No       | Prune only this function, as named under `functions`. Sandboxes are left alone.                                      |
 | `--layer`            | `-l`  | string    |                                               | No       | Prune only this layer, as named under `layers`. Without `--includeLayers`, ignored when `--function` is set.         |
-| `--sandbox`          |       | string    |                                               | No       | Prune only this sandbox's image versions, as named under `sandboxes`.                                                |
+| `--sandbox`          |       | string    |                                               | No       | Prune only this sandbox's image and connector versions, as named under `sandboxes`.                                  |
 | `--includeLayers`    | `-i`  | boolean   | `false`                                       | No       | Also prune layer versions. See [What serverless prune deletes](#what-serverless-prune-deletes) for each combination. |
 | `--includeArtifacts` | `-a`  | boolean   | `custom.prune.includeArtifacts`, else `false` | No       | Also delete unused deployment artifacts. See [Deployment artifacts](#deployment-artifacts). Skipped on scoped runs.  |
 | `--dryRun`           | `-d`  | boolean   | `false`                                       | No       | Delete nothing. With `--verbose`, list what would be deleted.                                                        |
@@ -53,24 +53,28 @@ The command also accepts the options every command takes: `--param="key=value"` 
 
 `serverless prune` chooses what to prune from the scope options:
 
-| Options                                       | Pruned                                                                              |
-| --------------------------------------------- | ----------------------------------------------------------------------------------- |
-| None                                          | Every function, and every sandbox's image versions.                                 |
-| `--includeLayers`                             | Every function and every layer, and every sandbox's image versions.                 |
-| `--function`                                  | That function.                                                                      |
-| `--function` with `--includeLayers`           | That function and every layer.                                                      |
-| `--layer`                                     | That layer.                                                                         |
-| `--layer` with `--includeLayers`              | That layer and every function.                                                      |
-| `--function` with `--layer`                   | That function; `--layer` is ignored.                                                |
-| `--function`, `--layer` and `--includeLayers` | That function and that layer.                                                       |
-| `--sandbox`                                   | That sandbox's image versions; `--includeLayers` is ignored.                        |
-| `--sandbox` with `--function` or `--layer`    | What the same options prune without `--sandbox`, and that sandbox's image versions. |
+| Options                                       | Pruned                                                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| None                                          | Every function, every sandbox's image versions, and network connector versions.                   |
+| `--includeLayers`                             | Every function and layer, every sandbox's image versions, and connector versions.                 |
+| `--function`                                  | That function.                                                                                    |
+| `--function` with `--includeLayers`           | That function and every layer.                                                                    |
+| `--layer`                                     | That layer.                                                                                       |
+| `--layer` with `--includeLayers`              | That layer and every function.                                                                    |
+| `--function` with `--layer`                   | That function; `--layer` is ignored.                                                              |
+| `--function`, `--layer` and `--includeLayers` | That function and that layer.                                                                     |
+| `--sandbox`                                   | That sandbox's image and connector versions; `--includeLayers` is ignored.                        |
+| `--sandbox` with `--function` or `--layer`    | What the same options prune without `--sandbox`, and that sandbox's image and connector versions. |
 
 For each function, the command keeps `$LATEST`, every version a Lambda alias points to, and the `--number` newest other versions, and deletes the rest. Aliased versions don't count toward `--number`. A Lambda@Edge version that Lambda can't delete because it is replicated is skipped with a warning.
 
 ## Layer versions
 
 For each layer, `serverless prune` keeps the `--number` newest versions. An older version that is still attached to an existing version of one of this service's functions is kept too, even when the same run deletes that function version; the next run then deletes the layer version. Attachments from other services or accounts can't be detected, so a layer used only outside this service loses its old versions.
+
+## Network connector versions
+
+Without `--function` or `--layer`, `serverless prune` also deletes the network connector versions of the service's web apps and sandboxes that nothing uses any more, as every `serverless deploy` does. `--number` doesn't apply to them. See [Network connector versions](../guide/prune.md#network-connector-versions) in the pruning guide for what is kept and the permissions it needs.
 
 ## Sandbox image versions
 

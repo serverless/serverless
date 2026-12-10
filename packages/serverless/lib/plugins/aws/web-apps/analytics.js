@@ -108,6 +108,10 @@ export const buildWebAppsAnalytics = (config, serviceDir) => {
       Object.keys(EXPLICIT_KNOBS).map((knob) => [knob, 0]),
     )
     let bundled = 0
+    const elasticIp = { count: 0, dualStack: 0 }
+    const providerDualStack =
+      isObj(config.provider?.vpc) &&
+      config.provider.vpc.ipv6AllowedForDualStack === true
 
     // Malformed entries count toward `count` (they exist in config) but
     // contribute nothing else.
@@ -128,6 +132,14 @@ export const buildWebAppsAnalytics = (config, serviceDir) => {
       for (const [knob, read] of Object.entries(EXPLICIT_KNOBS)) {
         if (read(webApp) != null) explicit[knob] += 1
       }
+      // Only a web app's own vpc takes elasticIp; its connector is
+      // dual-stack by its own setting or, without one, provider.vpc's
+      if (isObj(webApp.vpc) && webApp.vpc.elasticIp === true) {
+        elasticIp.count += 1
+        const dualStack =
+          webApp.vpc.ipv6AllowedForDualStack ?? providerDualStack
+        if (dualStack === true) elasticIp.dualStack += 1
+      }
     }
 
     const block = { count: names.length }
@@ -138,6 +150,7 @@ export const buildWebAppsAnalytics = (config, serviceDir) => {
     add('bundled', bundled > 0 ? bundled : undefined)
     add('url', positiveCounts(url))
     add('explicit', positiveCounts(explicit))
+    add('elasticIp', positiveCounts(elasticIp))
     add(
       'domains',
       positiveCounts({

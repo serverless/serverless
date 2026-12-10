@@ -4,6 +4,7 @@ import { shouldS3Accelerate } from '../s3-acceleration.js'
 import * as S3 from '@aws-sdk/client-s3'
 import * as STS from '@aws-sdk/client-sts'
 import * as ECR from '@aws-sdk/client-ecr'
+import * as EC2 from '@aws-sdk/client-ec2'
 import * as CloudExtensions from '@aws-sdk/client-cloudextensions'
 import * as CloudFormationNS from '@aws-sdk/client-cloudformation'
 import * as CloudWatch from '@aws-sdk/client-cloudwatch'
@@ -14,6 +15,8 @@ import * as APIGatewayNS from '@aws-sdk/client-api-gateway'
 import * as ApiGatewayV2NS from '@aws-sdk/client-apigatewayv2'
 import * as IoTNS from '@aws-sdk/client-iot'
 import * as LambdaMicrovmsNS from '@aws-sdk/client-lambda-microvms'
+import * as LambdaCoreNS from '@aws-sdk/client-lambda-core'
+import * as LambdaWebNS from '@aws-sdk/client-lambda-web'
 import * as SSM from '@aws-sdk/client-ssm'
 import { addProxyToAwsClient } from '@serverless/util'
 
@@ -21,12 +24,15 @@ const nsByService = {
   S3,
   STS,
   ECR,
+  EC2,
   CloudExtensions,
   CloudFormation: CloudFormationNS,
   CloudWatch,
   CloudWatchLogs,
   Lambda: LambdaNS,
   LambdaMicrovms: LambdaMicrovmsNS,
+  LambdaCore: LambdaCoreNS,
+  LambdaWeb: LambdaWebNS,
   IAM,
   APIGateway: APIGatewayNS,
   ApiGatewayV2: ApiGatewayV2NS,
