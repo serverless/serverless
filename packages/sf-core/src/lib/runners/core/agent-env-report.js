@@ -468,7 +468,9 @@ export const renderEnvironmentReport = ({
 }) => [
   service.present
     ? serviceLine(service.configFileName, stage)
-    : 'service: no serverless.yml in this directory — create one (see the serverless-framework skill), then run "serverless agent setup" again there to install the project skills; or run "serverless" in an interactive terminal to scaffold a project',
+    : service.repositoryRoot
+      ? 'service: no serverless.yml in this directory (the repository root) — run "serverless agent setup" in a service to check its stage and AWS credentials'
+      : 'service: no serverless.yml in this directory — create one (see the serverless-framework skill), then run "serverless agent setup" again there to install the project skills; or run "serverless" in an interactive terminal to scaffold a project',
   AUTH_LINES[auth.state](auth),
   AWS_LINES[aws.state](aws, auth),
   ...(otherStages.length

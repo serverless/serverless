@@ -46,7 +46,7 @@ The CLI bundles these skills; `serverless agent skills list` names the ones your
 | `serverless-sandboxes` | Project    | Running isolated workloads with the `sandboxes` feature (AWS Lambda MicroVMs) |
 | `serverless-upgrade`   | Project    | Upgrading services from v1, v2 or v3 to v4                                    |
 
-A user-level skill goes into your home directory and works in every project. Project skills go into a service directory. Committing them is optional; see [Share the skills with your team](#share-the-skills-with-your-team).
+A user-level skill goes into your home directory and works in every project. Project skills go into a service directory, or into the repository root to share one copy among the services in a repository. Committing them is optional; see [Share the skills with your team](#share-the-skills-with-your-team).
 
 ## Install Agent Skills
 
@@ -56,7 +56,7 @@ To install the skills without the environment report, run this in your service d
 serverless agent skills install
 ```
 
-Outside a service directory, the command installs only the user-level skill and says that project skills need a service directory. The command needs no Serverless sign-in, and re-running it updates the skills.
+Outside a service directory and the repository root, the command installs only the user-level skill and says that project skills need a service directory. If a copy of the project skills already sits above that directory, up to the repository root, it updates that copy and adds none. The command needs no Serverless sign-in, and re-running it updates the skills.
 
 The skills are written to one or both of these directories, in the service for project skills and in your home directory (`~/`) for the user-level skill:
 
@@ -79,6 +79,41 @@ serverless agent skills install --dir claude --dir agents
 `--dir` is repeatable and also accepts a comma-separated list (`--dir claude,agents`). Another value stops the command with `Unknown --dir value`.
 
 Whether to commit the installed project skills depends on who works on the repository: see [Share the skills with your team](#share-the-skills-with-your-team).
+
+## Monorepos: one copy for all services
+
+In a repository with several services, install the project skills once, at the repository root, the folder that holds `.git`:
+
+```bash
+serverless agent setup
+```
+
+The services then share one copy of the project skills:
+
+```text
+my-repo/
+  .git/
+  .claude/skills/          # project skills, shared by every service
+  .agents/skills/
+  services/
+    api/serverless.yml
+    worker/serverless.yml
+```
+
+At the repository root, `serverless agent setup` and `serverless agent skills install` install the project skills even without a `serverless.yml` there. In a service, the two commands look for project skills in the service and in every folder above it, up to the repository root, and update the copies they find instead of adding another. When a service below the repository root has no copy on its way up, the commands install the project skills at the repository root, so the first run in any service sets up the shared copy. When the repository root isn't writable, for example in an agent sandbox that limits writes to the working folder, they install the project skills in the service and say why; the same goes for one skills directory at the root that isn't writable. A skill that an installed Claude Code plugin provides is left out of the shared `.claude/skills/`; when a service's own Claude Code settings turn that plugin off, the commands install the skill in the service's `.claude/skills/` instead and say why. The [automatic update](#automatic-updates) after other commands in a service updates the shared copy too, and never creates one.
+
+Agents find the shared copy from any service, except Gemini CLI:
+
+| Agent              | Project skills it reads                                                              |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| Claude Code        | The folder it starts in and every folder above it, up to the repository root         |
+| Codex              | The folder it starts in and every folder above it, up to the repository root         |
+| GitHub Copilot CLI | The folder it starts in and every folder above it, up to the repository root         |
+| Gemini CLI         | The folder it starts in only; start it at the repository root to use the shared copy |
+
+The [agent plugin](#install-the-agent-plugin) gives every agent the skills in any folder, Gemini CLI included, and adds no files to the repository.
+
+A service that still holds its own copy of the project skills below the shared one makes some agents list each skill twice. `serverless agent setup` and `serverless agent skills install` in that service name the copy; delete that service's project skill folders to keep the shared one.
 
 ## Install the agent plugin
 
@@ -212,13 +247,13 @@ Gemini CLI and GitHub Copilot CLI list each skill once: the copy in `.agents/ski
 Committing the project skills to your repository is optional. Every agent that runs on a developer's machine can get the skills without them:
 
 - **You and your teammates** get the skills by running `serverless agent setup` in the service on each machine, or from the [agent plugin](#install-the-agent-plugin). Neither needs anything committed.
-- **Cloud and CI agents** that start from a fresh clone of the repository, such as Codex cloud, GitHub Copilot coding agent or Claude Code on the web, see only what the repository holds, unless their environment's setup runs `serverless agent setup` or installs the plugin. To give them the skills, commit the project skills: `.claude/skills/serverless-*` and `.agents/skills/serverless-*` in the service.
+- **Cloud and CI agents** that start from a fresh clone of the repository, such as Codex cloud, GitHub Copilot coding agent or Claude Code on the web, see only what the repository holds, unless their environment's setup runs `serverless agent setup` or installs the plugin. To give them the skills, commit the project skills: `.claude/skills/serverless-*` and `.agents/skills/serverless-*` in the service, or at the repository root when the services share one copy (see [Monorepos: one copy for all services](#monorepos-one-copy-for-all-services)).
 
 Committed project skills are files the CLI manages. When a newer CLI bundles a newer version of a skill, a later `serverless` command in the service rewrites it, and the change shows up as a diff to commit. Which commands update skills, and when they skip it (in CI, for example), is in [Automatic updates](#automatic-updates); an older CLI never downgrades a skill. `serverless deploy` and `serverless package` exclude the skills from the function package by default: a `package.patterns` entry that matches them, such as `'**'`, packages them again, and an artifact you build yourself (`package.artifact`) deploys as it is. See [Default exclusions](../providers/aws/guide/packaging.md#default-exclusions).
 
 ## Automatic updates
 
-After a `serverless` command succeeds, the CLI updates installed skills to the versions it bundles, and prints a one-line notice that starts with `Serverless agent skills updated:`. It updates the user-level skill wherever the command runs, and project skills when the command runs in the service. Automatic updates follow these rules:
+After a `serverless` command succeeds, the CLI updates installed skills to the versions it bundles, and prints a one-line notice that starts with `Serverless agent skills updated:`. It updates the user-level skill wherever the command runs, and project skills when the command runs in the service: in the service and in each folder above it, up to the repository root, that already holds them. Automatic updates follow these rules:
 
 - An update writes a skill only when the bundled version is newer, so an older CLI never downgrades skills that a teammate's newer CLI installed.
 - An update writes only into directories that already hold Framework-managed skills. There it also adds skills that a newer CLI bundles for the first time, except that it doesn't add a skill to `~/.claude/skills` or a service's `.claude/skills` when an installed Claude Code plugin provides it ([Skills that Claude Code loads from a plugin](#skills-that-claude-code-loads-from-a-plugin)).
@@ -250,7 +285,7 @@ The CLI never changes that skill again, and `agent skills install` reports it as
 
 ## Uninstall Agent Skills
 
-To remove the skills, delete all Framework-managed skill folders from both skill directories, in the service and in your home directory.
+To remove the skills, delete all Framework-managed skill folders from both skill directories, in the service (or at the repository root) and in your home directory.
 
 - A whole project skill directory you delete from the service (for example `.claude/skills`) isn't created again while the other directory still holds Framework-managed skills, not even by `agent skills install` without `--dir`.
 - A user-level skill directory you delete (for example `~/.claude/skills`) isn't created again by automatic updates. `agent setup` and `agent skills install` without `--dir` choose the user-level directories by the home-directory signals alone, so they create `~/.claude/skills` again while `~/.claude` exists, even when `~/.agents/skills` still holds Framework-managed skills. The exception is a skill that an installed Claude Code plugin provides ([Skills that Claude Code loads from a plugin](#skills-that-claude-code-loads-from-a-plugin)). To install only into `~/.agents/skills`, pass `--dir agents`.

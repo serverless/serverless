@@ -8,15 +8,24 @@ and `serverless dev` need both.
 
 ## `serverless agent setup`
 
-Installs this skill at the user level and, inside a service directory, the
-Framework's project skills into the project (each one loads only when a task
-involves its feature, including adding it to the service; committing them is
-optional and gives them to cloud and CI agents that start from a fresh clone,
-and deployments leave them out). Ends with an
+Installs this skill at the user level and, inside a service directory or at
+the repository root, the Framework's project skills into the project (each
+one loads only when a task involves its feature, including adding it to the
+service; committing them is optional and gives them to cloud and CI agents
+that start from a fresh clone, and deployments leave them out). Ends with an
 `environment:` report — service presence, Serverless authentication, AWS
 credentials — where every failing line carries its fix, then a `docs:` line
 pointing to this skill. Idempotent: re-run it whenever you are unsure of the
 environment.
+
+In a repository with several services, run it once at the repository root
+(the folder with `.git`). Claude Code, Codex and Copilot CLI read skills from
+every folder between where they start and the repository root, so that one
+copy serves every service. Run in a service, setup updates a copy it finds
+above the service instead of adding another; with none, it installs at the
+repository root, or in the service when the root is not writable, and says
+so. Gemini CLI reads only the folder it starts in: start it at the
+repository root, or install the agent plugin as a Gemini CLI extension.
 
 ## `serverless agent docs [path ...]`
 

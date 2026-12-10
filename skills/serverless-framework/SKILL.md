@@ -32,6 +32,11 @@ resources they need, as one stack per stage.
   each one loads only when a task involves its feature, including adding it.
   Committing them is optional; it gives them to cloud and CI agents that
   start from a fresh clone of the repository.
+- In a repository with several services, run `serverless agent setup` once at
+  the repository root (the folder with `.git`) instead: every service shares
+  that one copy of the project skills, and setup in a service keeps it current
+  rather than adding another
+  ([references/agent-commands.md](references/agent-commands.md)).
 - Sort out sign-in with the user before the work that needs it: every command
   that builds or deploys needs it and AWS credentials
   ([references/cli.md](references/cli.md)), `serverless package` included.

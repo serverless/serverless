@@ -1,7 +1,9 @@
 /**
  * Post-command auto-update: silently converge already-installed managed
  * skills to the bundled set — user-scope skills in the home dirs, project
- * skills in the service dirs, each only where our skills already live.
+ * skills in the service dir and in every folder above it, up to the
+ * repository root, that already holds them (a copy shared by several
+ * services), each only where our skills already live.
  * Guards: never in CI, never for the `agent` command itself, no service
  * config skips the project half, and NEVER throws — a skills problem must
  * not break the user's actual command.
@@ -10,9 +12,10 @@ import os from 'os'
 import path from 'path'
 import { log, isCICDEnvironment } from '@serverless/util'
 import { getBundledSkills } from './manifest.js'
-import { resolveTargetDirs, resolveUserTargetDirs } from './resolve-targets.js'
+import { resolveUserTargetDirs } from './resolve-targets.js'
 import { hasManagedSkills } from './engine.js'
-import { syncProjectSkills, syncUserSkillsWithin } from './user-skills.js'
+import { resolveProjectSite, syncProjectSite } from './project-site.js'
+import { syncUserSkillsWithin } from './user-skills.js'
 
 /**
  * The changes as one list, each skill change named once however many folders it happened in:
@@ -73,22 +76,23 @@ export const autoUpdateAgentSkills = async ({
       }
     }
 
-    // Project half: unchanged opt-in gate, now scope-filtered.
+    // Project half: the same opt-in gate, applied to the service dir and to
+    // each folder above it up to the repository root. Only folders that
+    // already hold project skills count, so it never creates a first copy.
     if (configFilePath) {
-      const serviceDir = path.dirname(configFilePath)
-      const targetDirs = await resolveTargetDirs({
-        mode: 'auto',
-        serviceDir,
+      const site = await resolveProjectSite({
+        startDir: path.dirname(configFilePath),
+        hasConfig: true,
         homeDir: home,
       })
-      if (targetDirs.length) {
+      if (site.kind === 'existing') {
         const projectSkills = bundledSkills.filter((s) => s.scope !== 'user')
-        // A skill a Claude Code plugin provides is not added to the
-        // service's .claude/skills; a copy already there is updated.
-        const { report: projectReport } = await syncProjectSkills({
+        // A skill a Claude Code plugin provides is not added to a
+        // .claude/skills dir; a copy already there is updated.
+        const { report: projectReport } = await syncProjectSite({
+          site,
           projectSkills,
-          targetDirs,
-          serviceDir,
+          mode: 'auto',
           homeDir: home,
         })
         changes.push(...projectReport.changes)

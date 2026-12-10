@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'fs/promises'
 import { existsSync } from 'fs'
 import os, { tmpdir } from 'os'
 import path from 'path'
@@ -414,4 +414,54 @@ it('names each skill change once, however many folders it happened in', () => {
       change('serverless-mcp', '/b', 'upgraded', 3, 4),
     ]),
   ).toBe('serverless-mcp v2→v4, serverless-mcp v3→v4')
+})
+
+// --- a copy shared by the services of a repository --------------------------
+describe('a repository whose root holds the project skills', () => {
+  let repo, svcA
+  beforeEach(async () => {
+    repo = path.join(await realpath(svc), 'repo')
+    svcA = path.join(repo, 'services', 'a')
+    await mkdir(path.join(repo, '.git'), { recursive: true })
+    await mkdir(svcA, { recursive: true })
+    await writeFile(path.join(svcA, 'serverless.yml'), 'service: a\n')
+  })
+  const inService = (over = {}) =>
+    args({ configFilePath: path.join(svcA, 'serverless.yml'), ...over })
+
+  it('updates the root copy after a command in a service', async () => {
+    await syncSkills({
+      bundledSkills: [
+        { name: 'sls-test', version: 1, files: { 'SKILL.md': managedMd(1) } },
+      ],
+      targetDirs: [path.join(repo, '.agents', 'skills')],
+    })
+    await autoUpdateAgentSkills(inService())
+    expect(
+      await read(path.join(repo, '.agents', 'skills', 'sls-test', 'SKILL.md')),
+    ).toContain('body v2')
+    expect(existsSync(path.join(repo, '.claude'))).toBe(false)
+    expect(existsSync(path.join(svcA, '.claude'))).toBe(false)
+    expect(existsSync(path.join(svcA, '.agents'))).toBe(false)
+  })
+
+  it('never creates a first copy at the root', async () => {
+    await autoUpdateAgentSkills(inService())
+    expect(existsSync(path.join(repo, '.claude'))).toBe(false)
+    expect(existsSync(path.join(repo, '.agents'))).toBe(false)
+    expect(existsSync(path.join(svcA, '.claude'))).toBe(false)
+  })
+
+  it('does not take the user-level skill at the root for project skills', async () => {
+    await syncSkills({
+      bundledSkills: [scoped('sls-gateway', 1, 'user')],
+      targetDirs: [path.join(repo, '.claude', 'skills')],
+    })
+    await autoUpdateAgentSkills(
+      scopedArgs({ configFilePath: path.join(svcA, 'serverless.yml') }),
+    )
+    expect(
+      existsSync(path.join(repo, '.claude', 'skills', 'sls-project')),
+    ).toBe(false)
+  })
 })
