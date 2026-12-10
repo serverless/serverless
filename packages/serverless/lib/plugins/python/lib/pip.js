@@ -118,8 +118,16 @@ function generateRequirementsFile(
   const { serverless, options, log } = pluginInstance
   const { dir: lockDir, generated } = lockFiles
   const modulePath = path.dirname(requirementsPath)
+  // A web app's requirements (its requirements.txt, or what Pipenv or uv
+  // export in its module directory) name local paths relative to the module,
+  // but pip resolves them from where it runs, the service directory.
+  const servicePath = pluginInstance.servicePath
+  const filterOptions =
+    servicePath && path.resolve(lockDir) !== path.resolve(servicePath)
+      ? { options, serverless, log, rebase: { from: lockDir, to: servicePath } }
+      : pluginInstance
   if (options.usePoetry && isPoetryProject(modulePath)) {
-    filterRequirementsFile(targetFile, targetFile, pluginInstance)
+    filterRequirementsFile(targetFile, targetFile, filterOptions)
     if (log) {
       log.info(`Parsed requirements.txt from pyproject.toml in ${targetFile}`)
     } else {
@@ -131,7 +139,7 @@ function generateRequirementsFile(
     options.usePipenv &&
     fse.existsSync(path.join(lockDir, 'Pipfile'))
   ) {
-    filterRequirementsFile(generated, targetFile, pluginInstance)
+    filterRequirementsFile(generated, targetFile, filterOptions)
     if (log) {
       log.info(`Parsed requirements.txt from Pipfile in ${targetFile}`)
     } else {
@@ -140,7 +148,7 @@ function generateRequirementsFile(
       )
     }
   } else if (options.useUv && fse.existsSync(path.join(lockDir, 'uv.lock'))) {
-    filterRequirementsFile(generated, targetFile, pluginInstance)
+    filterRequirementsFile(generated, targetFile, filterOptions)
     if (log) {
       log.info(`Parsed requirements.txt from uv.lock in ${targetFile}`)
     } else {
@@ -149,7 +157,7 @@ function generateRequirementsFile(
       )
     }
   } else {
-    filterRequirementsFile(requirementsPath, targetFile, pluginInstance)
+    filterRequirementsFile(requirementsPath, targetFile, filterOptions)
     if (log) {
       log.info(
         `Generated requirements from ${requirementsPath} in ${targetFile}`,
@@ -430,6 +438,42 @@ async function pyLauncherPython() {
 }
 
 /**
+ * Python that runs pip as `python -m pip` does, with environment markers
+ * (`python_version`, `sys_platform`, `platform_machine`, ...) judged for the
+ * target, Linux and the target's Python, instead of the machine running pip.
+ * `--python-version` and `--platform` only choose wheels: without this, a
+ * requirement such as `uvloop; sys_platform != "win32"` (or one of its own
+ * dependencies) would be skipped on Windows, or one gated on the target's
+ * Python skipped on an older local Python, and the install would succeed
+ * without it. uv's `--python-platform` covers this for uv.
+ * @param {Object} target
+ * @return {string}
+ */
+function targetMarkersPipBootstrap(target) {
+  const version = targetPythonVersion(target.runtime)
+  const environment = {
+    implementation_name: 'cpython',
+    implementation_version: `${version}.0`,
+    os_name: 'posix',
+    platform_machine: target.architecture === 'arm64' ? 'aarch64' : 'x86_64',
+    platform_python_implementation: 'CPython',
+    platform_system: 'Linux',
+    python_full_version: `${version}.0`,
+    python_version: version,
+    sys_platform: 'linux',
+  }
+  return [
+    'import runpy,sys',
+    'from pip._vendor.packaging import markers as m',
+    'e=m.default_environment()',
+    `e.update(${JSON.stringify(environment)})`,
+    'm.default_environment=lambda:dict(e)',
+    "sys.argv[0]='pip'",
+    "runpy.run_module('pip',run_name='__main__',alter_sys=True)",
+  ].join(';')
+}
+
+/**
  * The installer flags that make pip or uv download for a binary-only target,
  * placed before the user's pipCmdExtraArgs. Both manylinux tags: wheels
  * built for glibc 2.28 (numpy 2.3 and later, for example) carry only the
@@ -531,9 +575,15 @@ async function installRequirements(targetFolder, pluginInstance, funcOptions) {
       pythonBin = await resolveTargetPython(pluginInstance, funcOptions)
     }
 
+    // A local pip downloading for a binary-only target judges environment
+    // markers by the machine's Python unless told the target's.
+    const localTargetPip =
+      target && target.binaryOnly && !usingUv && !options.dockerizePip
     const pipCmd = usingUv
       ? ['uv', 'pip', 'install']
-      : [pythonBin, '-m', 'pip', 'install']
+      : localTargetPip
+        ? [pythonBin, '-c', targetMarkersPipBootstrap(target), 'install']
+        : [pythonBin, '-m', 'pip', 'install']
     // In a user image, uv would pick the first Python on PATH; install for
     // the interpreter the version check runs.
     if (
@@ -1041,6 +1091,31 @@ function getRequirements(source) {
   }, [])
 }
 
+/**
+ * A requirement line naming a local path (`.`, `./pkg`, `../pkg`, with or
+ * without `-e`) relative to `from`, rewritten relative to `to`. Other lines
+ * are returned unchanged.
+ * @param {string} req
+ * @param {string} from
+ * @param {string} to
+ * @return {string}
+ */
+function rebaseLocalRequirement(req, from, to) {
+  const match = /^(\s*(?:-e\s+)?)(\.{1,2}(?:[\\/][^\s;[#]*)?)(.*)$/.exec(req)
+  if (!match) return req
+  const [, flag, localPath, rest] = match
+  const rebased = path
+    .relative(to, path.resolve(from, localPath))
+    .split(path.sep)
+    .join('/')
+  const relative = !rebased
+    ? '.'
+    : rebased.startsWith('..')
+      ? rebased
+      : `./${rebased}`
+  return `${flag}${relative}${rest}`
+}
+
 /** create a filtered requirements.txt without anything from noDeploy
  *  then remove all comments and empty lines, and sort the list which
  *  assist with matching the static cache.  The sorting will skip any
@@ -1052,9 +1127,15 @@ function getRequirements(source) {
  * @param {string} target requirements where results are written
  * @param {Object} options
  */
-function filterRequirementsFile(source, target, { options, serverless, log }) {
+function filterRequirementsFile(
+  source,
+  target,
+  { options, serverless, log, rebase },
+) {
   const noDeploy = new Set(options.noDeploy || [])
-  const requirements = getRequirements(source)
+  const requirements = getRequirements(source).map((req) =>
+    rebase ? rebaseLocalRequirement(req, rebase.from, rebase.to) : req,
+  )
   var prepend = []
   const filteredRequirements = requirements.filter((req) => {
     req = req.trim()
@@ -1510,10 +1591,18 @@ async function installWebAppRequirements(
   const modulePath =
     path.relative(servicePath, path.resolve(servicePath, sourceDir || '.')) ||
     '.'
-  // As the function path does before installing: export a Pipfile or uv.lock
-  // in the source directory to a requirements.txt.
-  await pipfileToRequirements.call(pluginInstance, { modulePath })
-  await uvToRequirements(pluginInstance, { modulePath })
+  // Export a Pipfile or uv.lock in the source directory to a
+  // requirements.txt. Both write the same file, so only the source the
+  // install reads runs (a Pipfile before uv.lock, as generateRequirementsFile
+  // reads them).
+  if (
+    options.usePipenv &&
+    fse.existsSync(path.join(servicePath, modulePath, 'Pipfile'))
+  ) {
+    await pipfileToRequirements.call(pluginInstance, { modulePath })
+  } else {
+    await uvToRequirements(pluginInstance, { modulePath })
+  }
   const reqsInstalledAt = await installRequirementsIfNeeded(
     modulePath,
     {

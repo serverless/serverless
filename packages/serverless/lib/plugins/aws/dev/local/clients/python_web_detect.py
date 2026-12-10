@@ -6,7 +6,7 @@ root first on sys.path) and prints one line last, on stdout: MARKER followed by 
 {"kind": "asgi" | "wsgi", "uvicorn": true | false} or {"error": "<traceback>", "uvicorn": ...}.
 Whatever the module prints while it imports comes before that line. It exits 0 either way.
 
-An app is ASGI when it, or its `__call__`, is a coroutine function, or takes three positional
+An app is ASGI when it, or its `__call__`, is a coroutine function, or requires three positional
 arguments (scope, receive, send); else WSGI (environ, start_response). A class is ASGI when its
 instances are awaitable or it is made from the scope alone. uvicorn says whether `python -m
 uvicorn` can run here. Python 3.9 or later, standard library only.
@@ -23,7 +23,10 @@ MARKER = "__SLS_PYTHON_WEB__ "
 
 
 def positional_count(function, skip=0):
-    """How many positional arguments `function` takes (after `skip`), or None when unknown."""
+    """How many positional arguments `function` requires (after `skip`), or None when unknown.
+
+    Arguments with a default don't count: `def app(environ, start_response, debug=False)` is
+    called with two."""
     try:
         parameters = list(inspect.signature(function).parameters.values())[skip:]
     except (TypeError, ValueError):
@@ -32,7 +35,10 @@ def positional_count(function, skip=0):
     for parameter in parameters:
         if parameter.kind == parameter.VAR_POSITIONAL:
             return None
-        if parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD):
+        if (
+            parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
+            and parameter.default is parameter.empty
+        ):
             count += 1
     return count
 

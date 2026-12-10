@@ -320,6 +320,8 @@ const APPS = {
   'boom.py': 'raise RuntimeError("no DATABASE_URL")\n',
   'flat.py': 'import helpers_that_are_missing\napp = None\n',
   'notcallable.py': 'app = 42\n',
+  'wsgi_optional.py':
+    'def app(environ, start_response, debug=False):\n    return []\n',
   'exits.py': 'import sys\nsys.exit(3)\n',
   'slow.py': 'import time\ntime.sleep(30)\n',
   'src/main.py': 'from src import util\napp = util.make()\n',
@@ -342,6 +344,7 @@ withPython('detectPythonApp (real Python)', () => {
     ['asgi_three:app', 'asgi'],
     ['wsgi_fn:app', 'wsgi'],
     ['wsgi_obj:app', 'wsgi'],
+    ['wsgi_optional:app', 'wsgi'],
     ['noisy:app', 'wsgi'],
     ['src.main:app', 'asgi'],
   ])('%s is %s', async (app, kind) => {

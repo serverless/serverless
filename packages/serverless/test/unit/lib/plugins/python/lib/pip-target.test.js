@@ -18,6 +18,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { spawnSync } from 'child_process'
 
 // Each entry: (cmd, args) => result | undefined. The first that returns a
 // value wins; an Error is thrown as the spawn failure.
@@ -247,9 +248,10 @@ describe('web app installs', () => {
     const [[cmd, args]] = installCalls()
     // A local Python 3 with pip, never provider.runtime (python3.12).
     expect(cmd).toBe('python3')
+    // pip runs with the target's environment markers (see the next test).
     expect(args.slice(0, 3 + ARM64_PIP_FLAGS('3.15').length)).toEqual([
-      '-m',
-      'pip',
+      '-c',
+      expect.stringContaining('"python_version":"3.15"'),
       'install',
       ...ARM64_PIP_FLAGS('3.15'),
     ])
@@ -258,6 +260,32 @@ describe('web app installs', () => {
     expect(path.basename(folder)).toMatch(/_arm64_python3\.15_binary_slspyc$/)
     expect(fs.realpathSync(dir)).toBe(fs.realpathSync(folder))
   })
+
+  // Runs the real local Python, when there is one with pip: pip judges a
+  // requirement's markers (and so its dependencies') for Linux arm64 and
+  // Python 3.15, not for the machine running it.
+  const realPython = ['python3', 'python'].find(
+    (bin) =>
+      spawnSync(bin, ['-c', 'import pip._vendor.packaging.markers'], {
+        stdio: 'ignore',
+      }).status === 0,
+  )
+  ;(realPython ? it : it.skip)(
+    'pip judges environment markers for the target',
+    async () => {
+      const { plugin } = makeService()
+      await webApp(plugin)
+      const [[, args]] = installCalls()
+      const bootstrap = args[1].replace(/;runpy\.run_module\(.*$/, '')
+      const marker =
+        'python_version == "3.15" and sys_platform == "linux" and platform_machine == "aarch64"'
+      const res = spawnSync(realPython, [
+        '-c',
+        `${bootstrap};print(m.Marker('${marker}').evaluate())`,
+      ])
+      expect(res.stdout.toString().trim()).toBe('True')
+    },
+  )
 
   it('user pipCmdExtraArgs come after the Framework flags', async () => {
     const { plugin } = makeService({
@@ -330,6 +358,55 @@ describe('web app installs', () => {
     const folder = args[args.indexOf('--target') + 1]
     expect(fs.readFileSync(path.join(folder, 'requirements.txt'), 'utf8')).toBe(
       'flask\n',
+    )
+  })
+
+  it('name local paths in the module requirements from the service directory, where pip runs', async () => {
+    const { plugin, servicePath } = makeService({
+      files: {
+        'web/requirements.txt': 'flask\n./vendor/widget\n-e ../shared\n.\n',
+      },
+    })
+    await webApp(plugin, {
+      name: 'site',
+      sourceDir: path.join(servicePath, 'web'),
+    })
+    const [[, args]] = installCalls()
+    const folder = args[args.indexOf('--target') + 1]
+    expect(
+      fs
+        .readFileSync(path.join(folder, 'requirements.txt'), 'utf8')
+        .split('\n'),
+    ).toEqual(['./shared', './web', './web/vendor/widget', 'flask', ''])
+  })
+
+  it('with both a Pipfile and a uv.lock in the module, install from the Pipfile only', async () => {
+    const { plugin, servicePath } = makeService({
+      files: { 'web/Pipfile': '', 'web/uv.lock': '' },
+    })
+    handlers = [
+      (cmd, args) => {
+        if (cmd === 'pipenv' && args[0] === '--version')
+          return out('pipenv, version 2024.0.1')
+        if (cmd === 'pipenv' && args[0] === 'requirements')
+          return out('flask==3.1.0\n')
+        return undefined
+      },
+      pythonsWithPip(['python3']),
+    ]
+    await webApp(plugin, {
+      name: 'site',
+      sourceDir: path.join(servicePath, 'web'),
+    })
+    expect(
+      spawnMock.mock.calls.some(
+        ([cmd, args]) => cmd === 'uv' && args[0] === 'export',
+      ),
+    ).toBe(false)
+    const [[, args]] = installCalls()
+    const folder = args[args.indexOf('--target') + 1]
+    expect(fs.readFileSync(path.join(folder, 'requirements.txt'), 'utf8')).toBe(
+      'flask==3.1.0\n',
     )
   })
 

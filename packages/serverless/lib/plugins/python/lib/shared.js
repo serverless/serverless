@@ -127,9 +127,35 @@ function getTargetKey(target) {
  */
 function explicitPythonBin(options, serverless) {
   const config = serverless?.service?.custom?.pythonRequirements
-  return config && typeof config === 'object' && config.pythonBin
-    ? options.pythonBin
-    : null
+  if (!config || typeof config !== 'object' || !config.pythonBin) return null
+  // Read from the config, not options: on Windows the options getter sets
+  // pythonBin to `python` for Docker installs, which must not replace the
+  // interpreter the user named for their own image.
+  const pythonBin = String(config.pythonBin)
+  return /python3[0-9]+/.test(pythonBin)
+    ? pythonBin.replace(/3([0-9]+)/, '3.$1')
+    : pythonBin
+}
+
+/**
+ * The inputs of a user dockerFile build that change the image: the
+ * Dockerfile's contents and the build's extra arguments. Docker reads the
+ * Dockerfile from the working directory, so this does too; an unreadable
+ * file counts as its path.
+ * @param  {Object} options
+ * @return {Array|null}
+ */
+function dockerBuildInputs(options) {
+  if (!options.dockerFile) return null
+  let contents
+  try {
+    contents = createHash('sha256')
+      .update(readFileSync(path.resolve(options.dockerFile)))
+      .digest('hex')
+  } catch {
+    contents = null
+  }
+  return [contents, options.dockerBuildCmdExtraArgs]
 }
 
 /**
@@ -144,7 +170,8 @@ function explicitPythonBin(options, serverless) {
  * targets existed, so existing caches stay valid. For a target, its runtime
  * replaces provider.runtime, the interpreter counts only when the user named
  * one (a cross-target download never runs provider.runtime), and the
- * architecture and binary-only mode are added.
+ * architecture, binary-only mode and a user dockerFile's contents and build
+ * arguments are added.
  * @param  {Object} options
  * @param  {Object} serverless
  * @param  {InstallTarget} [target]
@@ -164,7 +191,9 @@ function installSettingsHash(options, serverless, target) {
     options.slimPatterns,
     options.slimPatternsAppendDefaults,
     options.vendor,
-    ...(target ? [target.architecture, target.binaryOnly] : []),
+    ...(target
+      ? [target.architecture, target.binaryOnly, dockerBuildInputs(options)]
+      : []),
   ]
   return createHash('sha256')
     .update(JSON.stringify(settings))

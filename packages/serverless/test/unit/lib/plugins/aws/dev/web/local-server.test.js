@@ -864,6 +864,28 @@ describe('createLocalWebServer with a python-entry', () => {
     ])
   })
 
+  test("a reload that saved the app's module looks at its kind again", async () => {
+    const recorded = recordingSpawn()
+    const detectApp = jest.fn(async () => ({ kind: 'asgi', uvicorn: true }))
+    const { server } = make({
+      start: { ...start, kind: 'wsgi' },
+      deps: { spawn: recorded.spawn, detectApp },
+    })
+    await server.start()
+    expect(await server.ready).toBe(true)
+    // Another file: the kind is kept.
+    expect(await server.reload(['/svc/src/other.py'])).toBe(true)
+    expect(detectApp).not.toHaveBeenCalled()
+    // The app's module: it is now ASGI.
+    expect(await server.reload([start.entryFile])).toBe(true)
+    expect(detectApp).toHaveBeenCalledTimes(1)
+    expect(recorded.calls.map(({ args }) => args[2])).toEqual([
+      'src.main:app',
+      'src.main:app',
+      'uvicorn',
+    ])
+  })
+
   test('an ASGI app whose interpreter lost uvicorn says what to install', async () => {
     const lines = []
     const spawn = jest.fn()

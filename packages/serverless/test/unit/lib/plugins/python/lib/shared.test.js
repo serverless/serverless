@@ -1,5 +1,7 @@
 import { describe, it, expect } from '@jest/globals'
 import path from 'path'
+import os from 'os'
+import fs from 'fs'
 
 const {
   getUserCachePath,
@@ -7,6 +9,7 @@ const {
   getRequirementsLayerPath,
   getRequirementsWorkingPath,
   installSettingsHash,
+  explicitPythonBin,
   getSourceDateEpoch,
   getTargetKey,
   resolveInstallTarget,
@@ -361,5 +364,68 @@ describe('getSourceDateEpoch', () => {
 
   it('defaults to the current environment', () => {
     expect(getSourceDateEpoch()).toEqual(getSourceDateEpoch(process.env))
+  })
+})
+
+describe('explicitPythonBin', () => {
+  const withConfig = (pythonRequirements) => ({
+    service: { custom: { pythonRequirements } },
+  })
+
+  it('returns the pythonBin from the config even after Windows set options to python', () => {
+    expect(
+      explicitPythonBin(
+        { pythonBin: 'python' },
+        withConfig({ dockerizePip: true, pythonBin: 'python3.15' }),
+      ),
+    ).toBe('python3.15')
+  })
+
+  it('normalises python3XX like the options getter', () => {
+    expect(explicitPythonBin({}, withConfig({ pythonBin: 'python315' }))).toBe(
+      'python3.15',
+    )
+  })
+
+  it('is null when the user set none', () => {
+    expect(
+      explicitPythonBin({ pythonBin: 'python3.12' }, withConfig({})),
+    ).toBeNull()
+  })
+})
+
+describe('target cache key follows a user dockerFile build', () => {
+  const serverless = { service: { provider: { runtime: 'python3.12' } } }
+  const target = { runtime: 'python3.15', architecture: 'arm64' }
+
+  it('changes with the Dockerfile contents and the build arguments', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sls-py-dockerfile-'))
+    const dockerFile = path.join(dir, 'Dockerfile')
+    const key = (extra = []) =>
+      installSettingsHash(
+        { dockerizePip: true, dockerFile, dockerBuildCmdExtraArgs: extra },
+        serverless,
+        target,
+      )
+    try {
+      fs.writeFileSync(dockerFile, 'FROM a\n')
+      const first = key()
+      expect(key()).toBe(first)
+      expect(key(['--build-arg', 'X=1'])).not.toBe(first)
+      fs.writeFileSync(dockerFile, 'FROM b\n')
+      expect(key()).not.toBe(first)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves function installs (no target) keyed as before', () => {
+    const options = { dockerizePip: true, dockerFile: 'Dockerfile' }
+    expect(installSettingsHash(options, serverless)).toBe(
+      installSettingsHash(
+        { ...options, dockerBuildCmdExtraArgs: ['--x'] },
+        serverless,
+      ),
+    )
   })
 })

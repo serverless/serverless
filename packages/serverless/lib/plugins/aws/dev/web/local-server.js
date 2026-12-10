@@ -238,7 +238,8 @@ export const createLocalWebServer = ({
   let watcher = null
   // One start or restart at a time.
   let queue = Promise.resolve()
-  // A python-entry's kind of app (asgi, wsgi), kept while its server serves; null: look first.
+  // A python-entry's kind of app (asgi, wsgi), kept while its server serves and its module is
+  // unchanged; null: look first.
   let pythonKind = startSource.kind ?? null
   // The look at a python-entry's app running now, which a stop ends.
   let detecting = null
@@ -624,6 +625,14 @@ export const createLocalWebServer = ({
   /** A restart asked for, with its reload records and line; resolves with its `ready`. */
   const reload = (files = []) => {
     if (stopped || !started) return Promise.resolve(false)
+    // A saved python-entry module may hold another kind of app now (ASGI for WSGI, or the
+    // reverse): look at it again before the next start. Other saves keep the kind.
+    if (
+      startSource.source === 'python-entry' &&
+      files.some((file) => path.resolve(cwd, file) === startSource.entryFile)
+    ) {
+      pythonKind = null
+    }
     const startedAt = now()
     emit('reload.start', { files: files.length, web_apps: [key] })
     return restart().then(
