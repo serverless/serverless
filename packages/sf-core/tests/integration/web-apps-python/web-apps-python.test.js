@@ -78,7 +78,8 @@ const get = async (target, { attempts = 6 } = {}) => {
  *
  * Packaging needs a local Python 3 with pip (the web apps' wheels are
  * downloaded for Linux arm64 by any Python 3); with the block the function's
- * install runs the machine's `python3` (the fixture's `pythonBin`).
+ * install runs the machine's `python3` (`python` on Windows), which the suite
+ * passes to the fixture's `pythonBin`.
  */
 describe('Serverless Framework Service - Python Web Apps', () => {
   const fixtureDir = path.join(__dirname, 'fixture')
@@ -107,6 +108,7 @@ describe('Serverless Framework Service - Python Web Apps', () => {
           ...options,
         },
         command,
+        customConfigFilePath: configFilePath,
       },
       jest,
       ...params,
@@ -215,6 +217,8 @@ describe('Serverless Framework Service - Python Web Apps', () => {
       SERVERLESS_PLATFORM_STAGE: 'dev',
       SERVERLESS_LICENSE_KEY: process.env.SERVERLESS_LICENSE_KEY_DEV,
       SERVERLESS_ACCESS_KEY: undefined,
+      // The fixture's pythonBin: Windows runners have `python`, not `python3`
+      WEB_APPS_PYTHON_BIN: process.platform === 'win32' ? 'python' : 'python3',
     }
   })
 

@@ -8,12 +8,13 @@ frameworkVersion: '4'
 #   node    as block, with the site web app switched to a Node.js entry
 custom:
   phase: ${param:phase, 'start'}
-  # pythonBin: the runner's python3 installs the function's dependencies, so
-  # the suite doesn't need python3.12 on the machine (the handler reads the
-  # installed version without importing the packages).
+  # pythonBin: the runner's Python 3 (`python3`, or `python` on Windows, set
+  # by the suite) installs the function's dependencies, so the suite doesn't
+  # need python3.12 on the machine (the handler reads the installed version
+  # without importing the packages).
   requirementsBlocks:
     block: &block
-      pythonBin: python3
+      pythonBin: ${env:WEB_APPS_PYTHON_BIN, 'python3'}
     node: *block
   pythonRequirements: ${self:custom.requirementsBlocks.${self:custom.phase}, null}
   # Flask (WSGI); web/ is the zip root, with web/requirements.txt
