@@ -70,7 +70,7 @@ The `serverless` command (alias `sls`) deploys, runs and inspects Serverless Fra
 
 - [serverless agent setup](./agent-setup.md): install the Agent Skills and report the environment's status.
 - [serverless agent docs](./agent-docs.md): print the documentation bundled with the CLI.
-- [serverless agent skills install](./agent-skills-install.md): install the Agent Skills into a service.
+- [serverless agent skills install](./agent-skills-install.md): install the Agent Skills into a service. The same skills also come as an [agent plugin](../../../guides/agent-skills.md#install-the-agent-plugin).
 - [serverless agent skills list and read](./agent-skills-read.md): list the bundled Agent Skills or print one.
 - [serverless agent inspect](./agent-inspect.md): read the live AWS configuration of a deployed service's resources.
 

@@ -32,7 +32,7 @@ serverless agent setup
 
 [`serverless agent setup`](../providers/aws/cli-reference/agent-setup.md) installs the user-level `serverless-framework` skill into your home directory, installs the project skills when it runs in a service directory, and reports whether authentication, AWS credentials and the service are ready, with a fix for anything missing. It needs no Serverless sign-in.
 
-The skills are also available as an [agent plugin](#install-the-agent-plugin) for Claude Code, Codex, GitHub Copilot CLI and Gemini CLI.
+The skills are also available as an [agent plugin](https://github.com/serverless/agent-plugins) for Claude Code, Codex, GitHub Copilot CLI and Gemini CLI; see [Install the agent plugin](#install-the-agent-plugin).
 
 ## Bundled skills
 
@@ -211,8 +211,8 @@ Gemini CLI and GitHub Copilot CLI list each skill once: the copy in `.agents/ski
 
 Committing the project skills to your repository is optional. Every agent that runs on a developer's machine can get the skills without them:
 
-- **You and your teammates** get the skills from the [agent plugin](#install-the-agent-plugin), or from running `serverless agent setup` in the service on each machine. Neither needs anything committed.
-- **Cloud and CI agents** that start from a fresh clone of the repository, such as Codex cloud, GitHub Copilot coding agent or Claude Code on the web, see only what the repository holds, unless their environment's setup installs the plugin or runs `serverless agent setup`. To give them the skills, commit the project skills: `.claude/skills/serverless-*` and `.agents/skills/serverless-*` in the service.
+- **You and your teammates** get the skills by running `serverless agent setup` in the service on each machine, or from the [agent plugin](#install-the-agent-plugin). Neither needs anything committed.
+- **Cloud and CI agents** that start from a fresh clone of the repository, such as Codex cloud, GitHub Copilot coding agent or Claude Code on the web, see only what the repository holds, unless their environment's setup runs `serverless agent setup` or installs the plugin. To give them the skills, commit the project skills: `.claude/skills/serverless-*` and `.agents/skills/serverless-*` in the service.
 
 Committed project skills are files the CLI manages. When a newer CLI bundles a newer version of a skill, a later `serverless` command in the service rewrites it, and the change shows up as a diff to commit. Which commands update skills, and when they skip it (in CI, for example), is in [Automatic updates](#automatic-updates); an older CLI never downgrades a skill. `serverless deploy` and `serverless package` leave the skills out of the function package.
 

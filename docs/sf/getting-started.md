@@ -107,6 +107,8 @@ The prompt changes these things on your machine:
 
 To check that it worked: `serverless --version` prints the Framework version, the `environment:` report shows `auth:` and `aws credentials:` lines (failing lines name their fix), and your agent lists a `serverless-framework` skill in its next session. See [`agent setup`](providers/aws/cli-reference/agent-setup.md) and [`agent docs`](providers/aws/cli-reference/agent-docs.md).
 
+Claude Code, Codex, GitHub Copilot CLI and Gemini CLI can also get the same skills from the Framework's [agent plugin](https://github.com/serverless/agent-plugins), which loads them in every project without writing files into it ([Install the agent plugin](guides/agent-skills.md#install-the-agent-plugin)). The plugin doesn't check sign-in or AWS credentials; `serverless agent setup` does.
+
 ### Installing behind a proxy or firewall
 
 During installation, the Serverless Framework CLI downloads its binary from `install.serverless.com`. When it runs, it connects to these hosts over HTTPS (port 443):

@@ -21,7 +21,7 @@ keywords:
 
 # serverless agent skills install
 
-`serverless agent skills install` writes the [Agent Skills](../../../guides/agent-skills.md) bundled with the Serverless Framework CLI to disk: the project skills into the service directory, and the user-level `serverless-framework` skill into your home directory. Skills are instruction files that AI coding agents (Claude Code, Codex, Cursor and other agents that read the [open Agent Skills format](https://agentskills.io)) load when a task involves their feature. Use it to install or refresh skills only; [`serverless agent setup`](./agent-setup.md) installs the same skills and also reports whether sign-in and AWS credentials are ready.
+`serverless agent skills install` writes the [Agent Skills](../../../guides/agent-skills.md) bundled with the Serverless Framework CLI to disk: the project skills into the service directory, and the user-level `serverless-framework` skill into your home directory. Skills are instruction files that AI coding agents (Claude Code, Codex, Cursor and other agents that read the [open Agent Skills format](https://agentskills.io)) load when a task involves their feature. Use it to install or refresh skills only; [`serverless agent setup`](./agent-setup.md) installs the same skills and also reports whether sign-in and AWS credentials are ready. In Claude Code, Codex, GitHub Copilot CLI and Gemini CLI, the Framework's [agent plugin](https://github.com/serverless/agent-plugins) is the alternative to both commands ([Install the agent plugin](../../../guides/agent-skills.md#install-the-agent-plugin)).
 
 ```bash
 serverless agent skills install
@@ -110,4 +110,5 @@ serverless agent skills install --dir claude,agents
 
 - [`serverless agent setup`](./agent-setup.md): install the skills and report the environment status.
 - [`serverless agent skills list and read`](./agent-skills-read.md): see a bundled skill without installing it.
+- [Install the agent plugin](../../../guides/agent-skills.md#install-the-agent-plugin): get the same skills as a plugin in Claude Code, Codex, GitHub Copilot CLI or Gemini CLI.
 - [Agent Skills](../../../guides/agent-skills.md): how agents load the skills, and how to customize one.
