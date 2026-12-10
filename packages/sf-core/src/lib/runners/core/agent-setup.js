@@ -266,6 +266,7 @@ export default async function agentSetup({
       ...(lines.duplicate ? [lines.duplicate] : []),
     )
     if (lines.fallback) skillEntries.push(lines.fallback)
+    if (lines.unwritable) skillEntries.push(lines.unwritable)
     // New files in someone's repo need a reason and a next step: say why
     // they are there (they load on demand, so a service without the feature
     // still gets help adding it) and that they are meant to be committed.

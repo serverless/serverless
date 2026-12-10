@@ -1195,6 +1195,96 @@ describe('a repository with several services', () => {
     expect(output).toContain(DUPLICATE)
   })
 
+  const blockService = async () => {
+    await writeFile(path.join(svcA, '.claude'), '')
+    await writeFile(path.join(svcA, '.agents'), '')
+  }
+
+  it('agent skills install moves only the root skills folder that is not writable', async () => {
+    await writeFile(path.join(repo, '.agents'), '')
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+      options: { dir: ['claude', 'agents'] },
+    })
+    expect(existsSync(skillMd(repo, '.claude', 'sls-project'))).toBe(true)
+    expect(existsSync(skillMd(svcA, '.agents', 'sls-project'))).toBe(true)
+    expect(existsSync(path.join(svcA, '.claude'))).toBe(false)
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        'Target: ../../.claude/skills',
+        'Target: .agents/skills',
+        ROOT_FROM_SERVICE,
+        'project skills: .agents/skills at the repository root (../..) is not writable here, so that copy was installed for this service only; run this command at the repository root to share one copy',
+      ]),
+    )
+    expect(messages).not.toContain(FALLBACK)
+  })
+
+  it('agent skills install says so when neither the root nor the service is writable', async () => {
+    await blockRoot()
+    await blockService()
+    const { report, messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(report.changes).toEqual([])
+    expect(report.skipped.every((s) => s.reason === 'unwritable')).toBe(true)
+    expect(messages).toContain(
+      'project skills: neither the repository root (../..) nor this service is writable here, so they were not installed',
+    )
+    expect(messages).not.toContain(FALLBACK)
+    expect(messages).not.toContain(ROOT_FROM_SERVICE)
+  })
+
+  it('agent setup reports both failures when neither the root nor the service is writable', async () => {
+    await blockRoot()
+    await blockService()
+    const { output } = await runSetup({
+      configFilePath: inService.configFilePath(),
+      options: {},
+      homeDir: home,
+    })
+    expect(output).toContain(
+      'sls-project: target not writable — skipped (../../.claude/skills)',
+    )
+    expect(output).toContain(
+      'sls-project: target not writable — skipped (.claude/skills)',
+    )
+    expect(output).toContain(
+      'project skills: neither the repository root (../..) nor this service is writable here, so they were not installed',
+    )
+    expect(output).not.toContain(FALLBACK)
+  })
+
+  it('never advises deleting a copy the user customized', async () => {
+    await install({ configFilePath: undefined, cwd: repo })
+    await syncSkills({
+      bundledSkills: [fixture('sls-project', 'project')],
+      targetDirs: [path.join(svcA, '.agents', 'skills')],
+    })
+    const custom = path.join(svcA, '.claude', 'skills', 'sls-project')
+    await mkdir(custom, { recursive: true })
+    await writeFile(
+      path.join(custom, 'SKILL.md'),
+      '---\nname: sls-project\ndescription: mine\n---\nmine\n',
+    )
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(messages).toContain(
+      '  · this service also holds its own copy of the project skills, below the shared one at the repository root (../..), so some agents list each skill twice; delete sls-project from .agents/skills here to keep one',
+    )
+  })
+
+  it('agent skills install below the root with no config updates a copy above it', async () => {
+    await install({ configFilePath: undefined, cwd: repo })
+    const { messages } = await install({ configFilePath: undefined, cwd: docs })
+    expect(existsSync(path.join(docs, '.claude'))).toBe(false)
+    expect(messages).toContain('Target: ../.claude/skills')
+    expect(messages).not.toContain(
+      'project skills: no serverless.yml in this directory; run this command in a service directory, or at the repository root (..) to share one copy with every service',
+    )
+  })
+
   it('agent setup below the root with no config writes no project skills', async () => {
     const { result } = await runSetup({
       configFilePath: undefined,

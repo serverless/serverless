@@ -32,32 +32,52 @@ export const toDisplayPath = (relativePath) =>
   relativePath.split(path.sep).join('/')
 
 /**
- * Normalize the repeatable `--dir` flag.
- * It may arrive as an array, a single string, or (when the CLI re-serializes
- * argv internally) a comma-joined string like "claude,agents". Valid values
- * never contain commas, so a comma is unambiguously a delimiter.
- * Shared with `agent setup`, which honors the same flag.
- * @returns {string[]|undefined} undefined when the flag was not given
- */
-/**
  * The lines that explain where the project skills went, shared with `agent
  * setup`. `result` is syncProjectSite's; `site` is resolveProjectSite's.
- * `fallback` and `rootInstall` are set only when a first install happened at
- * (or was meant for) the repository root; `duplicate` when this service holds
- * its own copy below a shared one, which some agents then list twice.
+ *  - `rootInstall`: a first install wrote at the repository root.
+ *  - `fallback`: a skills folder at the repository root could not be written,
+ *    so the service got it instead.
+ *  - `unwritable`: neither the repository root nor the service could be
+ *    written.
+ *  - `duplicate`: this service holds its own managed copy of skills that a
+ *    shared copy above it also holds, which some agents then list twice.
  */
 export const describeProjectSite = ({ site, result, projectSkills }) => {
   const rel = (dir) => toDisplayPath(site.relative(dir))
+  // The folder that holds a skills folder (`<home>/.claude/skills`).
+  const homeOf = (dir) => path.dirname(path.dirname(dir))
   const lines = {}
-  if (result.fellBack) {
-    lines.fallback = `project skills: the repository root (${rel(site.root)}) is not writable here, so they were installed for this service only; run this command at the repository root to share one copy`
-  } else if (
+  const rootHome = site.homes[0]
+  const wroteAtRoot =
     (site.kind === 'root' || site.kind === 'root-from-service') &&
-    result.report.changes.length
-  ) {
+    result.report.changes.some((change) => homeOf(change.dir) === rootHome)
+  // Some skills folder at the root took the skills (or already had them).
+  const someAtRoot = result.dirs.some(
+    (dir) =>
+      homeOf(dir) === rootHome &&
+      (result.report.changes.some((change) => change.dir === dir) ||
+        result.report.skipped.some(
+          (skip) => skip.dir === dir && skip.reason !== 'unwritable',
+        )),
+  )
+  const fellBack = result.fellBack ?? []
+  const unwritable = result.unwritable ?? []
+  if (wroteAtRoot) {
     lines.rootInstall = `project skills: installed at the repository root${
       site.kind === 'root' ? '' : ` (${rel(site.root)})`
     }, shared by every service in this repository`
+  }
+  if (fellBack.length) {
+    lines.fallback = someAtRoot
+      ? `project skills: ${fellBack.join(' and ')} at the repository root (${rel(site.root)}) is not writable here, so that copy was installed for this service only; run this command at the repository root to share one copy`
+      : `project skills: the repository root (${rel(site.root)}) is not writable here, so they were installed for this service only; run this command at the repository root to share one copy`
+  }
+  if (unwritable.length) {
+    lines.unwritable = `project skills: neither the repository root (${rel(site.root)}) nor this service is writable here, so ${
+      someAtRoot || fellBack.length
+        ? `the ${unwritable.join(' and ')} copy was`
+        : 'they were'
+    } not installed`
   }
   if (
     site.kind === 'existing' &&
@@ -69,15 +89,56 @@ export const describeProjectSite = ({ site, result, projectSkills }) => {
       shared === site.root
         ? `at the repository root (${rel(shared)})`
         : `in ${rel(shared)}`
-    const names = projectSkills.map((skill) => skill.name)
-    const own = result.dirs
-      .filter((dir) => path.dirname(path.dirname(dir)) === site.startDir)
-      .map(rel)
-    lines.duplicate = `this service also holds its own copy of the project skills, below the shared one ${where}, so some agents list each skill twice; delete ${names.join(', ')} from ${own.join(' and ')} here to keep one`
+    const { changes, skipped } = result.report
+    // A copy is current when this run wrote it or found it up to date.
+    const current = (skill, dir) =>
+      changes.some((c) => c.skill === skill && c.dir === dir) ||
+      skipped.some(
+        (s) => s.skill === skill && s.dir === dir && s.reason === 'up-to-date',
+      )
+    const sharedDirs = result.dirs.filter(
+      (dir) => homeOf(dir) !== site.startDir,
+    )
+    // Advise deleting only managed copies here whose shared counterpart is
+    // current: never a skill the user customized, and never one the shared
+    // copy failed to take.
+    const advice = result.dirs
+      .filter((dir) => homeOf(dir) === site.startDir)
+      .map((dir) => ({
+        dir,
+        names: projectSkills
+          .map((skill) => skill.name)
+          .filter(
+            (name) =>
+              current(name, dir) &&
+              sharedDirs.some((sharedDir) => current(name, sharedDir)),
+          ),
+      }))
+      .filter(({ names }) => names.length)
+    if (advice.length) {
+      // Folders that hold the same skills share one clause.
+      const byNames = new Map()
+      for (const { dir, names } of advice) {
+        const key = names.join(', ')
+        byNames.set(key, [...(byNames.get(key) ?? []), rel(dir)])
+      }
+      const what = [...byNames]
+        .map(([names, dirs]) => `${names} from ${dirs.join(' and ')}`)
+        .join('; and ')
+      lines.duplicate = `this service also holds its own copy of the project skills, below the shared one ${where}, so some agents list each skill twice; delete ${what} here to keep one`
+    }
   }
   return lines
 }
 
+/**
+ * Normalize the repeatable `--dir` flag.
+ * It may arrive as an array, a single string, or (when the CLI re-serializes
+ * argv internally) a comma-joined string like "claude,agents". Valid values
+ * never contain commas, so a comma is unambiguously a delimiter.
+ * Shared with `agent setup`, which honors the same flag.
+ * @returns {string[]|undefined} undefined when the flag was not given
+ */
 export const normalizeDirFlags = (dir) =>
   dir === undefined
     ? undefined
@@ -138,7 +199,7 @@ export default async function agentSkillsInstall({
   let report = { changes: [], skipped: [] }
   // Where the project skills went, printed after the user half beside the
   // other `project skills:` line.
-  let siteLine
+  let siteLines = []
   if (site.homes.length) {
     // --dir narrows both halves: these project dirs and the user dirs below.
     const project = await syncProjectSite({
@@ -172,7 +233,9 @@ export default async function agentSkillsInstall({
       logger.notice(`  · ${pluginCopyNote(copy)}`)
     }
     if (lines.duplicate) logger.notice(`  · ${lines.duplicate}`)
-    siteLine = lines.rootInstall ?? lines.fallback
+    siteLines = [lines.rootInstall, lines.fallback, lines.unwritable].filter(
+      Boolean,
+    )
   }
 
   if (userSkills.length) {
@@ -207,7 +270,7 @@ export default async function agentSkillsInstall({
     }
   }
 
-  if (siteLine) logger.notice(siteLine)
+  for (const line of siteLines) logger.notice(line)
   if (site.kind === 'none' && projectSkills.length) {
     logger.notice(
       site.root

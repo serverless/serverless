@@ -56,7 +56,7 @@ To install the skills without the environment report, run this in your service d
 serverless agent skills install
 ```
 
-Outside a service directory and the repository root, the command installs only the user-level skill and says that project skills need a service directory. The command needs no Serverless sign-in, and re-running it updates the skills.
+Outside a service directory and the repository root, the command installs only the user-level skill and says that project skills need a service directory. If a copy of the project skills already sits above that directory, up to the repository root, it updates that copy and adds none. The command needs no Serverless sign-in, and re-running it updates the skills.
 
 The skills are written to one or both of these directories, in the service for project skills and in your home directory (`~/`) for the user-level skill:
 
@@ -100,7 +100,7 @@ my-repo/
     worker/serverless.yml
 ```
 
-At the repository root, `serverless agent setup` and `serverless agent skills install` install the project skills even without a `serverless.yml` there. In a service, the two commands look for project skills in the service and in every folder above it, up to the repository root, and update the copies they find instead of adding another. When a service below the repository root has no copy on its way up, the commands install the project skills at the repository root, so the first run in any service sets up the shared copy. When the repository root isn't writable, for example in an agent sandbox that limits writes to the working folder, they install the project skills in the service and say why. The [automatic update](#automatic-updates) after other commands in a service updates the shared copy too, and never creates one.
+At the repository root, `serverless agent setup` and `serverless agent skills install` install the project skills even without a `serverless.yml` there. In a service, the two commands look for project skills in the service and in every folder above it, up to the repository root, and update the copies they find instead of adding another. When a service below the repository root has no copy on its way up, the commands install the project skills at the repository root, so the first run in any service sets up the shared copy. When the repository root isn't writable, for example in an agent sandbox that limits writes to the working folder, they install the project skills in the service and say why; the same goes for one skills directory at the root that isn't writable. The [automatic update](#automatic-updates) after other commands in a service updates the shared copy too, and never creates one.
 
 Agents find the shared copy from any service, except Gemini CLI:
 

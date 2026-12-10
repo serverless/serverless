@@ -129,21 +129,34 @@ const emptyResult = () => ({
   pluginCopies: [],
 })
 
-/** Nothing was written because every write failed. */
-const notWritable = ({ report }) =>
-  !report.changes.length &&
-  report.skipped.length > 0 &&
-  report.skipped.every((skip) => skip.reason === 'unwritable')
+/**
+ * The skills folders in `report` where nothing was written because every
+ * write failed.
+ */
+const unwritableDirs = ({ report }) => {
+  const dirs = [...new Set(report.skipped.map((skip) => skip.dir))]
+  return dirs.filter(
+    (dir) =>
+      !report.changes.some((change) => change.dir === dir) &&
+      report.skipped
+        .filter((skip) => skip.dir === dir)
+        .every((skip) => skip.reason === 'unwritable'),
+  )
+}
 
 /**
  * Converge the project skills into every folder of `site.homes`, each through
  * the usual ladder (resolveTargetDirs) and plugin rules (syncProjectSkills).
  * `mode: 'auto'` (the automatic update) only updates skills folders that
  * already hold managed skills. When a first install at the repository root
- * from a service can't write there (an agent sandbox that limits writes to the
- * working folder), it installs in the service instead and sets `fellBack`.
+ * from a service can't write a skills folder there (an agent sandbox that
+ * limits writes to the working folder), it installs that folder in the
+ * service instead and names it in `fellBack`; when the service can't be
+ * written either, it names it in `unwritable` and reports both failures.
  *
- * @returns {Promise<{report: {changes: Array, skipped: Array}, dirs: string[], pluginCopies: Array, fellBack: boolean}>}
+ * @returns {Promise<{report: {changes: Array, skipped: Array}, dirs: string[], pluginCopies: Array, fellBack: string[], unwritable: string[]}>}
+ *   `fellBack` and `unwritable` hold skills folders relative to their home
+ *   (`.claude/skills`); `fellBack` is empty when nothing fell back.
  */
 export const syncProjectSite = async ({
   site,
@@ -152,13 +165,18 @@ export const syncProjectSite = async ({
   dirFlags,
   homeDir,
 }) => {
-  const syncAt = async (serviceDir) => {
-    const targetDirs = await resolveTargetDirs({
+  const syncAt = async (serviceDir, only) => {
+    let targetDirs = await resolveTargetDirs({
       mode,
       dirFlags,
       serviceDir,
       homeDir,
     })
+    // A fallback writes exactly the folders that failed at the root.
+    if (only)
+      targetDirs = only.map((folder) =>
+        path.join(serviceDir, ...folder.split('/')),
+      )
     if (!targetDirs.length) return emptyResult()
     const result = await syncProjectSkills({
       projectSkills,
@@ -181,18 +199,47 @@ export const syncProjectSite = async ({
     }
   }
 
-  const merged = { ...emptyResult(), fellBack: false }
-  for (const home of site.homes) {
-    let result = await syncAt(home)
-    if (site.kind === 'root-from-service' && notWritable(result)) {
-      result = await syncAt(site.startDir)
-      merged.fellBack = true
-    }
-    merged.report.changes.push(...result.report.changes)
-    merged.report.skipped.push(...result.report.skipped)
+  // The skills folder of `dir`, relative to `home`, slash-separated.
+  const folderOf = (home, dir) =>
+    path.relative(home, dir).split(path.sep).join('/')
+
+  const merged = { ...emptyResult(), fellBack: [], unwritable: [] }
+  const add = (result, { except = [], pluginCopies = true } = {}) => {
+    const keep = (entry) => !except.includes(entry.dir)
+    merged.report.changes.push(...result.report.changes.filter(keep))
+    merged.report.skipped.push(...result.report.skipped.filter(keep))
     for (const dir of result.dirs)
-      if (!merged.dirs.includes(dir)) merged.dirs.push(dir)
-    merged.pluginCopies.push(...result.pluginCopies)
+      if (!except.includes(dir) && !merged.dirs.includes(dir))
+        merged.dirs.push(dir)
+    if (pluginCopies) merged.pluginCopies.push(...result.pluginCopies)
+  }
+  for (const home of site.homes) {
+    const result = await syncAt(home)
+    const failed =
+      site.kind === 'root-from-service' ? unwritableDirs(result) : []
+    if (!failed.length) {
+      add(result)
+      continue
+    }
+    const retried = failed.map((dir) => folderOf(home, dir))
+    const fallback = await syncAt(site.startDir, retried)
+    const stillFailed = unwritableDirs(fallback).map((dir) =>
+      folderOf(site.startDir, dir),
+    )
+    // A root folder the service took over leaves the report; one that failed
+    // in both places stays, beside the service's failure.
+    const tookOver = failed.filter(
+      (dir) => !stillFailed.includes(folderOf(home, dir)),
+    )
+    const folders = tookOver.map((dir) => folderOf(home, dir))
+    add(result, {
+      except: tookOver,
+      // The service's check of its own .claude/skills replaces the root's.
+      pluginCopies: !retried.includes(DIR_MAP.claude),
+    })
+    add(fallback)
+    merged.fellBack.push(...folders)
+    merged.unwritable.push(...stillFailed)
   }
   return merged
 }

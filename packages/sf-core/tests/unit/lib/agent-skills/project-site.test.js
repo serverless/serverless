@@ -270,7 +270,7 @@ describe('syncProjectSite', () => {
       projectSkills,
       homeDir: home,
     })
-    expect(result.fellBack).toBe(false)
+    expect(result.fellBack).toEqual([])
     expect(
       existsSync(path.join(repo, '.claude', 'skills', 'sls-project')),
     ).toBe(true)
@@ -294,7 +294,7 @@ describe('syncProjectSite', () => {
       projectSkills,
       homeDir: home,
     })
-    expect(result.fellBack).toBe(true)
+    expect(result.fellBack).toEqual(['.claude/skills', '.agents/skills'])
     expect(existsSync(path.join(svc, '.claude', 'skills', 'sls-project'))).toBe(
       true,
     )
