@@ -7,7 +7,7 @@ Why not create the runtime in each run: when a runtime is deleted, Lambda keeps 
 ## What it provisions
 
 - `template.yml`: the runtime `sls-integration-test-node24`, its version `v1` and the alias `stable` (all with `DeletionPolicy: Retain`, so deleting the stack does not reserve the name for 30 days), and the SSM `String` parameter `/cmr-integration-test/runtime-alias-arn` holding the alias ARN.
-- `Dockerfile`: the runtime image, the Lambda Node.js 24 base image plus the marker file `/var/runtime-opt/sls-integration-runtime` that the suite's function returns.
+- `Dockerfile`: the runtime image, the Lambda Node.js base image plus the marker file `/var/runtime-opt/sls-integration-runtime` that the suite's function returns. The suite checks only the marker, not the Node.js version.
 
 ## Create it (once per account)
 
@@ -39,5 +39,7 @@ serverless deploy --stack sls-integration-test-customer-managed-runtime --region
 `serverless deploy` in a directory that holds a `template.yml` deploys it as a CloudFormation stack. The ECR repository and the image push stay outside the template: CloudFormation creates the runtime version from an image that must already exist.
 
 Keep the image in the repository: a runtime version whose image is deleted stops working.
+
+Lambda resolves the image tag to a digest when it creates a runtime version, so the runtime in an account keeps the image it was created with. A later change to the `Dockerfile`, such as a base image update, reaches an account only when you build and push the image under a new tag and create a new runtime version from it, then point the `stable` alias at that version.
 
 The roles that run the suites need `ssm:GetParameter` on the parameter and `lambda:AssociateRuntimeAlias` on the alias ARN, in addition to what deploying a service needs.
