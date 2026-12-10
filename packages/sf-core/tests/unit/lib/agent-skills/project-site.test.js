@@ -302,6 +302,40 @@ describe('syncProjectSite', () => {
     expect(result.dirs.every((dir) => dir.startsWith(svc))).toBe(true)
   })
 
+  it('reports no fallback when the service keeps a customized copy in the folder the root could not take', async () => {
+    const { repo, svc } = await makeRepo()
+    await writeFile(path.join(repo, '.agents'), '')
+    const custom = path.join(svc, '.agents', 'skills', 'sls-project')
+    await mkdir(custom, { recursive: true })
+    await writeFile(
+      path.join(custom, 'SKILL.md'),
+      '---\nname: sls-project\ndescription: mine\n---\nmine\n',
+    )
+    const site = await resolveProjectSite({
+      startDir: svc,
+      hasConfig: true,
+      homeDir: home,
+    })
+    const result = await syncProjectSite({
+      site,
+      projectSkills,
+      dirFlags: ['claude', 'agents'],
+      homeDir: home,
+    })
+    expect(result.fellBack).toEqual([])
+    expect(result.unwritable).toEqual([])
+    expect(result.report.changes.map((c) => c.dir)).toEqual([
+      path.join(repo, '.claude', 'skills'),
+    ])
+    expect(result.report.skipped).toEqual([
+      {
+        skill: 'sls-project',
+        dir: path.join(svc, '.agents', 'skills'),
+        reason: 'ejected',
+      },
+    ])
+  })
+
   it('updates every level that holds a copy and creates none', async () => {
     const { repo, svc } = await makeRepo()
     await putSkill(repo, '.agents', 'sls-project')

@@ -1228,8 +1228,12 @@ describe('a repository with several services', () => {
     })
     expect(report.changes).toEqual([])
     expect(report.skipped.every((s) => s.reason === 'unwritable')).toBe(true)
-    expect(messages).toContain(
-      'project skills: neither the repository root (../..) nor this service is writable here, so they were not installed',
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        '  · sls-project: target not writable — skipped (../../.claude/skills)',
+        '  · sls-project: target not writable — skipped (.claude/skills)',
+        'project skills: neither the repository root (../..) nor this service is writable here, so they were not installed',
+      ]),
     )
     expect(messages).not.toContain(FALLBACK)
     expect(messages).not.toContain(ROOT_FROM_SERVICE)
@@ -1273,6 +1277,28 @@ describe('a repository with several services', () => {
     expect(messages).toContain(
       '  · this service also holds its own copy of the project skills, below the shared one at the repository root (../..), so some agents list each skill twice; delete sls-project from .agents/skills here to keep one',
     )
+  })
+
+  it('never advises deleting a copy that agents read from another folder than the shared one', async () => {
+    await install({
+      configFilePath: undefined,
+      cwd: repo,
+      options: { dir: ['claude'] },
+    })
+    await syncSkills({
+      bundledSkills: [fixture('sls-project', 'project')],
+      targetDirs: [path.join(svcA, '.agents', 'skills')],
+    })
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        'Target: .agents/skills',
+        'Target: ../../.claude/skills',
+      ]),
+    )
+    expect(messages.some((m) => m.includes('delete sls-project'))).toBe(false)
   })
 
   it('agent skills install below the root with no config updates a copy above it', async () => {

@@ -223,22 +223,36 @@ export const syncProjectSite = async ({
     }
     const retried = failed.map((dir) => folderOf(home, dir))
     const fallback = await syncAt(site.startDir, retried)
-    const stillFailed = unwritableDirs(fallback).map((dir) =>
-      folderOf(site.startDir, dir),
+    // Each retried folder in the service: took a write (it fell back), holds
+    // only copies it keeps (customized or current, reported as such), or
+    // could not be written either.
+    const inService = (dir, entries) =>
+      entries.some((entry) => folderOf(site.startDir, entry.dir) === dir)
+    const tookOver = retried.filter((folder) =>
+      inService(folder, fallback.report.changes),
     )
-    // A root folder the service took over leaves the report; one that failed
-    // in both places stays, beside the service's failure.
-    const tookOver = failed.filter(
+    const stillFailed = retried.filter(
+      (folder) =>
+        !tookOver.includes(folder) &&
+        inService(
+          folder,
+          fallback.report.skipped.filter(
+            (skip) => skip.reason === 'unwritable',
+          ),
+        ),
+    )
+    // A root folder the service serves leaves the report; one that failed in
+    // both places stays, beside the service's failure.
+    const served = failed.filter(
       (dir) => !stillFailed.includes(folderOf(home, dir)),
     )
-    const folders = tookOver.map((dir) => folderOf(home, dir))
     add(result, {
-      except: tookOver,
+      except: served,
       // The service's check of its own .claude/skills replaces the root's.
       pluginCopies: !retried.includes(DIR_MAP.claude),
     })
     add(fallback)
-    merged.fellBack.push(...folders)
+    merged.fellBack.push(...tookOver)
     merged.unwritable.push(...stillFailed)
   }
   return merged

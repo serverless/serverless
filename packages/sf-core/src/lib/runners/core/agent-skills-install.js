@@ -96,6 +96,7 @@ export const describeProjectSite = ({ site, result, projectSkills }) => {
       skipped.some(
         (s) => s.skill === skill && s.dir === dir && s.reason === 'up-to-date',
       )
+    const folderIn = (dir) => path.relative(homeOf(dir), dir)
     const sharedDirs = result.dirs.filter(
       (dir) => homeOf(dir) !== site.startDir,
     )
@@ -111,7 +112,13 @@ export const describeProjectSite = ({ site, result, projectSkills }) => {
           .filter(
             (name) =>
               current(name, dir) &&
-              sharedDirs.some((sharedDir) => current(name, sharedDir)),
+              // The same agent folder: Claude Code reads only .claude/skills,
+              // the other agents only .agents/skills.
+              sharedDirs.some(
+                (sharedDir) =>
+                  folderIn(sharedDir) === folderIn(dir) &&
+                  current(name, sharedDir),
+              ),
           ),
       }))
       .filter(({ names }) => names.length)
@@ -227,6 +234,11 @@ export default async function agentSkillsInstall({
     for (const s of report.skipped.filter((s) => s.reason === 'ejected')) {
       logger.notice(
         `  · ${s.skill}: customized by you (no managed-by) — skipped`,
+      )
+    }
+    for (const s of report.skipped.filter((s) => s.reason === 'unwritable')) {
+      logger.notice(
+        `  · ${s.skill}: target not writable — skipped (${relativize(s.dir)})`,
       )
     }
     for (const copy of project.pluginCopies) {
