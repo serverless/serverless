@@ -9,7 +9,10 @@ import { getTestStageName, runSfCore } from '../../../../utils/runSfCore'
 
 const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 
-describe('Terraform Resolvers - Remote Output', () => {
+// Skipped while HCP Terraform (app.terraform.io), which this suite reads
+// outputs from, is unavailable: every run fails with `fetch failed`.
+// Re-enable once the service is back.
+describe.skip('Terraform Resolvers - Remote Output', () => {
   const configFileDirPath = path.join(__dirname, 'fixture')
   const lambdaClient = new LambdaClient({ region: 'us-east-1' })
   const originalEnv = process.env
