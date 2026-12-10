@@ -136,7 +136,7 @@ Keep `esbuild` listed in `external` in `packages/sf-core/esbuild.js` — bundlin
 
 ## Agent Skills (`skills/`)
 
-Any content change to a skill requires bumping its `metadata.version` and regenerating the manifest, or CI fails:
+A skill whose content differs from the last release ships as one version past the release's `metadata.version` (however many edits the branch takes; a new skill ships as `1`), with the manifest regenerated, or CI fails. The linter compares against the newest `sf-core@*` tag and names the version to set:
 
 ```bash
 node packages/sf-core/scripts/lint-skills.js --update
