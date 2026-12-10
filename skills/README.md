@@ -25,16 +25,20 @@ matters for plugin users too.
     description: <non-empty, ≤1024 chars>
     metadata:
       managed-by: serverless-framework   # required — update/ownership marker
-      version: "1"                       # integer string; bump on EVERY content change
+      version: "1"                       # integer string; last release + 1 once content changes
       scope: user                        # optional: user | project (default project)
       author: Serverless Inc.            # optional
     ---
 
 Rules:
 
-- Bump `metadata.version` whenever content changes, then run
+- A skill whose content differs from the last release ships as one version
+  past the release's (`git show <newest sf-core@* tag>:skills/manifest.json`),
+  however many edits and base merges the branch takes; a skill the release
+  didn't have ships as `1`. After each change run
   `node packages/sf-core/scripts/lint-skills.js --update` and commit
-  `skills/manifest.json` alongside. CI fails otherwise.
+  `skills/manifest.json` alongside. CI fails otherwise, and its message names
+  the version to set.
 - Aux files are never deleted from user installs — add/rename files rather
   than repurposing existing names.
 - `scope: user` installs the skill into the user's home skill directories
