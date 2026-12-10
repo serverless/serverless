@@ -31,9 +31,13 @@ const contentHash = (skill) =>
 const UPDATE_HINT =
   'run `node packages/sf-core/scripts/lint-skills.js --update` and commit skills/manifest.json'
 
+/** A skill's manifest entry, or undefined: only the manifest's own keys count. */
+const entryFor = (manifest, name) =>
+  Object.hasOwn(manifest, name) ? manifest[name] : undefined
+
 /** Problems with a skill's version against the last release's manifest. */
 const releaseErrors = (skill, hash, { tag, manifest }) => {
-  const released = manifest[skill.name]
+  const released = entryFor(manifest, skill.name)
   const name = `Skill "${skill.name}"`
   if (!released) {
     return skill.version === 1
@@ -120,7 +124,7 @@ export const lintSkills = async ({
   const next = {}
   for (const skill of skills) {
     const hash = contentHash(skill)
-    const prev = manifest[skill.name]
+    const prev = entryFor(manifest, skill.name)
     if (release) {
       errors.push(...releaseErrors(skill, hash, release))
       if (
@@ -141,7 +145,7 @@ export const lintSkills = async ({
     await writeFile(manifestPath, `${JSON.stringify(next, null, 2)}\n`)
   } else if (!update) {
     for (const skill of skills) {
-      if (!manifest[skill.name]) {
+      if (!entryFor(manifest, skill.name)) {
         errors.push(
           `Skill "${skill.name}" not in manifest — run with --update and commit skills/manifest.json`,
         )

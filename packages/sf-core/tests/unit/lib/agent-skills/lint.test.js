@@ -287,6 +287,27 @@ it('picks the newest sf-core release tag by version, ignoring others', () => {
   expect(newestReleaseTag(['v1.0.0'])).toBeUndefined()
 })
 
+it('treats a skill named after an Object property as absent from a manifest', async () => {
+  // `manifest.constructor` is Object.prototype.constructor unless the manifest
+  // has its own entry, which must not count as a released skill.
+  await rm(path.join(dir, 'sls-test'), { recursive: true })
+  await mkdir(path.join(dir, 'constructor'))
+  await writeFile(
+    path.join(dir, 'constructor', 'SKILL.md'),
+    md(2).replace('name: sls-test', 'name: constructor'),
+  )
+  const release = { tag: 'sf-core@4.48.0', manifest: {} }
+  const res = await lintSkills({ skillsDir: dir, manifestPath, release })
+  expect(res.errors).toEqual([
+    'Skill "constructor": not in sf-core@4.48.0, so it ships as version 1 — set metadata.version to 1 and rerun with --update',
+    'Skill "constructor" not in manifest — run with --update and commit skills/manifest.json',
+  ])
+  const fallback = await lintSkills({ skillsDir: dir, manifestPath })
+  expect(fallback.errors).toEqual([
+    'Skill "constructor" not in manifest — run with --update and commit skills/manifest.json',
+  ])
+})
+
 describe('reading the last release from git', () => {
   const git = (cwd, ...args) =>
     execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
