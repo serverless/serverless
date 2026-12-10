@@ -46,7 +46,7 @@ The CLI bundles these skills; `serverless agent skills list` names the ones your
 | `serverless-sandboxes` | Project    | Running isolated workloads with the `sandboxes` feature (AWS Lambda MicroVMs) |
 | `serverless-upgrade`   | Project    | Upgrading services from v1, v2 or v3 to v4                                    |
 
-A user-level skill goes into your home directory and works in every project. Project skills go into a service directory, where you can commit them for your team.
+A user-level skill goes into your home directory and works in every project. Project skills go into a service directory. Committing them is optional; see [Share the skills with your team](#share-the-skills-with-your-team).
 
 ## Install Agent Skills
 
@@ -78,7 +78,7 @@ serverless agent skills install --dir claude --dir agents
 
 `--dir` is repeatable and also accepts a comma-separated list (`--dir claude,agents`). Another value stops the command with `Unknown --dir value`.
 
-Commit the installed project skills, so your team's agents and new teammates get them too.
+Whether to commit the installed project skills depends on who works on the repository: see [Share the skills with your team](#share-the-skills-with-your-team).
 
 ## Install the agent plugin
 
@@ -206,6 +206,15 @@ enabled = false
 New Codex sessions then load only the plugin's copies. Other agents still load the copies in `.agents/skills`, and the CLI keeps them up to date.
 
 Gemini CLI and GitHub Copilot CLI list each skill once: the copy in `.agents/skills` takes the place of the plugin's copy.
+
+## Share the skills with your team
+
+Committing the project skills to your repository is optional. Every agent that runs on a developer's machine can get the skills without them:
+
+- **You and your teammates** get the skills from the [agent plugin](#install-the-agent-plugin), or from running `serverless agent setup` in the service on each machine. Neither needs anything committed.
+- **Cloud and CI agents** that start from a fresh clone of the repository, such as Codex cloud, GitHub Copilot coding agent or Claude Code on the web, see only what the repository holds, unless their environment's setup installs the plugin or runs `serverless agent setup`. To give them the skills, commit the project skills: `.claude/skills/serverless-*` and `.agents/skills/serverless-*` in the service.
+
+Committed project skills are files the CLI manages. When a newer CLI bundles a newer version of a skill, the next `serverless` command in the service rewrites it, and the change shows up as a diff to commit; an older CLI never downgrades it ([Automatic updates](#automatic-updates)). `serverless deploy` and `serverless package` leave the skills out of the function package.
 
 ## Automatic updates
 

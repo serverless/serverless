@@ -10,8 +10,9 @@ and `serverless dev` need both.
 
 Installs this skill at the user level and, inside a service directory, the
 Framework's project skills into the project (each one loads only when a task
-involves its feature, including adding it to the service; they are meant to
-be committed, and deployments leave them out). Ends with an
+involves its feature, including adding it to the service; committing them is
+optional and gives them to cloud and CI agents that start from a fresh clone,
+and deployments leave them out). Ends with an
 `environment:` report — service presence, Serverless authentication, AWS
 credentials — where every failing line carries its fix, then a `docs:` line
 pointing to this skill. Idempotent: re-run it whenever you are unsure of the

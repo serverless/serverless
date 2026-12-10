@@ -11,7 +11,7 @@ description: >-
   and the rest).
 metadata:
   managed-by: serverless-framework
-  version: '8'
+  version: '9'
   scope: user
   author: Serverless Inc.
 ---
@@ -28,9 +28,10 @@ resources they need, as one stack per stage.
   that directory, even when this skill is already installed. It adds the
   Framework's project skills (one per feature) to the project and reports
   sign-in, AWS credentials, and the service, with a fix for anything missing.
-  Commit the project skills and keep them even when the service doesn't use a
-  feature yet: each one loads only when a task involves its feature,
-  including adding it.
+  Keep the project skills even when the service doesn't use a feature yet:
+  each one loads only when a task involves its feature, including adding it.
+  Committing them is optional; it gives them to cloud and CI agents that
+  start from a fresh clone of the repository.
 - Sort out sign-in with the user before the work that needs it: every command
   that builds or deploys needs it and AWS credentials
   ([references/cli.md](references/cli.md)), `serverless package` included.

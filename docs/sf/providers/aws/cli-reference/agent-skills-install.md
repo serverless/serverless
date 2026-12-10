@@ -53,7 +53,7 @@ Each skill is a folder named after the skill, with its `SKILL.md` and reference 
 
 - **The user-level `serverless-framework` skill** goes into `~/.claude/skills/` and `~/.agents/skills/`: with `--dir`, the directories it names; without it, those of the agents found in your home directory (the markers in rule 3), or both when none is found. When the environment has no home directory, the user-level install is skipped and the output says so. When an installed Claude Code plugin already provides the skill at the bundled version or newer, the command doesn't add a copy to `~/.claude/skills/`, unless you pass `--dir claude`; see [Skills that Claude Code loads from a plugin](../../../guides/agent-skills.md#skills-that-claude-code-loads-from-a-plugin).
 
-Commit the project skills so teammates' agents get them. `serverless deploy` and `serverless package` leave `.claude/skills/serverless-*` and `.agents/skills/serverless-*` out of the function package.
+Committing the project skills is optional: commit them when cloud or CI agents work from a fresh clone of the repository (see [Share the skills with your team](../../../guides/agent-skills.md#share-the-skills-with-your-team)). `serverless deploy` and `serverless package` leave `.claude/skills/serverless-*` and `.agents/skills/serverless-*` out of the function package.
 
 ## Re-running and customized skills
 
