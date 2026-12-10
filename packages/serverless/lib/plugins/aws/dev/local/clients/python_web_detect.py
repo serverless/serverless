@@ -22,11 +22,11 @@ import traceback
 MARKER = "__SLS_PYTHON_WEB__ "
 
 
-def positional_count(function, skip=0):
-    """How many positional arguments `function` requires (after `skip`), or None when unknown.
+def positional_count(function, skip=0, required=False):
+    """How many positional arguments `function` takes (after `skip`), or None when unknown.
 
-    Arguments with a default don't count: `def app(environ, start_response, debug=False)` is
-    called with two."""
+    With `required`, arguments with a default don't count: `def app(environ, start_response,
+    debug=False)` is called with two."""
     try:
         parameters = list(inspect.signature(function).parameters.values())[skip:]
     except (TypeError, ValueError):
@@ -37,7 +37,7 @@ def positional_count(function, skip=0):
             return None
         if (
             parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD)
-            and parameter.default is parameter.empty
+            and not (required and parameter.default is not parameter.empty)
         ):
             count += 1
     return count
@@ -53,7 +53,7 @@ def kind_of(app):
     call = app if inspect.isfunction(app) or inspect.ismethod(app) else getattr(app, "__call__", None)
     if call is not None and inspect.iscoroutinefunction(call):
         return "asgi"
-    return "asgi" if positional_count(app) == 3 else "wsgi"
+    return "asgi" if positional_count(app, required=True) == 3 else "wsgi"
 
 
 def detect(target):

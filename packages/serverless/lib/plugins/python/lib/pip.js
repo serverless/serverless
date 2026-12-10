@@ -1092,8 +1092,8 @@ function getRequirements(source) {
 }
 
 /**
- * A requirement line naming a local path (`.`, `./pkg`, `../pkg`, with or
- * without `-e`) relative to `from`, rewritten relative to `to`. Other lines
+ * A requirement line naming a local path (`.`, `./pkg`, `../pkg`, `.pkg`,
+ * with or without `-e`) relative to `from`, rewritten relative to `to`. Other lines
  * are returned unchanged.
  * @param {string} req
  * @param {string} from
@@ -1101,7 +1101,7 @@ function getRequirements(source) {
  * @return {string}
  */
 function rebaseLocalRequirement(req, from, to) {
-  const match = /^(\s*(?:-e\s+)?)(\.{1,2}(?:[\\/][^\s;[#]*)?)(.*)$/.exec(req)
+  const match = /^(\s*(?:-e\s+)?)(\.[^\s;[#]*)(.*)$/.exec(req)
   if (!match) return req
   const [, flag, localPath, rest] = match
   const rebased = path

@@ -322,6 +322,8 @@ const APPS = {
   'notcallable.py': 'app = 42\n',
   'wsgi_optional.py':
     'def app(environ, start_response, debug=False):\n    return []\n',
+  'wsgi_class_optional.py':
+    'class app:\n    def __init__(self, environ, start_response=None):\n        pass\n    def __iter__(self):\n        return iter([])\n',
   'exits.py': 'import sys\nsys.exit(3)\n',
   'slow.py': 'import time\ntime.sleep(30)\n',
   'src/main.py': 'from src import util\napp = util.make()\n',
@@ -345,6 +347,7 @@ withPython('detectPythonApp (real Python)', () => {
     ['wsgi_fn:app', 'wsgi'],
     ['wsgi_obj:app', 'wsgi'],
     ['wsgi_optional:app', 'wsgi'],
+    ['wsgi_class_optional:app', 'wsgi'],
     ['noisy:app', 'wsgi'],
     ['src.main:app', 'asgi'],
   ])('%s is %s', async (app, kind) => {

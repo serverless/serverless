@@ -364,7 +364,8 @@ describe('web app installs', () => {
   it('name local paths in the module requirements from the service directory, where pip runs', async () => {
     const { plugin, servicePath } = makeService({
       files: {
-        'web/requirements.txt': 'flask\n./vendor/widget\n-e ../shared\n.\n',
+        'web/requirements.txt':
+          'flask\n./vendor/widget\n-e ../shared\n.\n.hidden\n',
       },
     })
     await webApp(plugin, {
@@ -377,7 +378,14 @@ describe('web app installs', () => {
       fs
         .readFileSync(path.join(folder, 'requirements.txt'), 'utf8')
         .split('\n'),
-    ).toEqual(['./shared', './web', './web/vendor/widget', 'flask', ''])
+    ).toEqual([
+      './shared',
+      './web',
+      './web/.hidden',
+      './web/vendor/widget',
+      'flask',
+      '',
+    ])
   })
 
   it('with both a Pipfile and a uv.lock in the module, install from the Pipfile only', async () => {
