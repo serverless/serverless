@@ -34,9 +34,11 @@ const spawnMock = jest.fn(async (cmd, args = []) => {
 
 // On Windows, Docker installs first find a bind path that Docker can mount
 // (docker.js getBindPath: `docker version`, then `docker run ... alpine ls
-// /test/<file>`). The fake Docker mounts the first one, and these probes stay
-// out of spawnMock's calls, so assertions and failure injection see only the
-// build and install commands.
+// /test/<file>`) and the user id to run as (getDockerUid: `docker run ...
+// alpine stat -c %u /bin/sh`). The fake Docker mounts the first path and
+// answers the user id 1000, and these probes stay out of spawnMock's calls,
+// so assertions and failure injection see only the build and install
+// commands.
 const isWindowsBindProbe = (cmd, args) =>
   process.platform === 'win32' &&
   cmd === 'docker' &&
@@ -46,7 +48,11 @@ jest.unstable_mockModule('child-process-ext/spawn.js', () => ({
     isWindowsBindProbe(cmd, args)
       ? {
           stdoutBuffer: Buffer.from(
-            args[0] === 'version' ? '' : args[args.length - 1],
+            args[0] === 'version'
+              ? ''
+              : args.includes('stat')
+                ? '1000'
+                : args[args.length - 1],
           ),
           stderrBuffer: Buffer.from(''),
         }
@@ -237,11 +243,12 @@ describe('function installs are unchanged', () => {
       '--target',
       folder,
       '-r',
-      path.join(folder, 'requirements.txt'),
+      // On Windows the install folder is passed with forward slashes.
+      `${folder}/requirements.txt`,
       '--cache-dir',
       path.join(cache, 'downloadCacheslspyc'),
     ])
-    expect(path.dirname(folder)).toBe(cache)
+    expect(path.normalize(path.dirname(folder))).toBe(cache)
     expect(path.basename(folder)).toMatch(
       /^[0-9a-f]{64}_[0-9a-f]{12}_x86_64_slspyc$/,
     )
@@ -299,7 +306,7 @@ describe('web app installs', () => {
       ...ARM64_PIP_FLAGS('3.15'),
     ])
     const folder = args[args.indexOf('--target') + 1]
-    expect(path.dirname(folder)).toBe(cache)
+    expect(path.normalize(path.dirname(folder))).toBe(cache)
     expect(path.basename(folder)).toMatch(/_arm64_python3\.15_binary_slspyc$/)
     expectSameInstall(dir, folder)
   })
@@ -367,8 +374,8 @@ describe('web app installs', () => {
     handlers = [pythonsWithPip(['python3', FUNCTION_PYTHON])]
     await installAllRequirements.call(plugin)
     const dir = await webApp(plugin)
-    const folders = installCalls().map(
-      ([, args]) => args[args.indexOf('--target') + 1],
+    const folders = installCalls().map(([, args]) =>
+      path.normalize(args[args.indexOf('--target') + 1]),
     )
     expect(folders).toEqual([
       path.join(servicePath, '.serverless', 'requirements'),
@@ -899,7 +906,13 @@ describe('web app installs in Docker', () => {
     await webApp(plugin)
     const [, args] = dockerRun()
     const script = args.join(' ')
-    expect(script).toContain('/bin/sh -c python -m pip install')
+    // On Linux the install is followed by chown, so the commands run in a
+    // shell; elsewhere pip is the only command and runs as is.
+    expect(script).toContain(
+      `public.ecr.aws/sam/build-python3.15:latest-arm64 ${
+        process.platform === 'linux' ? '/bin/sh -c ' : ''
+      }python -m pip install`,
+    )
     expect(script).not.toContain('python3.13')
     expect(script).not.toContain('SLS_PYTHON_VERSION_MISMATCH')
   })
