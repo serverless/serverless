@@ -214,7 +214,7 @@ Committing the project skills to your repository is optional. Every agent that r
 - **You and your teammates** get the skills from the [agent plugin](#install-the-agent-plugin), or from running `serverless agent setup` in the service on each machine. Neither needs anything committed.
 - **Cloud and CI agents** that start from a fresh clone of the repository, such as Codex cloud, GitHub Copilot coding agent or Claude Code on the web, see only what the repository holds, unless their environment's setup installs the plugin or runs `serverless agent setup`. To give them the skills, commit the project skills: `.claude/skills/serverless-*` and `.agents/skills/serverless-*` in the service.
 
-Committed project skills are files the CLI manages. When a newer CLI bundles a newer version of a skill, the next `serverless` command in the service rewrites it, and the change shows up as a diff to commit; an older CLI never downgrades it ([Automatic updates](#automatic-updates)). `serverless deploy` and `serverless package` leave the skills out of the function package.
+Committed project skills are files the CLI manages. When a newer CLI bundles a newer version of a skill, a later `serverless` command in the service rewrites it, and the change shows up as a diff to commit. Which commands update skills, and when they skip it (in CI, for example), is in [Automatic updates](#automatic-updates); an older CLI never downgrades a skill. `serverless deploy` and `serverless package` leave the skills out of the function package.
 
 ## Automatic updates
 
