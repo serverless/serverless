@@ -101,6 +101,11 @@ const DOCKER_BUILD_AMD64_BASE = readFixture(
   'docker-29.9.3-build-amd64-base-as-arm64.txt',
 )
 
+// A function's default pythonBin: provider.runtime (python3.12 here), python.exe
+// on Windows.
+const FUNCTION_PYTHON =
+  process.platform === 'win32' ? 'python.exe' : 'python3.12'
+
 // Which interpreters exist on the fake machine, each with pip.
 const pythonsWithPip = (names) => (cmd, args) => {
   if (args[0] === '-m' && args[1] === 'pip' && args[2] === '--version') {
@@ -219,14 +224,11 @@ describe('function installs are unchanged', () => {
     const { plugin, servicePath, cache } = makeService({
       functions: { worker: { handler: 'worker.handler' } },
     })
-    // The default pythonBin: provider.runtime, python.exe on Windows.
-    const functionPython =
-      process.platform === 'win32' ? 'python.exe' : 'python3.12'
-    handlers = [pythonsWithPip([functionPython])]
+    handlers = [pythonsWithPip([FUNCTION_PYTHON])]
     await installAllRequirements.call(plugin)
 
     const [[cmd, args]] = installCalls()
-    expect(cmd).toBe(functionPython)
+    expect(cmd).toBe(FUNCTION_PYTHON)
     const folder = args[args.indexOf('--target') + 1]
     expect(args).toEqual([
       '-m',
@@ -347,7 +349,7 @@ describe('web app installs', () => {
       provider: { name: 'aws', runtime: 'python3.12', architecture: 'arm64' },
       functions: { worker: { handler: 'worker.handler' } },
     })
-    handlers = [pythonsWithPip(['python3', 'python3.12'])]
+    handlers = [pythonsWithPip(['python3', FUNCTION_PYTHON])]
     await installAllRequirements.call(plugin)
     await webApp(plugin)
     const folders = installCalls().map(
@@ -362,7 +364,7 @@ describe('web app installs', () => {
       pythonRequirements: { useStaticCache: false },
       functions: { worker: { handler: 'worker.handler' } },
     })
-    handlers = [pythonsWithPip(['python3', 'python3.12'])]
+    handlers = [pythonsWithPip(['python3', FUNCTION_PYTHON])]
     await installAllRequirements.call(plugin)
     const dir = await webApp(plugin)
     const folders = installCalls().map(

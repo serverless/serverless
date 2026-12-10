@@ -31,8 +31,10 @@ def read_chunked(stream):
             while stream.readline(65537) not in (b"\r\n", b"\n", b""):
                 pass
             return bytes(body)
-        body += stream.read(size)
-        stream.readline(65537)
+        data = stream.read(size)
+        if len(data) != size or stream.readline(65537) != b"\r\n":
+            raise ValueError("bad chunk")
+        body += data
 
 
 class RequestHandler(WSGIRequestHandler):

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, jest, test } from '@jest/globals'
 import fs from 'fs'
+import net from 'net'
 import os from 'os'
 import path from 'path'
 import {
@@ -331,6 +332,8 @@ const APPS = {
   'slow.py': 'import time\ntime.sleep(30)\n',
   'stubborn.py':
     'import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(30)\n',
+  'escaper.py':
+    'import subprocess, sys\nchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)\nopen("escaped.pid", "w").write(str(child.pid))\ndef app(environ, start_response):\n    return []\n',
   'spawner.py':
     'import subprocess, sys\nchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])\nopen("grandchild.pid", "w").write(str(child.pid))\ndef app(environ, start_response):\n    return []\n',
   'src/main.py': 'from src import util\napp = util.make()\n',
@@ -435,6 +438,29 @@ withPython('detectPythonApp (real Python)', () => {
     },
   )
 
+  ;(process.platform === 'win32' ? test.skip : test)(
+    'a process that left the process group and holds the output does not hold the answer',
+    async () => {
+      const dir = write(tempDir('sls-dev-web-py-detect-'), APPS)
+      const started = Date.now()
+      try {
+        expect(await detect(dir, 'escaper:app')).toMatchObject({
+          kind: 'wsgi',
+        })
+        expect(Date.now() - started).toBeLessThan(10_000)
+      } finally {
+        try {
+          process.kill(
+            Number(fs.readFileSync(path.join(dir, 'escaped.pid'), 'utf8')),
+            'SIGKILL',
+          )
+        } catch {
+          // Gone already.
+        }
+      }
+    },
+  )
+
   test('an interpreter that does not exist is an error, not a throw', async () => {
     const dir = tempDir('sls-dev-web-py-detect-')
     const result = await detectPythonApp({
@@ -517,6 +543,44 @@ withPython('the WSGI runner (real Python)', () => {
       },
     })
     expect(await post(chunked)).toBe('True 6 hello!')
+  })
+
+  test('a chunk without its CRLF delimiter is a 400', async () => {
+    const dir = write(tempDir('sls-dev-web-py-wsgi-'), {
+      'app.py':
+        'def app(environ, start_response):\n    start_response("200 OK", [])\n    return [b"ok"]\n',
+    })
+    const port = await findFreePort()
+    spawnTracked(
+      python,
+      [
+        '-u',
+        clientPath(CLIENT_FILES.pythonWsgi),
+        'app:app',
+        '127.0.0.1',
+        String(port),
+      ],
+      { cwd: dir, env: baseEnv() },
+    )
+    const send = (raw) =>
+      new Promise((resolve) => {
+        const socket = net.connect(port, '127.0.0.1', () => socket.end(raw))
+        let text = ''
+        socket.on('data', (chunk) => (text += chunk))
+        socket.on('close', () => resolve(text))
+        socket.on('error', () => resolve(null))
+      })
+    let answer = null
+    for (const until = Date.now() + 15_000; !answer; await sleep(50)) {
+      if (Date.now() > until) throw new Error('no answer')
+      answer = await send('GET / HTTP/1.1\r\nHost: x\r\n\r\n')
+    }
+    expect(answer).toMatch(/^HTTP\/1\.\d 200/)
+    expect(
+      await send(
+        'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcXX0\r\n\r\n',
+      ),
+    ).toMatch(/^HTTP\/1\.\d 400/)
   })
 
   test('an import error ends it with its traceback', async () => {

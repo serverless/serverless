@@ -22,6 +22,11 @@ import { pythonAdapter } from '../local/adapters/python.js'
 export const DETECT_MARKER = '__SLS_PYTHON_WEB__ '
 /** How long importing the app may take before the detection gives up. */
 export const DETECT_TIMEOUT_MS = 30_000
+/**
+ * How long the answer waits for the output to close after the script exits: a process the import
+ * started outside the script's process group can hold it open for good.
+ */
+const EXIT_GRACE_MS = 1_000
 // Whatever the app prints while it imports comes before the result line; only this much of the
 // output's end is kept.
 const DETECT_MAX_BUFFER = 16 * 1024 * 1024
@@ -135,6 +140,8 @@ export const detectPythonApp = ({
   new Promise((resolve) => {
     let child
     let timer
+    let graceTimer
+    let exitError = null
     let timedOut = false
     let settled = false
     const stdoutChunks = []
@@ -144,8 +151,11 @@ export const detectPythonApp = ({
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(graceTimer)
       signal?.removeEventListener('abort', endTree)
       endTree()
+      child?.stdout?.destroy()
+      child?.stderr?.destroy()
       const stdout = Buffer.concat(stdoutChunks).toString('utf8')
       const stderr = Buffer.concat(stderrChunks).toString('utf8')
       const result = parseDetectOutput(stdout)
@@ -187,18 +197,22 @@ export const detectPythonApp = ({
     child.stdout?.on('data', collect(stdoutChunks))
     child.stderr?.on('data', collect(stderrChunks))
     child.on('error', finish)
-    // What the import started holds the output open: it ends with the script.
-    child.on('exit', endTree)
-    child.on('close', (code, signalName) =>
-      finish(
-        code === 0
-          ? null
-          : new Error(`it exited with ${signalName ?? `code ${code}`}`),
-      ),
-    )
+    const exited = (code, signalName) =>
+      code === 0
+        ? null
+        : new Error(`it exited with ${signalName ?? `code ${code}`}`)
+    // What the import started holds the output open: it ends with the script, and the answer
+    // waits for the output only EXIT_GRACE_MS more.
+    child.on('exit', (code, signalName) => {
+      exitError = exited(code, signalName)
+      endTree()
+      graceTimer ??= setTimeout(() => finish(exitError), EXIT_GRACE_MS)
+    })
+    child.on('close', (code, signalName) => finish(exited(code, signalName)))
     timer = setTimeout(() => {
       timedOut = !signal?.aborted
       endTree()
+      graceTimer ??= setTimeout(() => finish(exitError), EXIT_GRACE_MS)
     }, timeoutMs)
     if (signal?.aborted) endTree()
     else signal?.addEventListener('abort', endTree, { once: true })
