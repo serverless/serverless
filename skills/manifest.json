@@ -4,8 +4,8 @@
     "hash": "ace71f7c94fc149ea688cee9d141229f82517bb593233a580cf13670d2cb7545"
   },
   "serverless-framework": {
-    "version": 9,
-    "hash": "8ac78bae488f572a7621a6691de477d7844195d1fd6d3e22b9870c2d177459b5"
+    "version": 7,
+    "hash": "dba0a46064c8fbe02e1767e09d44874fc01b825066f18de2662e43a95b48f51c"
   },
   "serverless-mcp": {
     "version": 5,
