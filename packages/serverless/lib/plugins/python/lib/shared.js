@@ -232,12 +232,13 @@ function getRequirementsWorkingPath(
   }
 
   // If we don't want to use the static cache, then fallback to the way things used to work.
-  // A target gets a folder of its own, so it never installs over a function's requirements.
+  // A target gets a folder of its own, `<target>.requirements`: no function's folder
+  // (`<module>/requirements`) can be that path, and installRequirementsIfNeeded empties a
+  // `.requirements` folder before each install, so a failed one leaves nothing for the next.
   if (target) {
     return path.join(
       requirementsTxtDirectory,
-      getTargetKey(target),
-      'requirements',
+      `${getTargetKey(target)}.requirements`,
     )
   }
   return path.join(requirementsTxtDirectory, 'requirements')

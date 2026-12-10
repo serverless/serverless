@@ -12,7 +12,7 @@
  * `python_server_missing`. An app that fails to import there still runs: its server's start shows
  * the error in the session's output (local-server.js), and a save starts it again.
  */
-import { execFile as nodeExecFile } from 'child_process'
+import { execFile as nodeExecFile, spawn as nodeSpawn } from 'child_process'
 import os from 'os'
 import { CREDENTIAL_VARIABLES } from '../local/environment.js'
 import { CLIENT_FILES, clientPath } from '../local/paths.js'
@@ -22,7 +22,8 @@ import { pythonAdapter } from '../local/adapters/python.js'
 export const DETECT_MARKER = '__SLS_PYTHON_WEB__ '
 /** How long importing the app may take before the detection gives up. */
 export const DETECT_TIMEOUT_MS = 30_000
-// Whatever the app prints while it imports comes before the result line.
+// Whatever the app prints while it imports comes before the result line; only this much of the
+// output's end is kept.
 const DETECT_MAX_BUFFER = 16 * 1024 * 1024
 
 /**
@@ -76,51 +77,131 @@ export const parseDetectOutput = (stdout) => {
 }
 
 /**
+ * Ends the detection's process and everything its import started, at once (SIGKILL: an import
+ * may ignore SIGTERM, and a process it started keeps the output open, so the answer would wait for
+ * it). On Unix the detection leads its own process group; Windows has no groups, so there
+ * `taskkill /T /F` ends the tree while its root still runs.
+ */
+const endDetection = (child, platform) => {
+  const pid = child?.pid
+  if (!Number.isInteger(pid) || pid <= 0) return
+  if (platform === 'win32') {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    try {
+      nodeExecFile(
+        'taskkill',
+        ['/PID', String(pid), '/T', '/F'],
+        { windowsHide: true },
+        () => {},
+      )
+    } catch {
+      // No taskkill: the process alone.
+      child.kill?.()
+    }
+    return
+  }
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch {
+    // The group is gone, or the process does not lead one.
+    try {
+      child.kill?.('SIGKILL')
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/** The last `limit` bytes of `chunks`: the result line is the output's last. */
+const keepTail = (chunks, limit) => {
+  let size = chunks.reduce((total, chunk) => total + chunk.length, 0)
+  while (size > limit && chunks.length > 1) size -= chunks.shift().length
+}
+
+/**
  * Imports the app with `start.python` from `start.cwd` and says what it is: `{ kind: 'asgi' |
  * 'wsgi', uvicorn }`, or `{ error }` (the import's traceback, or why the script gave no answer).
- * Never rejects.
+ * Nothing the import started outlives the answer. Never rejects.
  */
 export const detectPythonApp = ({
   start,
   env = process.env,
   signal,
   timeoutMs = DETECT_TIMEOUT_MS,
-  execFile = nodeExecFile,
+  spawn = nodeSpawn,
+  platform = process.platform,
+  end = endDetection,
 }) =>
   new Promise((resolve) => {
+    let child
+    let timer
+    let timedOut = false
+    let settled = false
+    const stdoutChunks = []
+    const stderrChunks = []
+    const endTree = () => end(child, platform)
+    const finish = (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', endTree)
+      endTree()
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8')
+      const stderr = Buffer.concat(stderrChunks).toString('utf8')
+      const result = parseDetectOutput(stdout)
+      if (result) {
+        resolve(result)
+        return
+      }
+      const output = `${stderr}${stdout}`.trim()
+      resolve({
+        error: timedOut
+          ? `importing ${start.app} did not finish within ${Math.round(timeoutMs / 1000)}s`
+          : output ||
+            `${start.python} could not import ${start.app}: ${error?.message ?? 'no answer'}`,
+      })
+    }
     try {
-      execFile(
+      child = spawn(
         start.python,
         ['-u', clientPath(CLIENT_FILES.pythonWebDetect), start.app],
         {
           cwd: start.cwd,
           env: { ...env, PYTHONIOENCODING: 'utf-8' },
-          timeout: timeoutMs,
-          maxBuffer: DETECT_MAX_BUFFER,
+          stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
-          ...(signal && { signal }),
-        },
-        (error, stdout, stderr) => {
-          const result = parseDetectOutput(stdout)
-          if (result) {
-            resolve(result)
-            return
-          }
-          const output = `${String(stderr ?? '')}${String(stdout ?? '')}`.trim()
-          resolve({
-            error:
-              error?.killed && !signal?.aborted
-                ? `importing ${start.app} did not finish within ${Math.round(timeoutMs / 1000)}s`
-                : output ||
-                  `${start.python} could not import ${start.app}: ${error?.message ?? 'no answer'}`,
-          })
+          // Its own process group, so that what the import starts ends with it.
+          ...(platform !== 'win32' && { detached: true }),
         },
       )
     } catch (error) {
       resolve({
         error: `${start.python} could not import ${start.app}: ${error?.message ?? error}`,
       })
+      return
     }
+    const collect = (chunks) => (chunk) => {
+      chunks.push(chunk)
+      keepTail(chunks, DETECT_MAX_BUFFER)
+    }
+    child.stdout?.on('data', collect(stdoutChunks))
+    child.stderr?.on('data', collect(stderrChunks))
+    child.on('error', finish)
+    // What the import started holds the output open: it ends with the script.
+    child.on('exit', endTree)
+    child.on('close', (code, signalName) =>
+      finish(
+        code === 0
+          ? null
+          : new Error(`it exited with ${signalName ?? `code ${code}`}`),
+      ),
+    )
+    timer = setTimeout(() => {
+      timedOut = !signal?.aborted
+      endTree()
+    }, timeoutMs)
+    if (signal?.aborted) endTree()
+    else signal?.addEventListener('abort', endTree, { once: true })
   })
 
 /**

@@ -6,9 +6,10 @@
  *    developer's Python from that directory (python-entry.js).
  *  - `entry`: a Node.js web app's `entry`, when it is a source file in the service directory (also
  *    for a `package.artifact` zip whose entry path exists there), run with Node.js from source.
- * None applies to an entry that is a build output (under BUILD_OUTPUT_DIRECTORIES, without case
- * on macOS and Windows, or a web app with `build: false`), or whose file is not here: its row then
- * says `build_output_entry`.
+ * None applies to a Node.js entry that is a build output (under BUILD_OUTPUT_DIRECTORIES, without
+ * case on macOS and Windows), to a web app with `build: false`, or to an entry whose file is not
+ * here: its row then says `build_output_entry`. A Python entry is never a build output: the file it
+ * names is the source Lambda runs, whatever its directory is called.
  * Another way to start a server later (a CLI flag, framework detection) is one more entry in
  * START_SOURCES.
  */

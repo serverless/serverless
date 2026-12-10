@@ -270,9 +270,9 @@ describe('installs keyed by target', () => {
     expect(new Set(paths).size).toBe(paths.length)
   })
 
-  it('without the static cache: <dir>/<target>/requirements', () => {
+  it('without the static cache: <dir>/<target>.requirements', () => {
     expect(working(web, { ...options, useStaticCache: false })).toBe(
-      path.join('/svc/.serverless', 'arm64_python3.15_binary', 'requirements'),
+      path.join('/svc/.serverless', 'arm64_python3.15_binary.requirements'),
     )
     expect(working(undefined, { ...options, useStaticCache: false })).toBe(
       path.join('/svc/.serverless', 'requirements'),

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, jest, test } from '@jest/globals'
+import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import {
@@ -328,6 +329,10 @@ const APPS = {
     'class app:\n    def __init__(self, scope, debug=False):\n        pass\n    async def __call__(self, receive, send):\n        pass\n',
   'exits.py': 'import sys\nsys.exit(3)\n',
   'slow.py': 'import time\ntime.sleep(30)\n',
+  'stubborn.py':
+    'import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(30)\n',
+  'spawner.py':
+    'import subprocess, sys\nchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])\nopen("grandchild.pid", "w").write(str(child.pid))\ndef app(environ, start_response):\n    return []\n',
   'src/main.py': 'from src import util\napp = util.make()\n',
   'src/util.py':
     'def make():\n    async def app(scope, receive, send):\n        pass\n    return app\n',
@@ -395,6 +400,41 @@ withPython('detectPythonApp (real Python)', () => {
     })
   })
 
+  test('an import that ignores SIGTERM still gives up after the timeout', async () => {
+    const dir = write(tempDir('sls-dev-web-py-detect-'), APPS)
+    const started = Date.now()
+    expect(await detect(dir, 'stubborn:app', { timeoutMs: 1_000 })).toEqual({
+      error: 'importing stubborn:app did not finish within 1s',
+    })
+    expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  ;(process.platform === 'win32' ? test.skip : test)(
+    'a process the import started ends with the detection',
+    async () => {
+      const dir = write(tempDir('sls-dev-web-py-detect-'), APPS)
+      const started = Date.now()
+      expect(await detect(dir, 'spawner:app')).toMatchObject({ kind: 'wsgi' })
+      expect(Date.now() - started).toBeLessThan(10_000)
+      const pid = Number(
+        fs.readFileSync(path.join(dir, 'grandchild.pid'), 'utf8'),
+      )
+      let alive = true
+      for (
+        const until = Date.now() + 5_000;
+        alive && Date.now() < until;
+        await sleep(50)
+      ) {
+        try {
+          process.kill(pid, 0)
+        } catch {
+          alive = false
+        }
+      }
+      expect(alive).toBe(false)
+    },
+  )
+
   test('an interpreter that does not exist is an error, not a throw', async () => {
     const dir = tempDir('sls-dev-web-py-detect-')
     const result = await detectPythonApp({
@@ -436,6 +476,47 @@ withPython('the WSGI runner (real Python)', () => {
     expect(child.stdoutText).toContain(
       `Serving app:app (WSGI, wsgiref) on http://127.0.0.1:${port}`,
     )
+  })
+
+  test('gives a chunked body to the app with a length, and says requests run on threads', async () => {
+    const dir = write(tempDir('sls-dev-web-py-wsgi-'), {
+      'app.py':
+        'def app(environ, start_response):\n    n = environ.get("CONTENT_LENGTH") or "0"\n    body = environ["wsgi.input"].read(int(n)).decode()\n    start_response("200 OK", [("content-type", "text/plain")])\n    return [("%s %s %s" % (environ["wsgi.multithread"], n, body)).encode()]\n',
+    })
+    const port = await findFreePort()
+    spawnTracked(
+      python,
+      [
+        '-u',
+        clientPath(CLIENT_FILES.pythonWsgi),
+        'app:app',
+        '127.0.0.1',
+        String(port),
+      ],
+      { cwd: dir, env: baseEnv() },
+    )
+    const post = (body) =>
+      fetch(`http://127.0.0.1:${port}/`, {
+        method: 'POST',
+        body,
+        duplex: 'half',
+      })
+        .then((r) => r.text())
+        .catch(() => null)
+    let answer = null
+    for (const until = Date.now() + 15_000; answer === null; await sleep(50)) {
+      if (Date.now() > until) throw new Error('no answer')
+      answer = await post('hello')
+    }
+    expect(answer).toBe('True 5 hello')
+    const chunked = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('hel'))
+        controller.enqueue(new TextEncoder().encode('lo!'))
+        controller.close()
+      },
+    })
+    expect(await post(chunked)).toBe('True 6 hello!')
   })
 
   test('an import error ends it with its traceback', async () => {

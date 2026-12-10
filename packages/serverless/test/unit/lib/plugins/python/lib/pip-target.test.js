@@ -32,8 +32,25 @@ const spawnMock = jest.fn(async (cmd, args = []) => {
   return { stdoutBuffer: Buffer.from(''), stderrBuffer: Buffer.from('') }
 })
 
+// On Windows, Docker installs first find a bind path that Docker can mount
+// (docker.js getBindPath: `docker version`, then `docker run ... alpine ls
+// /test/<file>`). The fake Docker mounts the first one, and these probes stay
+// out of spawnMock's calls, so assertions and failure injection see only the
+// build and install commands.
+const isWindowsBindProbe = (cmd, args) =>
+  process.platform === 'win32' &&
+  cmd === 'docker' &&
+  (args[0] === 'version' || (args[0] === 'run' && args.includes('alpine')))
 jest.unstable_mockModule('child-process-ext/spawn.js', () => ({
-  default: spawnMock,
+  default: async (cmd, args = [], ...rest) =>
+    isWindowsBindProbe(cmd, args)
+      ? {
+          stdoutBuffer: Buffer.from(
+            args[0] === 'version' ? '' : args[args.length - 1],
+          ),
+          stderrBuffer: Buffer.from(''),
+        }
+      : spawnMock(cmd, args, ...rest),
 }))
 
 const { installAllRequirements, installWebAppRequirements } =
@@ -103,6 +120,27 @@ const installCalls = () =>
     ([cmd, args]) =>
       (args.includes('install') && !args.includes('help')) || cmd === 'docker',
   )
+
+// The install delivered at `delivered` is the one in `folder`: a link to it,
+// or on Windows (where linkRequirements copies) the same files.
+const listFiles = (dir) =>
+  fs
+    .readdirSync(dir, { recursive: true })
+    .map(String)
+    .sort()
+    .map((name) => [
+      name,
+      fs.statSync(path.join(dir, name)).isFile()
+        ? fs.readFileSync(path.join(dir, name), 'utf8')
+        : null,
+    ])
+const expectSameInstall = (delivered, folder) => {
+  if (process.platform === 'win32') {
+    expect(listFiles(delivered)).toEqual(listFiles(folder))
+  } else {
+    expect(fs.realpathSync(delivered)).toBe(fs.realpathSync(folder))
+  }
+}
 
 const dirs = []
 let savedVirtualEnv
@@ -181,11 +219,14 @@ describe('function installs are unchanged', () => {
     const { plugin, servicePath, cache } = makeService({
       functions: { worker: { handler: 'worker.handler' } },
     })
-    handlers = [pythonsWithPip(['python3.12'])]
+    // The default pythonBin: provider.runtime, python.exe on Windows.
+    const functionPython =
+      process.platform === 'win32' ? 'python.exe' : 'python3.12'
+    handlers = [pythonsWithPip([functionPython])]
     await installAllRequirements.call(plugin)
 
     const [[cmd, args]] = installCalls()
-    expect(cmd).toBe('python3.12')
+    expect(cmd).toBe(functionPython)
     const folder = args[args.indexOf('--target') + 1]
     expect(args).toEqual([
       '-m',
@@ -207,7 +248,7 @@ describe('function installs are unchanged', () => {
     for (let i = 0; i < 50 && !fs.existsSync(link); i++) {
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
-    expect(fs.realpathSync(link)).toBe(fs.realpathSync(folder))
+    expectSameInstall(link, folder)
   })
 
   it('a user dockerFile is built and run without --platform', async () => {
@@ -258,7 +299,7 @@ describe('web app installs', () => {
     const folder = args[args.indexOf('--target') + 1]
     expect(path.dirname(folder)).toBe(cache)
     expect(path.basename(folder)).toMatch(/_arm64_python3\.15_binary_slspyc$/)
-    expect(fs.realpathSync(dir)).toBe(fs.realpathSync(folder))
+    expectSameInstall(dir, folder)
   })
 
   // Runs the real local Python, when there is one with pip: pip judges a
@@ -316,7 +357,7 @@ describe('web app installs', () => {
     expect(folders[0]).not.toBe(folders[1])
   })
 
-  it('without the static cache, install under .serverless/<target>/requirements', async () => {
+  it('without the static cache, install under .serverless/<target>.requirements', async () => {
     const { plugin, servicePath } = makeService({
       pythonRequirements: { useStaticCache: false },
       functions: { worker: { handler: 'worker.handler' } },
@@ -332,8 +373,7 @@ describe('web app installs', () => {
       path.join(
         servicePath,
         '.serverless',
-        'arm64_python3.15_binary',
-        'requirements',
+        'arm64_python3.15_binary.requirements',
       ),
     ])
     expect(fs.existsSync(dir)).toBe(true)
@@ -341,6 +381,20 @@ describe('web app installs', () => {
     expect(
       fs.existsSync(path.join(servicePath, '.serverless', 'requirements')),
     ).toBe(true)
+  })
+
+  it('without the static cache, nothing a failed install left reaches the next one', async () => {
+    const { plugin } = makeService({
+      pythonRequirements: { useStaticCache: false },
+    })
+    handlers = [pythonsWithPip(['python3'])]
+    await webApp(plugin)
+    const [[, args]] = installCalls()
+    const folder = args[args.indexOf('--target') + 1]
+    // What a failed install would leave there.
+    fs.mkdirSync(path.join(folder, 'stale_pkg'), { recursive: true })
+    const dir = await webApp(plugin)
+    expect(fs.existsSync(path.join(dir, 'stale_pkg'))).toBe(false)
   })
 
   it('read requirements from the module directory', async () => {
@@ -596,8 +650,15 @@ describe('web app installs', () => {
             })
           : undefined,
     ]
-    const error = await webApp(plugin).catch((e) => e)
-    expect(error.code).not.toBe('WEB_APPS_PYTHON_WHEEL_MISSING')
+    const error = await webApp(plugin).then(
+      () => null,
+      (e) => e,
+    )
+    // pip's own failure reaches the caller, with its connection diagnostic.
+    expect(error).toMatchObject({ code: 1 })
+    expect(error.stderrBuffer.toString()).toContain(
+      'Failed to establish a new connection',
+    )
   })
 })
 
@@ -1038,16 +1099,10 @@ describe('agent installs', () => {
     )
     const folder = args[args.indexOf('--target') + 1]
     expect(path.basename(folder)).toMatch(/_arm64_python3\.13_binary_slspyc$/)
-    expect(
-      fs.realpathSync(
-        path.join(
-          servicePath,
-          '.serverless',
-          'agent-assistant',
-          'requirements',
-        ),
-      ),
-    ).toBe(fs.realpathSync(folder))
+    expectSameInstall(
+      path.join(servicePath, '.serverless', 'agent-assistant', 'requirements'),
+      folder,
+    )
   })
 
   it('Docker with the default image runs natively for arm64, not binary-only', async () => {

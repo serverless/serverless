@@ -49,10 +49,12 @@ app.listen(process.env.PORT ?? 3000) // the Framework sets PORT and HOSTNAME on 
 - Web apps take no `events`, `handler`, `memorySize` or `architecture`: they
   run on Node.js 24 or newer, or Python 3.15 or newer (see Python web apps),
   arm64, 2 GB. Leave `runtime` unset: it defaults to `provider.runtime` when
-  that is a runtime of the entry's language (`nodejs24.x` or newer for Node.js),
-  else `nodejs24.x`. Set `webApps.<name>.runtime: nodejs24.x` only when
-  `provider.runtime` is newer than the versions Web Functions support; the list
-  is in `serverless agent docs providers/aws/guide/web-apps`.
+  that is a runtime of the entry's language (`nodejs24.x` or newer for Node.js,
+  `python3.15` or newer for Python), else `nodejs24.x` for a Node.js entry and
+  `python3.15` for a Python entry (`entry: src/main.py:app`). Set
+  `webApps.<name>.runtime` (`nodejs24.x`, or `python3.15` for a Python entry)
+  only when `provider.runtime` is newer than the versions Web Functions
+  support; the list is in `serverless agent docs providers/aws/guide/web-apps`.
   Queue consumers, schedules and other event handlers go under `functions` in
   the same service.
 - A key can't be used under both `functions` and `webApps`.

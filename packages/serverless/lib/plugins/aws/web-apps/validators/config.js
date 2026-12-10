@@ -220,7 +220,7 @@ const VALUE_TYPE_RULES = [
     isValid: (module) =>
       typeof module === 'string' &&
       module.trim() !== '' &&
-      !isOutsideServiceDir(module),
+      !isOutsideServiceDir(module.trim()),
     message:
       'must be the path of a directory inside the service directory, for example web.',
   },

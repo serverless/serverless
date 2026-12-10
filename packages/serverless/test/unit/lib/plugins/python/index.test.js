@@ -545,6 +545,15 @@ describe('functions keep reading lock files from the service directory', () => {
     expect(args[args.indexOf('-o') + 1]).toBe(
       path.join(servicePath, '.serverless', 'requirements.txt'),
     )
+    // The function installs what that export wrote (web/uv.lock is the web
+    // app's, and is not read).
+    const install = spawnMock.mock.calls.find(
+      ([, installArgs]) =>
+        installArgs.includes('install') && installArgs.includes('-r'),
+    )
+    expect(install).toBeDefined()
+    const requirements = install[1][install[1].indexOf('-r') + 1]
+    expect(fs.readFileSync(requirements, 'utf8')).toBe('fastapi\n')
   })
 })
 

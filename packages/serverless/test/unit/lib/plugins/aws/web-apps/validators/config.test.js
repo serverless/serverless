@@ -933,7 +933,16 @@ describe('validateWebApps', () => {
       ])
     })
 
-    it.each([['/srv/web'], ['../web'], ['web/../../x'], [''], [5], [['web']]])(
+    it.each([
+      ['/srv/web'],
+      ['../web'],
+      ['web/../../x'],
+      [' ../web'],
+      [' /srv/web'],
+      [''],
+      [5],
+      [['web']],
+    ])(
       'rejects module %p that is not a directory inside the service directory',
       (module) => {
         expect(run({ webApps: { api: py({ module }) } })).toEqual([
