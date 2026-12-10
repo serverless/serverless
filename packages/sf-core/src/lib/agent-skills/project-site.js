@@ -119,6 +119,7 @@ export const resolveProjectSite = async ({ startDir, hasConfig, homeDir }) => {
     root,
     startDir: start,
     atRoot,
+    hasConfig: Boolean(hasConfig),
     relative: (dir) =>
       path.relative(isInside(dir, start) ? start : realStart, dir),
   }
@@ -228,44 +229,77 @@ export const syncProjectSite = async ({
    * so it leaves out a skill a plugin provides there. When this service's own
    * settings turn that plugin off, Claude Code started here would find the
    * skill nowhere: it goes into the service's .claude/skills instead, which
-   * no session with the plugin on reads.
+   * no session with the plugin on reads. When the plugin left on here is
+   * older than the bundled skill, it goes there too, with the note that
+   * Claude Code lists it twice (as for a service's own copy). Only a service
+   * gets such a copy: a folder with no config never gets a new one.
    */
   const addWithPluginOff = async (home, result) => {
     const leftOut =
       mode === 'install' &&
+      site.hasConfig &&
       !dirFlags?.length &&
       homeDir &&
       home !== site.startDir
         ? result.pluginCopies.filter((copy) => !copy.alsoInstalled)
         : []
-    const pluginOff = []
+    const here = new Map()
     for (const copy of leftOut) {
+      const skill = projectSkills.find((s) => s.name === copy.skill)
+      if (!skill) continue
       const plugin = await findPluginSkill({
         homeDir,
         skillName: copy.skill,
         projectDir: site.startDir,
       })
-      if (!plugin) pluginOff.push(copy.skill)
+      if (!plugin || plugin.version < skill.version) here.set(skill, plugin)
     }
+    const claudeDir = path.join(site.startDir, ...DIR_MAP.claude.split('/'))
+    const local = here.size
+      ? await syncSkills({
+          bundledSkills: [...here.keys()],
+          targetDirs: [claudeDir],
+        })
+      : { changes: [], skipped: [] }
+    // Only a copy that is now in place here counts; an unwritable or
+    // customized one is reported as such and keeps the shared copy's note.
+    const inPlace = [...here.keys()]
+      .map((skill) => skill.name)
+      .filter(
+        (name) =>
+          local.changes.some((c) => c.skill === name) ||
+          local.skipped.some(
+            (s) => s.skill === name && s.reason === 'up-to-date',
+          ),
+      )
     add({
       ...result,
       pluginCopies: result.pluginCopies.filter(
-        (copy) => !pluginOff.includes(copy.skill),
+        (copy) => !inPlace.includes(copy.skill),
       ),
     })
-    if (!pluginOff.length) return
-    const claudeDir = path.join(site.startDir, ...DIR_MAP.claude.split('/'))
+    if (!here.size) return
+    const label = site.relative(claudeDir).split(path.sep).join('/')
     add({
-      report: await syncSkills({
-        bundledSkills: projectSkills.filter((skill) =>
-          pluginOff.includes(skill.name),
-        ),
-        targetDirs: [claudeDir],
-      }),
+      report: local,
       dirs: [claudeDir],
-      pluginCopies: [],
+      pluginCopies: [...here]
+        .filter(([skill, plugin]) => plugin && inPlace.includes(skill.name))
+        .map(([skill, plugin]) => ({
+          skill: skill.name,
+          version: plugin.version,
+          alsoInstalled: true,
+          older: true,
+          ...(plugin.id && { id: plugin.id }),
+          dir: label,
+          shared: true,
+        })),
     })
-    merged.pluginOff.push(...pluginOff)
+    merged.pluginOff.push(
+      ...[...here]
+        .filter(([skill, plugin]) => !plugin && inPlace.includes(skill.name))
+        .map(([skill]) => skill.name),
+    )
   }
   for (const home of site.homes) {
     const result = await syncAt(home)

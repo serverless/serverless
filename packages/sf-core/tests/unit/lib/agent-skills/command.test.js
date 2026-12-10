@@ -1366,6 +1366,85 @@ describe('a repository with several services', () => {
     expect(output).toContain(PLUGIN_OFF)
   })
 
+  const turnPluginOffIn = async (dir, key = 'tools@acme') => {
+    await mkdir(path.join(dir, '.claude'), { recursive: true })
+    await writeFile(
+      path.join(dir, '.claude', 'settings.json'),
+      JSON.stringify({ enabledPlugins: { [key]: false } }),
+    )
+  }
+
+  it('never creates a copy for a plugin turned off in a folder with no config', async () => {
+    await seedProjectPlugin()
+    // The root holds another managed project skill, so its .claude/skills is
+    // a shared copy that leaves sls-project to the plugin.
+    const other = path.join(repo, '.claude', 'skills', 'sls-other')
+    await mkdir(other, { recursive: true })
+    await writeFile(
+      path.join(other, 'SKILL.md'),
+      managedMd('sls-other', 'project'),
+    )
+    await turnPluginOffIn(docs)
+    const { messages } = await install({ configFilePath: undefined, cwd: docs })
+    expect(existsSync(path.join(docs, '.claude', 'skills'))).toBe(false)
+    expect(messages).not.toContain(`  · ${PLUGIN_OFF}`)
+  })
+
+  it('installs in the service, and says it is listed twice, when the plugin left on there is older', async () => {
+    await seedProjectPlugin()
+    const older = path.join(
+      home,
+      '.claude',
+      'plugins',
+      'cache',
+      'acme',
+      'old-tools',
+      '1.0.0',
+      'skills',
+      'sls-project',
+    )
+    await mkdir(older, { recursive: true })
+    await writeFile(
+      path.join(older, 'SKILL.md'),
+      managedMd('sls-project', 'project').replace(
+        'version: "1"',
+        'version: "0"',
+      ),
+    )
+    await writeFile(
+      path.join(home, '.claude', 'settings.json'),
+      JSON.stringify({
+        enabledPlugins: { 'tools@acme': true, 'old-tools@acme': true },
+      }),
+    )
+    await turnPluginOffIn(svcA)
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(existsSync(skillMd(svcA, '.claude', 'sls-project'))).toBe(true)
+    expect(
+      messages.some(
+        (m) =>
+          m.startsWith('  · sls-project: Claude Code lists it twice') &&
+          m.includes("the plugin's copy is older"),
+      ),
+    ).toBe(true)
+    expect(messages).not.toContain(`  · ${PLUGIN_OFF}`)
+  })
+
+  it('does not claim a copy in the service that could not be written', async () => {
+    await seedProjectPlugin()
+    await turnPluginOffIn(svcA)
+    await writeFile(path.join(svcA, '.claude', 'skills'), '')
+    const { messages } = await install({
+      configFilePath: inService.configFilePath(),
+    })
+    expect(messages).toContain(
+      '  · sls-project: target not writable — skipped (.claude/skills)',
+    )
+    expect(messages).not.toContain(`  · ${PLUGIN_OFF}`)
+  })
+
   it('leaves a plugin-provided skill to the plugin when the service keeps it on', async () => {
     await seedProjectPlugin()
     const { messages } = await install({
