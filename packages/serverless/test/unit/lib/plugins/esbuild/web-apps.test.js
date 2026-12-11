@@ -571,8 +571,10 @@ describe('esbuild web apps', () => {
       const externals = jest.spyOn(service.plugin, '_externals')
       await service.plugin.hooks[PACKAGE_HOOK]()
 
-      expect(externals).toHaveBeenCalledWith('nodejs26.x')
-      expect(externals).not.toHaveBeenCalledWith('nodejs24.x')
+      expect(externals).toHaveBeenCalledWith('nodejs26.x', { webApp: true })
+      expect(externals).not.toHaveBeenCalledWith('nodejs24.x', {
+        webApp: true,
+      })
     })
 
     test("takes the externals of the web app's own runtime over provider.runtime", async () => {
@@ -584,7 +586,228 @@ describe('esbuild web apps', () => {
       const externals = jest.spyOn(service.plugin, '_externals')
       await service.plugin.hooks[PACKAGE_HOOK]()
 
-      expect(externals).toHaveBeenCalledWith('nodejs24.x')
+      expect(externals).toHaveBeenCalledWith('nodejs24.x', { webApp: true })
+    })
+
+    test('bundles the AWS SDK into a web app and leaves it out of functions', async () => {
+      // The Web Functions runtimes do not provide the AWS SDK the way
+      // Lambda's Node.js function runtimes do, so a web app that imports it
+      // must carry it. A function in the same service still leaves it to the
+      // runtime.
+      const sdkMarker = 'fake-sdk-client-sts-marker'
+      const { serviceDir } = await packageService({
+        provider: { runtime: 'nodejs24.x' },
+        files: {
+          'package.json': JSON.stringify({
+            name: 'svc',
+            dependencies: { '@aws-sdk/client-sts': '^3.0.0' },
+          }),
+          'node_modules/@aws-sdk/client-sts/package.json': JSON.stringify({
+            name: '@aws-sdk/client-sts',
+            version: '3.0.0',
+            main: 'index.js',
+          }),
+          'node_modules/@aws-sdk/client-sts/index.js': `exports.marker = '${sdkMarker}'\n`,
+          'src/handler.ts': [
+            'import { marker } from "@aws-sdk/client-sts"',
+            'export const hello = async () => ({ statusCode: 200, body: marker })',
+            '',
+          ].join('\n'),
+          'src/server.ts': [
+            'import { marker } from "@aws-sdk/client-sts"',
+            'console.log(marker)',
+            '',
+          ].join('\n'),
+        },
+      })
+
+      const webAppEntry = await zipFile(
+        webAppZipPath(serviceDir, 'api'),
+        'src/server.js',
+      )
+      expect(webAppEntry).toContain(sdkMarker)
+
+      const functionEntry = await zipFile(
+        path.join(serviceDir, '.serverless', 'my-service.zip'),
+        'src/handler.js',
+      )
+      expect(functionEntry).not.toContain(sdkMarker)
+      expect(functionEntry).toContain('@aws-sdk/client-sts')
+    })
+
+    describe('installs an AWS SDK client a web app does not bundle', () => {
+      // The Web Functions runtimes have no AWS SDK, so with a web app in the
+      // build the generated package.json keeps the SDK clients `dependencies`
+      // lists, for a web app that leaves them external. An `exclude` entry
+      // the user writes still applies. A negation in `external` neither
+      // bundles nor installs the client.
+      const files = {
+        'package.json': JSON.stringify({
+          name: 'svc',
+          dependencies: { '@aws-sdk/client-sts': '^3.0.0' },
+        }),
+        'node_modules/@aws-sdk/client-sts/package.json': JSON.stringify({
+          name: '@aws-sdk/client-sts',
+          version: '3.0.0',
+          main: 'index.js',
+        }),
+        'node_modules/@aws-sdk/client-sts/index.js':
+          "exports.marker = 'fake-sdk-marker'\n",
+        'src/handler.ts':
+          'export const hello = async () => ({ statusCode: 200 })\n',
+        'src/server.ts':
+          'import { marker } from "@aws-sdk/client-sts"\nconsole.log(marker)\n',
+      }
+      const build = async (esbuild) => {
+        const { serviceDir } = await packageService({
+          provider: { runtime: 'nodejs24.x' },
+          files,
+          build: { esbuild },
+        })
+        const entry = await zipFile(
+          webAppZipPath(serviceDir, 'api'),
+          'src/server.js',
+        )
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        return { bundled: entry.includes('fake-sdk-marker'), dependencies }
+      }
+
+      test.each([
+        ['packages: external', { packages: 'external' }],
+        ['bundle: false', { bundle: false, packages: 'external' }],
+        ['an external entry', { external: ['@aws-sdk/*'] }],
+      ])('installs the client with %s', async (_, esbuild) => {
+        const { bundled, dependencies } = await build(esbuild)
+        expect(bundled).toBe(false)
+        expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('leaves the client out with a negation in external', async () => {
+        const { bundled, dependencies } = await build({
+          external: ['@aws-sdk/*', '!@aws-sdk/client-sts'],
+        })
+        expect(bundled).toBe(false)
+        expect(dependencies).not.toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('applies an exclude entry the user writes', async () => {
+        expect(
+          (await build({ packages: 'external', exclude: ['@aws-sdk/*'] }))
+            .dependencies,
+        ).not.toHaveProperty('@aws-sdk/client-sts')
+        expect(
+          (
+            await build({
+              packages: 'external',
+              exclude: ['@aws-sdk/*', '!@aws-sdk/client-sts'],
+            })
+          ).dependencies,
+        ).toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('installs a client a function keeps through an exclude negation', async () => {
+        // Functions keep the SDK external by default; a negation in `exclude`
+        // asks for the declared client to be installed. A web app elsewhere in
+        // the service does not take that installed copy away.
+        const { dependencies } = await build({
+          exclude: ['@aws-sdk/*', '!@aws-sdk/client-sts'],
+        })
+        expect(dependencies).toEqual({ '@aws-sdk/client-sts': '^3.0.0' })
+      })
+
+      test('still leaves the SDK out of a service without web apps', async () => {
+        const { serviceDir } = await packageService({
+          provider: { runtime: 'nodejs24.x' },
+          webApps: {},
+          files,
+          build: { esbuild: { packages: 'external' } },
+        })
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        expect(dependencies).not.toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('keeps the other dependencies when no Node.js runtime sets the default', async () => {
+        // provider.runtime python3.12 sets no `@aws-sdk/*` default, so a
+        // negation on its own would match, and drop, every other package.
+        const { serviceDir } = await packageService({
+          functions: {},
+          provider: { runtime: 'python3.12' },
+          webApps: { api: { entry: 'src/server.ts', runtime: 'nodejs24.x' } },
+          files: {
+            ...files,
+            'package.json': JSON.stringify({
+              name: 'svc',
+              dependencies: {
+                '@aws-sdk/client-sts': '^3.0.0',
+                '@aws-sdk/client-s3': '^3.0.0',
+                express: '^5.0.0',
+              },
+            }),
+          },
+          build: {
+            esbuild: {
+              packages: 'external',
+              exclude: ['@aws-sdk/*', '!@aws-sdk/client-sts'],
+            },
+          },
+        })
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        expect(dependencies).toEqual({
+          '@aws-sdk/client-sts': '^3.0.0',
+          express: '^5.0.0',
+        })
+      })
+
+      test('installs every SDK client without exclude when no Node.js runtime sets the default', async () => {
+        const { serviceDir } = await packageService({
+          functions: {},
+          provider: { runtime: 'python3.12' },
+          webApps: { api: { entry: 'src/server.ts', runtime: 'nodejs24.x' } },
+          files: {
+            ...files,
+            'package.json': JSON.stringify({
+              name: 'svc',
+              dependencies: {
+                '@aws-sdk/client-sts': '^3.0.0',
+                '@aws-sdk/client-s3': '^3.0.0',
+                express: '^5.0.0',
+              },
+            }),
+          },
+          build: { esbuild: { packages: 'external' } },
+        })
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        expect(dependencies).toEqual({
+          '@aws-sdk/client-sts': '^3.0.0',
+          '@aws-sdk/client-s3': '^3.0.0',
+          express: '^5.0.0',
+        })
+      })
+
+      test('bundles the client whatever exclude says', async () => {
+        const { bundled } = await build({ exclude: ['@aws-sdk/*'] })
+        expect(bundled).toBe(true)
+      })
     })
 
     test('builds a service whose only compute is a web app', async () => {
