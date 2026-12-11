@@ -1049,6 +1049,26 @@ describe('web apps: the trust policy also lets Lambda web functions assume the r
         at,
       ),
     ).toBe(true)
+    // A wildcard before text no web function ARN has: functions only
+    expect(
+      trustIsWidened(
+        withSources([`arn:aws:lambda:us-east-1:${ACCOUNT}:*function:team-*`]),
+        at,
+      ),
+    ).toBe(false)
+    expect(
+      trustIsWidened(
+        withSources([`arn:aws:lambda:us-east-1:${ACCOUNT}:*-function/team-*`]),
+        at,
+      ),
+    ).toBe(true)
+    // Matches only the prefix itself, which names no web function
+    expect(
+      trustIsWidened(
+        withSources([`arn:aws:lambda:us-east-1:${ACCOUNT}:web-function/`]),
+        at,
+      ),
+    ).toBe(false)
   })
 
   test('createBroker writes the widened trust', async () => {

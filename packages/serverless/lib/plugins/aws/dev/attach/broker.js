@@ -210,18 +210,40 @@ const externalIdsOf = (statement) =>
 const sourceArnsOf = (statement) =>
   sortedValues(statement?.Condition?.ArnLike?.['lambda:SourceFunctionArn'])
 
+// The characters of a Lambda function name, and so of a web function's name.
+const NAME_CHAR = /^[A-Za-z0-9_-]$/
+
 /**
- * Whether some ARN that starts with `prefix` can match the `ArnLike` pattern (`*` and `?`
- * wildcards). Reads the pattern once, without backtracking.
+ * Whether the `ArnLike` pattern (`*` and `?` wildcards) can match some ARN made of `prefix` and a
+ * name after it. Follows every way the pattern can be read in step (no backtracking), so a pattern
+ * with many wildcards costs at most its length times the prefix's.
  */
-const patternCanStartWith = (pattern, prefix) => {
+const patternMatchesSomeName = (pattern, prefix) => {
   const text = String(pattern)
-  for (let i = 0; i < prefix.length; i++) {
-    if (i >= text.length) return false
-    if (text[i] === '*') return true
-    if (text[i] !== '?' && text[i] !== prefix[i]) return false
+  // A `*` may match nothing, so the position after it is reachable too.
+  const withEmptyStars = (positions) => {
+    const all = new Set(positions)
+    for (const i of all) if (text[i] === '*') all.add(i + 1)
+    return all
   }
-  return true
+  let positions = withEmptyStars([0])
+  for (const char of prefix) {
+    const next = []
+    for (const i of positions) {
+      if (text[i] === '*') next.push(i)
+      else if (text[i] === '?' || text[i] === char) next.push(i + 1)
+    }
+    positions = withEmptyStars(next)
+    if (positions.size === 0) return false
+  }
+  // What is left of the pattern has to match a name: at least one character, all of a name's kind.
+  return [...positions].some((i) => {
+    const rest = text.slice(i)
+    return (
+      rest.length > 0 &&
+      [...rest].every((c) => c === '*' || c === '?' || NAME_CHAR.test(c))
+    )
+  })
 }
 
 /**
@@ -236,7 +258,7 @@ export const trustIsWidened = (role, { identity, region } = {}) => {
     return patterns.some((arn) => arn.includes(':web-function/'))
   }
   const web = `arn:${identity.partition}:lambda:${region}:${identity.accountId}:web-function/`
-  return patterns.some((pattern) => patternCanStartWith(pattern, web))
+  return patterns.some((pattern) => patternMatchesSomeName(pattern, web))
 }
 
 export const readExternalId = (role) => {
