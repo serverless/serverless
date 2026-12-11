@@ -107,6 +107,7 @@ const ensureBroker = async ({
   boundary,
   explicitPath,
   found,
+  logger,
 }) => {
   let existing = await getBroker({
     iam,
@@ -173,6 +174,8 @@ const ensureBroker = async ({
       region,
       externalId: existing.externalId,
     })
+    // Said now, so a later step that fails does not hide it: the next run finds the trust widened.
+    logger.notice(out.widenedTrustLine(name))
   }
   if (!policyPut && !keep) {
     await putBrokerPolicy({ iam, name, arn: existing.arn, identity, region })
@@ -185,8 +188,7 @@ const ensureBroker = async ({
     ? `${written ? '' : ','} and set the permissions boundary ${boundary}`
     : ''
   const trust = widen ? 'updated its trust policy for web apps, ' : ''
-  const line = `IAM role ${existing.arn} (already existed; ${trust}${policy}${boundarySet})`
-  return widen ? `${line}\n${out.widenedTrustLine(name)}` : line
+  return `IAM role ${existing.arn} (already existed; ${trust}${policy}${boundarySet})`
 }
 
 export const runDevSetup = async ({ provider, options = {}, deps = {} }) => {
@@ -238,6 +240,7 @@ export const runDevSetup = async ({ provider, options = {}, deps = {} }) => {
       boundary,
       explicitPath: options.path !== undefined,
       found,
+      logger,
     })
   } catch (error) {
     if (DENIED_CODES.has(error?.code) || isAccessDenied(error)) {

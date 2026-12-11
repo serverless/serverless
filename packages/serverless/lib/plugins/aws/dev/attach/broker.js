@@ -210,19 +210,24 @@ const externalIdsOf = (statement) =>
 const sourceArnsOf = (statement) =>
   sortedValues(statement?.Condition?.ArnLike?.['lambda:SourceFunctionArn'])
 
-/** Whether an `ArnLike` pattern (`*` and `?` wildcards) matches `arn`. */
-const arnLike = (pattern, arn) =>
-  new RegExp(
-    `^${String(pattern)
-      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*/g, '.*')
-      .replace(/\?/g, '.')}$`,
-  ).test(arn)
+/**
+ * Whether some ARN that starts with `prefix` can match the `ArnLike` pattern (`*` and `?`
+ * wildcards). Reads the pattern once, without backtracking.
+ */
+const patternCanStartWith = (pattern, prefix) => {
+  const text = String(pattern)
+  for (let i = 0; i < prefix.length; i++) {
+    if (i >= text.length) return false
+    if (text[i] === '*') return true
+    if (text[i] !== '?' && text[i] !== prefix[i]) return false
+  }
+  return true
+}
 
 /**
  * Whether the broker's trust lets web functions assume it, besides functions: one of its
- * `lambda:SourceFunctionArn` patterns covers a web function's ARN, whichever form wrote it, or
- * names web functions of this account and region (an administrator may have narrowed it).
+ * `lambda:SourceFunctionArn` patterns can match web functions of this account and region, whichever
+ * form wrote it (an administrator may have narrowed it, with or without wildcards).
  */
 export const trustIsWidened = (role, { identity, region } = {}) => {
   const ours = statementsOf(role).find((s) => s.Sid === BROKER_TRUST_SID)
@@ -230,11 +235,8 @@ export const trustIsWidened = (role, { identity, region } = {}) => {
   if (!identity || !region) {
     return patterns.some((arn) => arn.includes(':web-function/'))
   }
-  const probe = `arn:${identity.partition}:lambda:${region}:${identity.accountId}:web-function/sls-dev-probe`
   const web = `arn:${identity.partition}:lambda:${region}:${identity.accountId}:web-function/`
-  return patterns.some(
-    (pattern) => arnLike(pattern, probe) || String(pattern).startsWith(web),
-  )
+  return patterns.some((pattern) => patternCanStartWith(pattern, web))
 }
 
 export const readExternalId = (role) => {

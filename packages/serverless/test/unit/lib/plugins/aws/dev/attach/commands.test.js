@@ -222,6 +222,20 @@ describe('dev setup and a role an earlier release created', () => {
     ).toEqual([])
   })
 
+  test('the notice about older versions is printed even when a later step fails', async () => {
+    const s = setup({}, narrowRole())
+    s.iam.putRolePolicyError = denied('iam:PutRolePolicy')
+    const error = await s.run().catch((e) => e)
+    expect(error.code).toBe('DEV_SETUP_ACCESS_DENIED')
+    expect(JSON.parse(s.iam.roles.get(NAME).AssumeRolePolicyDocument)).toEqual(
+      buildTrustPolicy({ ...AT, externalId: EXT }),
+    )
+    expect(s.logger.text()).toContain(
+      `Serverless Framework versions before 4.46.0 can't use the IAM role ${NAME} from now on`,
+    )
+    expect(s.logger.text()).not.toContain('Dev Mode is set up')
+  })
+
   test('a denied trust update names what dev setup needs', async () => {
     const iam = narrowRole()
     iam.updateAssumeRolePolicyError = denied('iam:UpdateAssumeRolePolicy')

@@ -1144,6 +1144,31 @@ describe('web apps: the trust policy also lets Lambda web functions assume the r
     ).toMatchObject({ widened: true })
   })
 
+  test('a web function pattern narrowed with wildcards counts as widened', async () => {
+    const doc = narrow()
+    doc.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'] = [
+      SOURCE,
+      WEB.replace(/web-function\/\*$/, 'web?function/team-*'),
+    ]
+    expect(
+      await getBroker({ iam: seed(doc), name: NAME, ...AT }),
+    ).toMatchObject({ widened: true })
+  })
+
+  test('a pattern with many wildcards is read without delay', () => {
+    const at = {
+      identity: { accountId: ACCOUNT, partition: 'aws' },
+      region: 'us-east-1',
+    }
+    const doc = narrow()
+    doc.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'] = [
+      `arn:aws:lambda:us-east-1:${ACCOUNT}:${'*'.repeat(14)}Z`,
+    ]
+    const started = Date.now()
+    expect(trustIsWidened(role(doc), at)).toBe(true)
+    expect(Date.now() - started).toBeLessThan(100)
+  })
+
   test('an ExternalId that is a policy variable or empty is refused', async () => {
     for (const value of ['${sts:ExternalId}', '']) {
       const doc = narrow()
