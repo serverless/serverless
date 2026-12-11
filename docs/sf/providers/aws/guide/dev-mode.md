@@ -151,7 +151,23 @@ In accounts where developers can't create IAM roles, an administrator runs `serv
 serverless dev setup --region eu-west-1 --permissions-boundary arn:aws:iam::123456789012:policy/DevBoundary --path /serverless/
 ```
 
-On a role an earlier version of the Framework created, `dev setup` also updates the trust policy so web apps can use the role (see [Web apps and the IAM role](#web-apps-and-the-iam-role)). `dev setup` also runs outside a service directory, without a Serverless sign-in; [`dev setup`](../cli-reference/dev.md#dev-setup) in the reference says how it picks the region and credentials there, and which actions and resources a boundary has to allow (see [IAM permissions boundaries](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)). Dev Mode uses the role only with the trust policy it wrote: a role whose trust policy an administrator changed is refused with `DEV_MODE_BROKER_MODIFIED`, naming the difference; delete the role and run `serverless dev setup` again.
+On a role an earlier version of the Framework created, `dev setup` also updates the trust policy so web apps can use the role (see [Web apps and the IAM role](#web-apps-and-the-iam-role)). `dev setup` also runs outside a service directory, without a Serverless sign-in; [`dev setup`](../cli-reference/dev.md#dev-setup) in the reference says how it picks the region and credentials there, and which actions and resources a boundary has to allow (see [IAM permissions boundaries](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)).
+
+Dev Mode uses the role `serverless-dev-broker-<region>` only while the role's trust policy keeps these guarantees, whatever its exact text:
+
+- Dev Mode's statement allows `sts:AssumeRole`, with or without `sts:TagSession`, and no other action, to the principal `{"AWS": "*"}`.
+- The statement keeps three conditions: `aws:PrincipalAccount` (`StringEquals`) with your account alone, one `sts:ExternalId` value, and a `lambda:SourceFunctionArn` list (`ArnLike`) with at least one value, in which every value starts with `arn:aws:lambda:<region>:<account-id>:`, so it names only Lambda resources of your account and region.
+- No other statement allows assuming the role.
+
+An administrator can add conditions to Dev Mode's statement (for example an `IpAddress` condition or `aws:PrincipalOrgID`) and statements that only deny: these narrow who can assume the role. The `lambda:SourceFunctionArn` values can also be narrower than the ones Dev Mode writes, or more of them, inside your account and region. When the first session with web apps, or `serverless dev setup`, adds web functions to the trust policy, it adds only `arn:aws:lambda:<region>:<account-id>:web-function/*` and keeps the statement's other `lambda:SourceFunctionArn` values as they are, so narrowed function patterns stay narrowed. The added pattern covers every web function of the account and region, also beside narrowed function patterns, because Dev Mode can't derive a web function pattern from a function pattern. An administrator can narrow it afterwards (for example to `arn:aws:lambda:<region>:<account-id>:web-function/team-*`): Dev Mode then counts web functions as allowed and leaves the trust policy as it is. Versions of the Framework up to 4.49.0 accept only the trust policies Dev Mode itself writes, so a role with such additions needs a later version.
+
+A role whose trust policy loses one of the guarantees is refused with `DEV_MODE_BROKER_MODIFIED`, and the message names the difference:
+
+```text
+The IAM role "serverless-dev-broker-<region>" was created by Serverless Framework Dev Mode, but its trust policy no longer limits who can assume it as Dev Mode requires: <difference>.
+Dev Mode uses this role only while its trust policy keeps it to this account, its Lambda functions in this region, and one ExternalId.
+If a newer version of Serverless Framework changed it, upgrade to that version. Otherwise an AWS administrator can delete the role and run "serverless dev setup --region <region>" to create it again.
+```
 
 ### Networking and proxies
 
@@ -381,7 +397,7 @@ From each invocation, a handler takes only what Lambda sets per execution enviro
 
 **How a session is protected.**
 
-- The bridge in each function reaches AWS IoT Core through the IAM role `serverless-dev-broker-<region>`. Its trust policy lets only Lambda functions of your account assume it, with an ExternalId. Its permissions allow only what a bridge does: send to a session's machine, receive what a machine sends to functions, and check whether a machine is connected. It can never receive what the functions send to your machine, send in your machine's place, or connect as your machine. Each bridge narrows its permissions further with a session policy that allows only its own session's topics.
+- The bridge in each function reaches AWS IoT Core through the IAM role `serverless-dev-broker-<region>`. Its trust policy lets only Lambda functions and web functions of your account and region assume it, with an ExternalId, and every session checks that the trust policy still keeps those limits before it uses the role (see [`dev setup` for accounts without IAM role creation](#dev-setup-for-accounts-without-iam-role-creation)). Its permissions allow only what a bridge does: send to a session's machine, receive what a machine sends to functions, and check whether a machine is connected. It can never receive what the functions send to your machine, send in your machine's place, or connect as your machine. Each bridge narrows its permissions further with a session policy that allows only its own session's topics.
 - Every message is sealed with the session's AES-256-GCM key. The key is stored on the attached functions (as an environment variable) for the length of the session, and every restore removes it.
 - The local endpoints a session opens listen on `127.0.0.1` only and need a token.
 
@@ -528,11 +544,11 @@ Every way a session stops restores its web apps as it restores its functions: `m
 The bridge in a dev revision reaches AWS IoT Core through the same IAM role functions use, `serverless-dev-broker-<region>`. Web functions assume roles with an identity of their own, so the role's trust policy lists web functions (`web-function/*` of the account and region) beside functions, and its permission policy (version 2) lets the bridge send requests to the endpoint `sls-dev-fallback` (`lambda:InvokeWebFunctionEndpoint`).
 
 - A role created by a session with web apps, or by `serverless dev setup`, has both. A session without web apps creates the role with the version 2 permission policy and the trust policy earlier versions write, for functions only, so teammates on those versions keep using it.
-- On a role whose trust policy lists functions only, the first session with web apps updates the trust policy, which needs `iam:UpdateAssumeRolePolicy`; the update rewrites only Dev Mode's own statement and keeps statements that only deny, which an administrator may add. It also puts back the version 2 permission policy (`iam:PutRolePolicy`). An administrator can do both with `serverless dev setup --region <region>` instead. A role whose trust policy changed now can take up to 3 minutes to work for web apps, and the session says so: `The IAM role's updated trust policy can take up to 3 minutes to work; until then some web app requests run the deployed code.`
+- On a role whose trust policy lists functions only, the first session with web apps updates the trust policy, which needs `iam:UpdateAssumeRolePolicy`; the update adds `arn:aws:lambda:<region>:<account-id>:web-function/*` to the `lambda:SourceFunctionArn` values of Dev Mode's own statement, and keeps the statement's other conditions and the statements that only deny, which an administrator may add. The session then prints `Serverless Framework versions before 4.46.0 can't use the IAM role <name> from now on: teammates who share this AWS account and region upgrade to use Dev Mode here.` It also puts back the version 2 permission policy (`iam:PutRolePolicy`). An administrator can do both with `serverless dev setup --region <region>` instead. A role whose trust policy changed now can take up to 3 minutes to work for web apps, and the session says so: `The IAM role's updated trust policy can take up to 3 minutes to work; until then some web app requests run the deployed code.`
 - When the trust policy cannot be updated, the session prints `Dev Mode needs to let web apps use the IAM role <name>, and your credentials can't update its trust policy (iam:UpdateAssumeRolePolicy). Ask an administrator to run "serverless dev setup --region <region>".` With functions in the service, they run on your machine and the web apps keep their deployed code (`broker_update_denied`); with web apps alone, the session stops with `DEV_MODE_BROKER_UPDATE_DENIED`.
 - Sessions without web apps leave the role's trust policy as it is. When they may not update the permission policy from version 1, they run on it and print `The IAM role <name> has the permission policy of an earlier version of Dev Mode, which serves functions. An administrator can update it with "serverless dev setup --region <region>".`
 
-Earlier versions of the Framework accept only the trust policy they wrote, and stop with `DEV_MODE_BROKER_MODIFIED` on a role whose trust policy lists web functions. Teams that share an AWS account and region upgrade the Framework together. Deleting the role, as that error suggests, does not help: the next session with web apps updates the trust policy again.
+Versions of the Framework before 4.46.0 accept only the trust policy they wrote, and stop with `DEV_MODE_BROKER_MODIFIED` on a role whose trust policy lists web functions. Teams that share an AWS account and region upgrade to 4.46.0 or later. Deleting the role, as that error suggests in those versions, does not help: the next session with web apps updates the trust policy again. Versions after 4.49.0 check what the trust policy guarantees instead of its text (see [`dev setup` for accounts without IAM role creation](#dev-setup-for-accounts-without-iam-role-creation)), so they keep using a role whose trust policy a later version extends inside those guarantees.
 
 ### Large requests and responses
 
@@ -670,7 +686,7 @@ A session started from the root, or with `--config sub/serverless.yml` from a pa
 ### Earlier versions and other tools
 
 - A stage set up by an earlier version of Dev Mode shows `legacy_shim` for its functions until one `serverless deploy` of that stage.
-- Once a session has run web apps in an account and region, earlier versions of the Framework stop with `DEV_MODE_BROKER_MODIFIED` there: upgrade together (see [Web apps and the IAM role](#web-apps-and-the-iam-role)).
+- Once a session has run web apps in an account and region, versions of the Framework before 4.46.0 stop with `DEV_MODE_BROKER_MODIFIED` there: teammates upgrade to 4.46.0 or later (see [Web apps and the IAM role](#web-apps-and-the-iam-role)).
 - Another infrastructure tool or a console edit that rewrites a function's configuration during a session ends that function's attachment, and the session says so (see the `function.lost` states under [Functions and modes](#functions-and-modes)).
 
 ## Limits and known differences

@@ -122,6 +122,7 @@ export const ensureAccountSetup = async ({
       externalId: broker.externalId,
     })
     broker = { ...broker, widened: true }
+    logger?.notice(out.widenedTrustLine(brokerName))
   }
   if (brokerPolicyNeedsRepair(brokerPolicy)) {
     // Its creation stopped before the permission policy was written, or an earlier version wrote

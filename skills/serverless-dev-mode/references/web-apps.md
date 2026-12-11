@@ -183,9 +183,16 @@ execution role; `s3:GetObject` and `s3:GetObjectVersion` on the deployment
 bucket's objects. The first web-app session on a role an earlier Framework
 created needs `iam:UpdateAssumeRolePolicy` (or an administrator's
 `serverless dev setup --region <r>`); without it: `DEV_MODE_BROKER_UPDATE_DENIED`
-(`permission_denied`: show it to the person). Earlier Framework versions then
-stop with `DEV_MODE_BROKER_MODIFIED` on that role: the team upgrades
-together. Full policy: `serverless agent docs providers/aws/cli-reference/dev`.
+(`permission_denied`: show it to the person). That update prints one line:
+Framework versions before 4.46.0 then stop with `DEV_MODE_BROKER_MODIFIED`
+on that role, so teammates upgrade to 4.46.0 or later. On a current version,
+`DEV_MODE_BROKER_MODIFIED` means the role's trust policy lost a limit Dev
+Mode requires (this account, its Lambda functions in this region, one
+ExternalId): show the message to the person. If a newer Framework changed the
+role, upgrade; otherwise an administrator deletes the role and runs
+`serverless dev setup --region <r>`. Conditions an administrator adds and
+statements that only deny are accepted. Full policy:
+`serverless agent docs providers/aws/cli-reference/dev`.
 
 ## Troubleshooting
 

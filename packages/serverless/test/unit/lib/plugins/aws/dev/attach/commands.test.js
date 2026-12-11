@@ -211,6 +211,9 @@ describe('dev setup and a role an earlier release created', () => {
     expect(s.logger.text()).toContain(
       `Dev Mode is set up in us-east-1: IAM role arn:aws:iam::${ACCOUNT}:role/${NAME} (already existed; updated its trust policy for web apps, re-applied its permission policy serverless-dev-broker)`,
     )
+    expect(s.logger.text()).toContain(
+      `Serverless Framework versions before 4.46.0 can't use the IAM role ${NAME} from now on`,
+    )
     // Run again: the trust is left as it is.
     s.iam.calls.length = 0
     await s.run()

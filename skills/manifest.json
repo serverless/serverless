@@ -1,7 +1,7 @@
 {
   "serverless-dev-mode": {
-    "version": 4,
-    "hash": "ace71f7c94fc149ea688cee9d141229f82517bb593233a580cf13670d2cb7545"
+    "version": 5,
+    "hash": "769244af81e244a5dafa05d0c6fec7e112f74ac52a35180a9f679d8541e01922"
   },
   "serverless-framework": {
     "version": 7,

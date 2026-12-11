@@ -185,7 +185,8 @@ const ensureBroker = async ({
     ? `${written ? '' : ','} and set the permissions boundary ${boundary}`
     : ''
   const trust = widen ? 'updated its trust policy for web apps, ' : ''
-  return `IAM role ${existing.arn} (already existed; ${trust}${policy}${boundarySet})`
+  const line = `IAM role ${existing.arn} (already existed; ${trust}${policy}${boundarySet})`
+  return widen ? `${line}\n${out.widenedTrustLine(name)}` : line
 }
 
 export const runDevSetup = async ({ provider, options = {}, deps = {} }) => {

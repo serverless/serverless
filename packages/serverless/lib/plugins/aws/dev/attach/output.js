@@ -323,6 +323,13 @@ export const accountSetupDoneLine = ({
 }
 
 /**
+ * Said once, when a session or "dev setup" adds web functions to the role's trust policy: Framework
+ * versions before 4.46.0 accept only the trust policy they wrote.
+ */
+export const widenedTrustLine = (name) =>
+  `Serverless Framework versions before 4.46.0 can't use the IAM role ${name} from now on: teammates who share this AWS account and region upgrade to use Dev Mode here.`
+
+/**
  * A session without web apps whose credentials may not update the broker's permission policy, which
  * the previous version of Dev Mode wrote: that one serves functions.
  */

@@ -12,7 +12,7 @@ description: >-
   or `--mode agents` sessions.
 metadata:
   managed-by: serverless-framework
-  version: '4'
+  version: '5'
   author: Serverless Inc.
 ---
 
