@@ -344,6 +344,42 @@ describe('changedIgnoredEnvironmentVariables', () => {
     ).toEqual(['SENTRY_RELEASE'])
   })
 
+  it('names a listed variable that changed only in a resource of the state', () => {
+    const withResources = (release) => {
+      const value = state({ release: 'aaa111', versionLogicalId: 'AlphaV1' })
+      value.service.resources = {
+        Resources: {
+          GraphQlApi: {
+            Type: 'AWS::AppSync::GraphQLApi',
+            Properties: { EnvironmentVariables: { SENTRY_RELEASE: release } },
+          },
+          Image: {
+            Type: 'AWS::Lambda::MicrovmImage',
+            Properties: {
+              EnvironmentVariables: [{ Key: 'DD_VERSION', Value: release }],
+            },
+          },
+        },
+      }
+      return value
+    }
+
+    expect(
+      normalizeFiles.changedIgnoredEnvironmentVariables(
+        withResources('aaa111'),
+        withResources('bbb222'),
+        options('SENTRY_RELEASE', 'DD_VERSION'),
+      ),
+    ).toEqual(['DD_VERSION', 'SENTRY_RELEASE'])
+    expect(
+      normalizeFiles.changedIgnoredEnvironmentVariables(
+        withResources('aaa111'),
+        withResources('aaa111'),
+        options('SENTRY_RELEASE', 'DD_VERSION'),
+      ),
+    ).toEqual([])
+  })
+
   it('returns nothing when the listed values are unchanged', () => {
     const previous = state({ release: 'aaa111', versionLogicalId: 'AlphaV1' })
     const current = state({ release: 'aaa111', versionLogicalId: 'AlphaV1' })
@@ -450,6 +486,39 @@ describe('change detection never hides a change it does not ignore', () => {
         options('SENTRY_RELEASE'),
       ).Resources.LiveAlias.Properties.Description,
     ).toBe('Deliver Live traffic')
+  })
+
+  it('renames references to a version but not a literal equal to its id', () => {
+    const template = (digest, description) => ({
+      Resources: {
+        AlphaLambdaFunction: {
+          ...fn,
+          Properties: { ...fn.Properties, Description: description },
+        },
+        [`AlphaLambdaVersion${digest}`]: {
+          Type: 'AWS::Lambda::Version',
+          Properties: { FunctionName: { Ref: 'AlphaLambdaFunction' } },
+        },
+        Waiter: {
+          Type: 'AWS::SSM::Parameter',
+          DependsOn: [`AlphaLambdaVersion${digest}`],
+          Properties: {
+            Value: { 'Fn::GetAtt': [`AlphaLambdaVersion${digest}`, 'Version'] },
+          },
+        },
+      },
+    })
+    // A literal that equals the generated id is compared as written
+    expect(
+      differs(
+        template('Abc', 'AlphaLambdaVersionAbc'),
+        template('Abc', 'AlphaLambdaVersion'),
+      ),
+    ).toBe(true)
+    // References in DependsOn and Fn::GetAtt follow the rename
+    expect(differs(template('Abc', 'same'), template('Def', 'same'))).toBe(
+      false,
+    )
   })
 
   it('keeps a version id whose stable name another resource already has', () => {

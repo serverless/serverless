@@ -51,6 +51,7 @@ describe('Serverless Framework Service - change detection ignoreEnvironment', ()
         coreParams: {
           options: { stage, c: configFilePath, ...options },
           command: ['deploy'],
+          customConfigFilePath: configFilePath,
         },
         jest,
       }),
@@ -80,6 +81,7 @@ describe('Serverless Framework Service - change detection ignoreEnvironment', ()
         coreParams: {
           options: { stage, c: configFilePath },
           command: ['remove'],
+          customConfigFilePath: configFilePath,
         },
         jest,
       })

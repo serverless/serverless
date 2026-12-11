@@ -80,6 +80,30 @@ const maskResourceEnvironment = (resource, names) => {
   }
 }
 
+// The variables of a resource that maskResourceEnvironment masks, as a map
+const resourceVariables = (resource) => {
+  const properties = resource?.Properties
+  if (!isMap(properties)) return undefined
+  switch (resource.Type) {
+    case 'AWS::Lambda::Function':
+      return properties.Environment?.Variables
+    case 'AWS::BedrockAgentCore::Runtime':
+    case 'AWS::AppSync::GraphQLApi':
+      return properties.EnvironmentVariables
+    case 'AWS::Lambda::WebFunctionRevision':
+      return properties.ServiceConfig?.EnvironmentVariables
+    case 'AWS::Lambda::MicrovmImage':
+      if (!Array.isArray(properties.EnvironmentVariables)) return undefined
+      return Object.fromEntries(
+        properties.EnvironmentVariables.filter(
+          (entry) => isMap(entry) && typeof entry.Key === 'string',
+        ).map((entry) => [entry.Key, entry.Value]),
+      )
+    default:
+      return undefined
+  }
+}
+
 // The logical id the Framework gives a function version,
 // `<Fn>LambdaVersion<digest>`, carries a digest of the function's
 // configuration, environment included, so it changes with an ignored value.
@@ -115,19 +139,31 @@ const renameFunctionVersions = (template) => {
     text.replace(/\$\{([^}!.]+)((?:\.[^}]*)?)\}/g, (token, id, attribute) =>
       renames.has(id) ? `\${${renames.get(id)}${attribute}}` : token,
     )
+  // Only references are renamed (Ref, Fn::GetAtt, Fn::Sub, DependsOn), so a
+  // literal string that happens to equal a version id is still compared
   const rename = (value, key) => {
     if (typeof value === 'string') {
-      if (renames.has(value)) return renames.get(value)
-      const dot = value.indexOf('.')
-      if (key === 'Fn::GetAtt' && dot > 0 && renames.has(value.slice(0, dot))) {
-        return renames.get(value.slice(0, dot)) + value.slice(dot)
+      if ((key === 'Ref' || key === 'DependsOn') && renames.has(value)) {
+        return renames.get(value)
+      }
+      if (key === 'Fn::GetAtt') {
+        const dot = value.indexOf('.')
+        const id = dot > 0 ? value.slice(0, dot) : value
+        return renames.has(id)
+          ? renames.get(id) + value.slice(id.length)
+          : value
       }
       return key === 'Fn::Sub' ? renameInSub(value) : value
     }
     if (Array.isArray(value)) {
-      return value.map((item, index) =>
-        rename(item, key === 'Fn::Sub' && index === 0 ? 'Fn::Sub' : undefined),
-      )
+      return value.map((item, index) => {
+        if (key === 'DependsOn') return rename(item, 'DependsOn')
+        if (index !== 0) return rename(item, undefined)
+        return rename(
+          item,
+          key === 'Fn::Sub' || key === 'Fn::GetAtt' ? key : undefined,
+        )
+      })
     }
     if (!value || typeof value !== 'object') return value
     return Object.fromEntries(
@@ -181,6 +217,19 @@ export default {
           }
         }
       })
+      // Resources a plugin adds, such as the AppSync API, and hand-written ones
+      const resources = state.service?.resources?.Resources
+      for (const [logicalId, resource] of Object.entries(
+        isMap(resources) ? resources : {},
+      )) {
+        const variables = resourceVariables(resource)
+        if (!isMap(variables)) continue
+        for (const name of ignoredEnvironmentVariables) {
+          if (Object.hasOwn(variables, name)) {
+            values.set(`resources.${logicalId}\0${name}`, variables[name])
+          }
+        }
+      }
       return values
     }
     const previous = valuesOf(previousState)
