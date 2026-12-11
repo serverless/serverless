@@ -129,8 +129,12 @@ const ESM_REQUIRE_BANNER =
 // The import that binds the banner's alias. A `js` banner that already holds
 // it (the banner pasted into the user's own) is left as written: a second
 // import of the same name would stop the bundle at load. A mere mention of the
-// name, such as in a comment, does not count.
-const ESM_REQUIRE_ALIAS_IMPORT = /\bcreateRequire\s+as\s+__slsCreateRequire\b/
+// name, or the import inside a comment, does not count.
+const ESM_REQUIRE_ALIAS_IMPORT =
+  /\bimport\s*\{[^}]*\bcreateRequire\s+as\s+__slsCreateRequire\b[^}]*\}\s*from\b/
+const JS_COMMENTS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g
+const importsEsmRequireAlias = (js) =>
+  ESM_REQUIRE_ALIAS_IMPORT.test(js.replace(JS_COMMENTS, ''))
 
 /**
  * The `banner` option of an ES module bundle, with the `require` banner after
@@ -146,7 +150,7 @@ const withEsmRequireBanner = (banner) => {
   if (banner !== undefined && !_.isPlainObject(banner)) return banner
   const userJs = banner?.js
   if (userJs !== undefined && typeof userJs !== 'string') return banner
-  if (userJs && ESM_REQUIRE_ALIAS_IMPORT.test(userJs)) return banner
+  if (userJs && importsEsmRequireAlias(userJs)) return banner
   return {
     ...banner,
     js: userJs ? `${userJs}\n${ESM_REQUIRE_BANNER}` : ESM_REQUIRE_BANNER,

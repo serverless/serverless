@@ -213,20 +213,26 @@ describe('esbuild ES module bundles get a require', () => {
   })
 
   test('a user banner that only mentions the alias still gets the banner', async () => {
-    const userBanner = '// __slsCreateRequire compatibility'
-    const { plugin } = makeService({
-      type: 'module',
-      build: { esbuild: { banner: { js: userBanner } } },
-    })
-    await plugin._build()
+    for (const userBanner of [
+      '// __slsCreateRequire compatibility',
+      '// createRequire as __slsCreateRequire',
+      '// import { createRequire as __slsCreateRequire } from "node:module";',
+      '/* import { createRequire as __slsCreateRequire } from "node:module"; */',
+    ]) {
+      const { plugin } = makeService({
+        type: 'module',
+        build: { esbuild: { banner: { js: userBanner } } },
+      })
+      await plugin._build()
 
-    const file = builtFile(plugin, 'handler')
-    const contents = fs.readFileSync(file, 'utf8')
-    expect(contents).toContain(userBanner)
-    expect(contents).toContain(BANNER_IMPORT)
-    const result = runHandler(file)
-    expect(result.stderr).not.toContain('Dynamic require')
-    expect(result.status).toBe(0)
+      const file = builtFile(plugin, 'handler')
+      const contents = fs.readFileSync(file, 'utf8')
+      expect(contents).toContain(userBanner)
+      expect(contents).toContain(`\n${BANNER_IMPORT}`)
+      const result = runHandler(file)
+      expect(result.stderr).not.toContain('Dynamic require')
+      expect(result.status).toBe(0)
+    }
   })
 
   test('a banner with only a css entry gets the js banner', async () => {
