@@ -141,7 +141,7 @@ On Lambda, the function then stops during init, and a web app answers HTTP `502`
 
 How the banner combines with your configuration:
 
-- **Your own `banner.js`.** The Framework's banner goes after yours, on a new line, also when your banner calls `createRequire` itself: the Framework imports it under the alias `__slsCreateRequire`, so the names don't clash. A banner such as `import { createRequire } from 'module'; const require = createRequire(import.meta.url);` works unchanged, and you can remove it. The Framework adds nothing in one case: your `banner.js` already contains `__slsCreateRequire`, for example the banner above pasted into it. A `banner` that isn't an object, or a `banner.js` that isn't a string, is passed to esbuild unchanged, and esbuild reports it.
+- **Your own `banner.js`.** The Framework's banner goes after yours, on a new line, also when your banner calls `createRequire` itself: the Framework imports it under the alias `__slsCreateRequire`, so the names don't clash. A banner such as `import { createRequire } from 'module'; const require = createRequire(import.meta.url);` works unchanged, and you can remove it. The Framework adds nothing in one case: your `banner.js` already imports `createRequire as __slsCreateRequire`, for example the banner above pasted into it. A `banner` that isn't an object, or a `banner.js` that isn't a string, is passed to esbuild unchanged, and esbuild reports it.
 - **An existing global `require`.** The banner assigns `globalThis.require` only when it isn't already set.
 - **CommonJS bundles** (the default `format`) get no banner: CommonJS has `require`.
 - **`bundle: false`** builds get no banner: each file keeps its own imports (see [Building without bundling](#building-without-bundling)).

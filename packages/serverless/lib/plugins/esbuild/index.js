@@ -126,12 +126,18 @@ const ESM_REQUIRE_BANNER =
   'import { createRequire as __slsCreateRequire } from "node:module"; ' +
   'globalThis.require ??= __slsCreateRequire(import.meta.url);'
 
+// The import that binds the banner's alias. A `js` banner that already holds
+// it (the banner pasted into the user's own) is left as written: a second
+// import of the same name would stop the bundle at load. A mere mention of the
+// name, such as in a comment, does not count.
+const ESM_REQUIRE_ALIAS_IMPORT = /\bcreateRequire\s+as\s+__slsCreateRequire\b/
+
 /**
  * The `banner` option of an ES module bundle, with the `require` banner after
  * the user's own `js` banner. A banner esbuild would refuse (not an object, or
  * a `js` that is not a string) is passed through unchanged, so esbuild reports
- * it as written; so is a `js` banner that already holds this banner, whose
- * second import of the same name would stop the bundle at load.
+ * it as written; so is a `js` banner that already imports `createRequire`
+ * under this banner's alias.
  *
  * @param {object} [banner] - The `banner` option from the build configuration.
  * @returns {object} The `banner` option to build with.
@@ -140,7 +146,7 @@ const withEsmRequireBanner = (banner) => {
   if (banner !== undefined && !_.isPlainObject(banner)) return banner
   const userJs = banner?.js
   if (userJs !== undefined && typeof userJs !== 'string') return banner
-  if (userJs?.includes('__slsCreateRequire')) return banner
+  if (userJs && ESM_REQUIRE_ALIAS_IMPORT.test(userJs)) return banner
   return {
     ...banner,
     js: userJs ? `${userJs}\n${ESM_REQUIRE_BANNER}` : ESM_REQUIRE_BANNER,
