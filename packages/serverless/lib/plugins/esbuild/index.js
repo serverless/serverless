@@ -129,11 +129,12 @@ const ESM_REQUIRE_BANNER =
 // The import that binds the banner's alias. A `js` banner that already holds
 // it (the banner pasted into the user's own) is left as written: a second
 // import of the same name would stop the bundle at load. A mere mention of the
-// name, or the import inside a comment, does not count: esbuild reprints the
-// banner without its comments (and with string literals intact) before the
-// check. A banner esbuild can't parse on its own is checked as written.
+// name, or the import inside a comment or a string, does not count: esbuild
+// reprints the banner without its comments and with each statement on a line
+// of its own, and only a line that starts with the import matches. A banner
+// esbuild can't parse on its own is checked as written.
 const ESM_REQUIRE_ALIAS_IMPORT =
-  /\bimport\s*\{[^}]*\bcreateRequire\s+as\s+__slsCreateRequire\b[^}]*\}\s*from\b/
+  /^\s*import\s*\{[^}]*\bcreateRequire\s+as\s+__slsCreateRequire\b[^}]*\}\s*from\b/m
 const importsEsmRequireAlias = (js) => {
   let code = js
   try {

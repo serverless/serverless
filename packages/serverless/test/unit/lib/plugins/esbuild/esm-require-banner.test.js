@@ -235,6 +235,7 @@ describe('esbuild ES module bundles get a require', () => {
       '// createRequire as __slsCreateRequire',
       '// import { createRequire as __slsCreateRequire } from "node:module";',
       '/* import { createRequire as __slsCreateRequire } from "node:module"; */',
+      'globalThis.note = \'import { createRequire as __slsCreateRequire } from "node:module"\';',
     ]) {
       const { plugin } = makeService({
         type: 'module',
