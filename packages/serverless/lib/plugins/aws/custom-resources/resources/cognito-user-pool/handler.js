@@ -20,11 +20,17 @@ async function handler(event, context) {
 }
 
 async function create(event, context) {
-  const { FunctionName, UserPoolName, UserPoolConfigs } =
+  const { FunctionName, Qualifier, UserPoolName, UserPoolConfigs } =
     event.ResourceProperties
   const { Partition, Region, AccountId } = getEnvironment(context)
 
-  const lambdaArn = getLambdaArn(Partition, Region, AccountId, FunctionName)
+  const lambdaArn = getLambdaArn(
+    Partition,
+    Region,
+    AccountId,
+    FunctionName,
+    Qualifier,
+  )
 
   return findUserPoolByName({
     userPoolName: UserPoolName,
@@ -32,6 +38,7 @@ async function create(event, context) {
   }).then((userPool) =>
     addPermission({
       functionName: FunctionName,
+      qualifier: Qualifier,
       userPoolName: UserPoolName,
       partition: Partition,
       region: Region,
@@ -50,10 +57,33 @@ async function create(event, context) {
 
 async function update(event, context) {
   const { Partition, Region, AccountId } = getEnvironment(context)
-  const { FunctionName, UserPoolName, UserPoolConfigs } =
+  const { FunctionName, Qualifier, UserPoolName, UserPoolConfigs } =
     event.ResourceProperties
+  const oldQualifier = event.OldResourceProperties?.Qualifier
 
-  const lambdaArn = getLambdaArn(Partition, Region, AccountId, FunctionName)
+  const lambdaArn = getLambdaArn(
+    Partition,
+    Region,
+    AccountId,
+    FunctionName,
+    Qualifier,
+  )
+
+  if (Qualifier !== oldQualifier) {
+    const userPool = await findUserPoolByName({
+      userPoolName: UserPoolName,
+      region: Region,
+    })
+    await addPermission({
+      functionName: FunctionName,
+      qualifier: Qualifier,
+      userPoolName: UserPoolName,
+      partition: Partition,
+      region: Region,
+      accountId: AccountId,
+      userPoolId: userPool.Id,
+    })
+  }
 
   return updateConfiguration({
     lambdaArn,
@@ -65,12 +95,19 @@ async function update(event, context) {
 
 async function remove(event, context) {
   const { Partition, Region, AccountId } = getEnvironment(context)
-  const { FunctionName, UserPoolName } = event.ResourceProperties
+  const { FunctionName, Qualifier, UserPoolName } = event.ResourceProperties
 
-  const lambdaArn = getLambdaArn(Partition, Region, AccountId, FunctionName)
+  const lambdaArn = getLambdaArn(
+    Partition,
+    Region,
+    AccountId,
+    FunctionName,
+    Qualifier,
+  )
 
   return removePermission({
     functionName: FunctionName,
+    qualifier: Qualifier,
     userPoolName: UserPoolName,
     region: Region,
   }).then(() =>

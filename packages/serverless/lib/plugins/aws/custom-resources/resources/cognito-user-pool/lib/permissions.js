@@ -23,6 +23,7 @@ function getStatementId(functionName, userPoolName) {
 async function addPermission(config) {
   const {
     functionName,
+    qualifier,
     userPoolName,
     partition,
     region,
@@ -37,16 +38,18 @@ async function addPermission(config) {
     Principal: 'cognito-idp.amazonaws.com',
     StatementId: getStatementId(functionName, userPoolName),
     SourceArn: `arn:${partition}:cognito-idp:${region}:${accountId}:userpool/${userPoolId}`,
+    ...(qualifier && { Qualifier: qualifier }),
   }
   return lambda.send(new AddPermissionCommand(payload))
 }
 
 async function removePermission(config) {
-  const { functionName, userPoolName, region } = config
+  const { functionName, qualifier, userPoolName, region } = config
   lambda.config.region = () => region
   const payload = {
     FunctionName: functionName,
     StatementId: getStatementId(functionName, userPoolName),
+    ...(qualifier && { Qualifier: qualifier }),
   }
   return lambda.send(new RemovePermissionCommand(payload))
 }

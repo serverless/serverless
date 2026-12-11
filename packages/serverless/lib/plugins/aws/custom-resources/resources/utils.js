@@ -62,8 +62,9 @@ async function response(event, context, status, data = {}, err) {
   })
 }
 
-function getLambdaArn(partition, region, accountId, functionName) {
-  return `arn:${partition}:lambda:${region}:${accountId}:function:${functionName}`
+function getLambdaArn(partition, region, accountId, functionName, qualifier) {
+  const baseArn = `arn:${partition}:lambda:${region}:${accountId}:function:${functionName}`
+  return qualifier ? `${baseArn}:${qualifier}` : baseArn
 }
 
 function getEnvironment(context) {
