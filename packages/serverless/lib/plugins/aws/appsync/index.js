@@ -28,6 +28,7 @@ import {
 } from './utils.js'
 import { Api } from './resources/Api.js'
 import { Naming } from './resources/Naming.js'
+import waitWhileStdoutOpen from '../../../utils/wait-while-stdout-open.js'
 
 const CONSOLE_BASE_URL = 'https://console.aws.amazon.com'
 
@@ -461,7 +462,8 @@ class ServerlessAppsyncPlugin {
       const interval = this.options.interval
         ? parseInt(this.options.interval, 10)
         : 1000
-      await wait(interval)
+      await waitWhileStdoutOpen(interval)
+      if (process.stdout.closedByReader) return
       await this.showLogs(logGroupName, newNextToken)
     }
   }

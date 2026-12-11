@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc.js'
-import wait from 'timers-ext/promise/sleep.js'
+import waitWhileStdoutOpen from '../../utils/wait-while-stdout-open.js'
 import { style } from '@serverless/util'
 import ServerlessError from '../../serverless-error.js'
 import { getLogicalId } from './bedrock-agentcore/utils/naming.js'
@@ -266,7 +266,8 @@ class AwsLogsAgent {
         this.options.startTime = results.events.at(-1).timestamp + 1
       }
 
-      await wait(this.options.interval)
+      await waitWhileStdoutOpen(this.options.interval)
+      if (process.stdout.closedByReader) return
       const newLogStreamNames = await this.getLogStreams()
       await this.showLogs(newLogStreamNames)
     }

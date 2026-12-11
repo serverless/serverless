@@ -17,6 +17,7 @@ import {
   serviceReferencesByAlias,
 } from './service-params.js'
 import _ from 'lodash'
+import { jsonFlagOn } from '@serverless/util/src/cli/json-flag.js'
 
 const { Graph, alg } = graphlib
 
@@ -476,6 +477,7 @@ class Compose {
     state,
     isMultipleComponents = true,
   }) {
+    this.jsonOutput = jsonFlagOn(options?.json)
     if (command[0] === 'remove') {
       reverse = true
     }
@@ -723,17 +725,13 @@ class Compose {
             if (command[0] !== 'get-state' && isMultipleComponents) {
               this.successfulRuns.add(alias)
 
-              this.logger.resultCompose(
-                `${style.strong('✔')} ${style.bold(`${alias}`)}`,
-              )
+              this.report(`${style.strong('✔')} ${style.bold(`${alias}`)}`)
 
               const outputs = runnerOutput?.state?.outputs
 
               if (outputs && Object.keys(outputs).length > 0) {
                 for (const key in outputs) {
-                  this.logger.resultCompose(
-                    `    ${style.aside(`${key}:`)} ${outputs[key]}`,
-                  )
+                  this.report(`    ${style.aside(`${key}:`)} ${outputs[key]}`)
                 }
               }
               if (
@@ -742,7 +740,7 @@ class Compose {
               ) {
                 await runnerOutput.deferredOutput()
               }
-              this.logger.resultCompose(' ')
+              this.report(' ')
             }
           } catch (err) {
             this.failedRuns[alias] = [err]
@@ -1166,6 +1164,15 @@ class Compose {
   }
 
   /**
+   * A line of the run's report: on stdout with the services' results, or on stderr when `--json`
+   * asks for JSON there, so the framing does not break it.
+   */
+  report(text) {
+    if (this.jsonOutput) this.logger.writeCompose(text)
+    else this.logger.resultCompose(text)
+  }
+
+  /**
    *   @typedef {Object} PrintRunReportParams
    *   @property {string[]} command
    *   @param {PrintRunReportParams}
@@ -1185,7 +1192,7 @@ class Compose {
       failedMessage = `${style.error(`${failedCount} failed`)}`
     }
 
-    this.logger.resultCompose(
+    this.report(
       `${style.aside('Results:')} ${deployedCount} services succeeded, ${failedMessage}, ${skippedCount} skipped, ${totalCount} total    ${style.aside('Time:')} ${getHumanFriendlyTime({ seconds: duration })}\n`,
     )
   }

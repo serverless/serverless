@@ -138,6 +138,31 @@ describe('logs --web-app', () => {
     expect(lookups).toBe(1)
   })
 
+  it('--tail ends its wait, without another request, when the reader of stdout goes during it', async () => {
+    const options = { 'web-app': 'api', tail: true, interval: 60000 }
+    let lookups = 0
+    const { plugin } = makePlugin({
+      options,
+      describeLogStreams: async () => {
+        lookups += 1
+        return { logStreams: [{ logStreamName: 'stream-1' }] }
+      },
+    })
+    const started = Date.now()
+    const running = plugin.hooks['logs:logs']()
+    setTimeout(() => {
+      process.stdout.closedByReader = true
+      process.stdout.emit('closedByReader')
+    }, 50)
+    try {
+      await running
+    } finally {
+      delete process.stdout.closedByReader
+    }
+    expect(lookups).toBe(1)
+    expect(Date.now() - started).toBeLessThan(5000)
+  })
+
   const NO_LOGS = {
     code: 'NO_EXISTING_LOG_STREAMS',
     message:

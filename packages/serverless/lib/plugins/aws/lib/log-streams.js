@@ -1,7 +1,7 @@
 import _ from 'lodash'
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc.js'
-import wait from 'timers-ext/promise/sleep.js'
+import waitWhileStdoutOpen from '../../../utils/wait-while-stdout-open.js'
 import { style } from '@serverless/util'
 import formatLambdaLogEvent from '../utils/format-lambda-log-event.js'
 import ServerlessError from '../../../serverless-error.js'
@@ -154,7 +154,8 @@ export async function showLogEvents(params) {
       options.startTime = _.last(results.events).timestamp + 1
     }
 
-    await wait(options.interval)
+    await waitWhileStdoutOpen(options.interval)
+    if (process.stdout.closedByReader) return
     const newLogStreamNames = await getLogStreams()
     await showLogEvents({ ...params, logStreamNames: newLogStreamNames })
   }
