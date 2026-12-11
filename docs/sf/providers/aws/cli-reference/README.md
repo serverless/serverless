@@ -89,6 +89,35 @@ AI coding agents (Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI and oth
 
 Set `SLS_INTERACTIVE_SETUP_ENABLE` to any non-empty value when you are at a terminal and the CLI treats the run as non-interactive, for example because it takes you for an AI agent. Every command then runs as it does for a person: prompts come back, the spinner animates when standard error is a terminal, a run taken for an AI agent keeps its colors and no longer gets the AI agent line of `serverless dev`, and the [Dev Mode keys](./dev.md#keys) work wherever standard input is a terminal. It takes precedence over AI agent detection, over `CI`, and over standard input or output that is not a terminal. A terminal that reports a width of zero columns, as some CI systems and agent harnesses create, still counts as non-interactive. `NO_COLOR` and `FORCE_COLOR` still decide colors (see [Colors](#colors)).
 
+## Standard output and standard error
+
+The CLI writes what you ask a command for, its result, to standard output, and everything about the run to standard error: the progress spinner and progress lines, notices, warnings, hints and errors. A pipe or a `$(...)` capture therefore receives the result alone, without `2>&1`:
+
+```bash
+serverless logs --function hello --startTime 1h | grep ERROR
+```
+
+```bash
+summary=$(serverless info --stage prod)
+```
+
+These results go to standard output:
+
+- [`serverless info`](./info.md): the service summary. [`serverless deploy`](./deploy.md) prints the same summary on standard output when it finishes. Both do the same for an [AWS SAM or CloudFormation project](../../../guides/sam.md).
+- [`serverless logs`](./logs.md): the log lines of a function, agent, sandbox or web app.
+- [`serverless metrics`](./metrics.md): the metrics report.
+- [`serverless deploy list`](./deploy-list.md) and `serverless deploy list functions`: the listings.
+- [`serverless usage`](./usage.md): the line with the org's Instance Credit count.
+- [`serverless print`](./print.md): the resolved configuration.
+- [`serverless invoke`](./invoke.md): the function's response, and with `--web-app` the response body.
+- [Serverless Compose](../../../guides/compose.md) commands that run several services: each service's report, the `✔` line with its outputs, and the final `Results:` line. The `✖` line of a service that did not complete, and its error, go to standard error.
+
+With `--json`, a command prints one JSON result on standard output and nothing else there.
+
+The CLI starts its text output with a blank line for readability. That line goes to standard error, so standard output holds only the result; with `--json` there is no blank line.
+
+In a terminal both streams appear together. To keep a record of a deployment in a file, redirect each stream: `serverless deploy > summary.txt 2> deploy.log` writes the summary to `summary.txt` and the progress lines, warnings and errors to `deploy.log`.
+
 ## Colors
 
 The CLI colors its output when the terminal supports it. Set [`NO_COLOR`](https://no-color.org) to any non-empty value to turn color codes off, in a terminal too. `FORCE_COLOR` takes precedence over `NO_COLOR` and over AI agent detection: when it is set, its value decides. `FORCE_COLOR=0` or `FORCE_COLOR=false` turns color codes off; `FORCE_COLOR=1`, or an empty value, turns them on.

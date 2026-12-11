@@ -105,16 +105,18 @@ class AwsMetrics {
     this.progress.remove()
 
     if (this.options.function) {
-      this.logger.notice(`Function Metrics: "${this.options.function}"`)
+      this.logger.result(`Function Metrics: "${this.options.function}"`)
     } else {
-      this.logger.notice('Service Metrics')
+      this.logger.result('Service Metrics')
     }
 
     const formattedStartTime = dayjs(this.options.startTime).format('LLL')
     const formattedEndTime = dayjs(this.options.endTime).format('LLL')
-    this.logger.aside(`${formattedStartTime} - ${formattedEndTime}`)
+    this.logger.result(
+      style.aside(`${formattedStartTime} - ${formattedEndTime}`),
+    )
 
-    this.logger.blankLine()
+    this.logger.result('')
 
     if (metrics && metrics.length > 0) {
       const getDatapointsByLabel = (Label) =>
@@ -133,16 +135,16 @@ class AwsMetrics {
       const durationAverage =
         _.meanBy(getDatapointsByLabel('Duration'), 'Average') || 0
 
-      this.logger.notice(`${style.aside('Invocations:')} ${invocationsCount}`)
-      this.logger.notice(`${style.aside('Throttles:')} ${throttlesCount}`)
-      this.logger.notice(`${style.aside('Errors:')} ${errorsCount}`)
-      this.logger.notice(
+      this.logger.result(`${style.aside('Invocations:')} ${invocationsCount}`)
+      this.logger.result(`${style.aside('Throttles:')} ${throttlesCount}`)
+      this.logger.result(`${style.aside('Errors:')} ${errorsCount}`)
+      this.logger.result(
         `${style.aside('Average Duration:')} ${Number(
           durationAverage.toFixed(2),
         )}ms`,
       )
     } else {
-      this.logger.notice('No metrics found')
+      this.logger.result('No metrics found')
     }
   }
 }

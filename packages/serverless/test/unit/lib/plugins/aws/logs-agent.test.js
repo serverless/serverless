@@ -40,6 +40,7 @@ const createServerless = (aiConfig = {}, provider = createProvider()) => ({
 const createMockUtils = () => ({
   log: {
     notice: jest.fn(),
+    result: jest.fn(),
     info: jest.fn(),
     error: jest.fn(),
     aside: jest.fn(),
@@ -235,8 +236,8 @@ describe('AwsLogsAgent', () => {
 
       await plugin.showLogs(['stream-1'])
 
-      expect(mockUtils.log.notice).toHaveBeenCalledWith('Hello from agent')
-      expect(mockUtils.log.notice).toHaveBeenCalledWith('Processing request')
+      expect(mockUtils.log.result).toHaveBeenCalledWith('Hello from agent')
+      expect(mockUtils.log.result).toHaveBeenCalledWith('Processing request')
       expect(mockUtils.progress.remove).toHaveBeenCalled()
     })
 

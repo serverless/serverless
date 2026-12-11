@@ -486,7 +486,7 @@ const getGlobalRendererSettings = () => {
 }
 
 /**
- * Handles writing logs to the stderr.
+ * Handles writing logs to stderr, or a command's result to stdout (`stream`).
  * Only writes logs if the log level is less than or equal to the global log level.
  * If a prefix is provided, prepends it to the log message.
  * If a prefixColor is provided, applies the color to the prefix.
@@ -500,6 +500,9 @@ const writeStdErr = ({
   prefix = null,
   prefixColor = null,
   disableNewLine = null,
+  stream = process.stderr,
+  // false: print the first token as it is, without replacing %s and %d (log lines, file content)
+  placeholders = true,
 }) => {
   level = level || renderer.logLevel
 
@@ -518,7 +521,11 @@ const writeStdErr = ({
   const firstToken = messageTokens.shift()
 
   // Check if firstToken is actually a string and contains placeholders
-  if (typeof firstToken === 'string' && /%[sd]/.test(firstToken)) {
+  if (
+    placeholders &&
+    typeof firstToken === 'string' &&
+    /%[sd]/.test(firstToken)
+  ) {
     // Replace format specifiers with values from the messageTokens
     formattedMessage = firstToken.replace(/%s|%d/g, () => {
       const token = messageTokens.shift()
@@ -592,14 +599,14 @@ const writeStdErr = ({
     outputPrefix = fullPrefix !== '' ? `${fullPrefix} ` : ''
   }
 
-  // Write the log to stderr
+  // Write the log to stderr, or the result to stdout
   let fullMessage = `${outputPrefix}${styledMessage}`
 
   if (!disableNewLine) {
     fullMessage = `${fullMessage}\n`
   }
 
-  process.stderr.write(fullMessage)
+  stream.write(fullMessage)
   markBlankAbove(fullMessage === '\n')
 
   // Save last token. A blank line is the blank line the spinner keeps above itself: it does not
@@ -945,6 +952,45 @@ class Logger {
       prefix: this.prefix,
       prefixColor: this.prefixColor,
       disableNewLine: renderer.isInteractive ? true : false,
+    })
+  }
+
+  /**
+   * Writes part of a command's result (what the user asked the command for: endpoints, log lines,
+   * metrics, a list) to stdout, one line per call, so that it can be piped or captured. Everything
+   * else (progress, notices, warnings, errors) goes to stderr. Shown at the default log level and
+   * above, like `notice`; a blank line is `result('')`.
+   */
+  result(...messageTokens) {
+    writeStdErr({
+      level: 'notice',
+      type: 'notice',
+      messageTokens: [...messageTokens],
+      prefix: this.prefix,
+      prefixColor: this.prefixColor,
+      stream: process.stdout,
+      // Results carry text from elsewhere (log lines, outputs) that may contain %s or %d
+      placeholders: false,
+    })
+  }
+
+  /**
+   * `result` for Serverless Compose's own report, shown while each service's output is hidden.
+   */
+  resultCompose(...messageTokens) {
+    writeStdErr({
+      level: 'compose',
+      type: 'compose',
+      messageTokens: [...messageTokens],
+      prefix: this.prefix,
+      prefixColor: this.prefixColor,
+      // As writeCompose: on a terminal, the line break comes from the spinner, on stderr, which
+      // shares the screen only when stderr is a terminal too.
+      disableNewLine: Boolean(
+        renderer.isInteractive && process.stderr.isTTY && process.stdout.isTTY,
+      ),
+      stream: process.stdout,
+      placeholders: false,
     })
   }
 

@@ -131,16 +131,17 @@ export default async function ({
     stack.status === 'CREATE_COMPLETE' ||
     stack.status === 'UPDATE_COMPLETE'
   ) {
+    mainProgress.remove()
     logger.success(`Service "${cfnConfig.stackName}" deployed successfully`)
 
     const hasOutputs = stack.outputs && Object.keys(stack.outputs).length > 0
 
     if (hasOutputs) {
-      logger.write(style.aside(`Outputs:`))
+      logger.result(style.aside(`Outputs:`))
       for (const key in stack.outputs) {
-        logger.write(`  ${style.aside(key)}: ${stack.outputs[key]}`)
+        logger.result(`  ${style.aside(key)}: ${stack.outputs[key]}`)
       }
-      logger.write(' ')
+      logger.result('')
     }
   }
 

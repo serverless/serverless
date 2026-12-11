@@ -1,7 +1,7 @@
 import _ from 'lodash'
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc.js'
-import wait from 'timers-ext/promise/sleep.js'
+import waitWhileStdoutOpen from '../../../utils/wait-while-stdout-open.js'
 import { style } from '@serverless/util'
 import formatLambdaLogEvent from '../utils/format-lambda-log-event.js'
 import ServerlessError from '../../../serverless-error.js'
@@ -70,7 +70,7 @@ export async function showLogEvents(params) {
   const { logStreamNames } = params
 
   if (!logStreamNames || !logStreamNames.length) {
-    if (options.tail) {
+    if (options.tail && !process.stdout.closedByReader) {
       const newLogStreamNames = await getLogStreams()
       await showLogEvents({ ...params, logStreamNames: newLogStreamNames })
     }
@@ -135,7 +135,7 @@ export async function showLogEvents(params) {
 
     // Print log messages w/ custom formatting
     results.events.forEach((e) => {
-      logger.notice(formatLambdaLogEvent(e.message))
+      logger.result(formatLambdaLogEvent(e.message))
     })
   }
 
@@ -145,7 +145,8 @@ export async function showLogEvents(params) {
     delete options.nextToken
   }
 
-  if (options.tail) {
+  // Stop tailing once the reader of stdout has gone (`logs --tail | head -n 5`)
+  if (options.tail && !process.stdout.closedByReader) {
     // Set listening message
     progress.notice(`Listening ${style.aside(startTimeHumanReadable)}`)
 
@@ -153,7 +154,8 @@ export async function showLogEvents(params) {
       options.startTime = _.last(results.events).timestamp + 1
     }
 
-    await wait(options.interval)
+    await waitWhileStdoutOpen(options.interval)
+    if (process.stdout.closedByReader) return
     const newLogStreamNames = await getLogStreams()
     await showLogEvents({ ...params, logStreamNames: newLogStreamNames })
   }

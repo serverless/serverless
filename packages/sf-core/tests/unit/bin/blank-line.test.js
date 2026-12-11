@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process'
+import { spawnSync } from 'child_process'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { startsWithBlankLine } from '../../../bin/blankLine.js'
@@ -7,8 +7,12 @@ const blankLine = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../../bin/blankLine.js',
 )
-const stdoutOf = (args) =>
-  execFileSync(process.execPath, [blankLine, ...args], { encoding: 'utf8' })
+const outputOf = (args) => {
+  const result = spawnSync(process.execPath, [blankLine, ...args], {
+    encoding: 'utf8',
+  })
+  return { stdout: result.stdout, stderr: result.stderr }
+}
 
 test('every command starts with a blank line, except one run with --json', () => {
   expect(startsWithBlankLine(['node', 'sf-core.js', 'deploy'])).toBe(true)
@@ -40,10 +44,22 @@ test('the blank line follows the rule that turns JSON on in the parsed options',
   expect(blank('dev', 'status', '--', '--json')).toBe(true)
 })
 
-test('the blank line goes to stdout only without --json', () => {
-  expect(stdoutOf(['dev', 'status'])).toBe('\n')
-  expect(stdoutOf(['dev', 'status', '--json'])).toBe('')
-  expect(stdoutOf(['dev', 'status', '--json=true', '--stage', 'dev'])).toBe('')
-  expect(stdoutOf(['dev', 'status', '--json=1'])).toBe('')
-  expect(stdoutOf(['dev', 'status', '--json=false'])).toBe('\n')
+test('the blank line goes to stderr only without --json, and never to stdout', () => {
+  expect(outputOf(['dev', 'status'])).toEqual({ stdout: '', stderr: '\n' })
+  expect(outputOf(['dev', 'status', '--json'])).toEqual({
+    stdout: '',
+    stderr: '',
+  })
+  expect(outputOf(['dev', 'status', '--json=true', '--stage', 'dev'])).toEqual({
+    stdout: '',
+    stderr: '',
+  })
+  expect(outputOf(['dev', 'status', '--json=1'])).toEqual({
+    stdout: '',
+    stderr: '',
+  })
+  expect(outputOf(['dev', 'status', '--json=false'])).toEqual({
+    stdout: '',
+    stderr: '\n',
+  })
 })

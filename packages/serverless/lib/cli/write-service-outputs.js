@@ -12,12 +12,12 @@ export const formatServiceOutputs = (serviceOutputs) =>
   )
 
 /**
- * Write service outputs to the console.
+ * Write service outputs to stdout, as the command's result.
  * If the output is a string, it will be written as is.
  * If the output is not a string, each item will be written on a new line.
  */
 export default (serviceOutputs) => {
   for (const text of formatServiceOutputs(serviceOutputs)) {
-    log.write(`${text}\n`)
+    log.result(text)
   }
 }

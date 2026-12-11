@@ -53,11 +53,10 @@ const env = (home) => ({
   AWS_PROFILE: '',
 })
 
-// `bin/sf-core.js` imports `bin/blankLine.js`, which unconditionally writes one
-// blank line to stdout before any command runs. That prelude is not the
-// runner's output, so the spawned-bin expectations below pin it explicitly
-// rather than trimming it away: if it ever moves, these tests should say so.
-const PRELUDE = '\n'
+// `bin/sf-core.js` imports `bin/blankLine.js`, which writes one blank line before any command
+// runs. It goes to stderr, so stdout holds the runner's output alone; the spawned-bin
+// expectations below pin that: if the blank line ever moves back to stdout, they say so.
+const PRELUDE = ''
 
 describe('agent docs / skills CLI (spawned, unauthenticated, non-TTY, empty dir)', () => {
   jest.setTimeout(60000)

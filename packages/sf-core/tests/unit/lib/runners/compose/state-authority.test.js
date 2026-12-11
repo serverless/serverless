@@ -12,6 +12,7 @@ jest.unstable_mockModule('@serverless/util', () => {
         info: () => {},
         debug: () => {},
         writeCompose: () => {},
+        resultCompose: () => {},
         logoCompose: () => {},
       }),
     },
@@ -488,5 +489,50 @@ describe('cross-service param resolution by command', () => {
     })
     expect(received.consumer.queueUrl).toBe('https://q')
     expect(received.consumer2.q2).toBe('https://q')
+  })
+})
+
+describe('the run report', () => {
+  const runAndReport = async (options) => {
+    const compose = await buildCompose()
+    compose.logger = { writeCompose: jest.fn(), resultCompose: jest.fn() }
+    const state = mockState()
+    state.getServiceState.mockResolvedValue({
+      outputs: { QueueUrl: 'https://q' },
+    })
+    await compose.executeComponentsGraph({
+      command: ['info'],
+      options,
+      resolverProviders: {},
+      params: {},
+      runnerFunction: async ({ compose: ctx }) => ({
+        state: { outputs: { QueueUrl: 'https://q' } },
+        serviceUniqueId: `stack-${ctx.serviceName}`,
+        runnerType: 'traditional',
+      }),
+      state,
+    })
+    compose.printRunReport({ command: ['info'] })
+    return compose.logger
+  }
+
+  test('goes to stdout with the services results', async () => {
+    const logger = await runAndReport({})
+    expect(logger.resultCompose).toHaveBeenCalled()
+    expect(
+      logger.resultCompose.mock.calls.some(([text]) =>
+        String(text).includes('Results:'),
+      ),
+    ).toBe(true)
+  })
+
+  test('goes to stderr when --json asks for JSON on stdout', async () => {
+    const logger = await runAndReport({ json: true })
+    expect(logger.resultCompose).not.toHaveBeenCalled()
+    expect(
+      logger.writeCompose.mock.calls.some(([text]) =>
+        String(text).includes('Results:'),
+      ),
+    ).toBe(true)
   })
 })
