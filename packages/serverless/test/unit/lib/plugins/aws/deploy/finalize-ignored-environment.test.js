@@ -23,17 +23,20 @@ describe('AwsDeploy finalize with ignored environment variables', () => {
   it('names the variables whose new values a skipped deploy left out', async () => {
     const aside = jest.spyOn(log, 'aside').mockImplementation(() => {})
     await finalizeSkipped(['DD_VERSION', 'SENTRY_RELEASE'])
-    expect(aside).toHaveBeenCalledTimes(2)
-    expect(aside.mock.calls[0][0]).toContain('No changes to deploy.')
-    expect(aside.mock.calls[1][0]).toBe(
-      'Not deployed: new values for DD_VERSION, SENTRY_RELEASE (listed in provider.changeDetection.ignoreEnvironment). To deploy them now, run the command again with --force.',
+    expect(aside).toHaveBeenCalledTimes(1)
+    expect(aside.mock.calls[0][0]).toMatch(
+      /^Deployment skipped: only DD_VERSION, SENTRY_RELEASE changed \(listed in provider\.changeDetection\.ignoreEnvironment\)\. Use --force to deploy now\. /,
     )
+    expect(aside.mock.calls[0][0]).not.toContain('No changes to deploy')
   })
 
   it('prints only the skip line when no listed value is pending', async () => {
     const aside = jest.spyOn(log, 'aside').mockImplementation(() => {})
     await finalizeSkipped([])
     expect(aside).toHaveBeenCalledTimes(1)
+    expect(aside.mock.calls[0][0]).toContain(
+      'No changes to deploy. Deployment skipped.',
+    )
   })
 
   it('prints only the skip line when the check did not run the comparison', async () => {

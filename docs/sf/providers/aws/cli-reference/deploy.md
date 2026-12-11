@@ -114,11 +114,10 @@ With `provider.changeDetection.ignoreEnvironment` set, `serverless deploy` does 
 | A name is added to or removed from `ignoreEnvironment`                               | Deploys the service, because the list is part of the service configuration.                           |
 | Nothing, or only the values of listed variables, and the command runs with `--force` | Deploys the service, with the current values of the listed variables.                                 |
 
-When `serverless deploy` skips a deployment in which listed variables have different values, a second line names those variables:
+When `serverless deploy` skips a deployment in which listed variables have different values, the output names those variables instead of printing `No changes to deploy`:
 
 ```text
-No changes to deploy. Deployment skipped. (3s)
-Not deployed: new values for SENTRY_RELEASE (listed in provider.changeDetection.ignoreEnvironment). To deploy them now, run the command again with --force.
+Deployment skipped: only SENTRY_RELEASE changed (listed in provider.changeDetection.ignoreEnvironment). Use --force to deploy now. (3s)
 ```
 
 `ignoreEnvironment` follows these rules:

@@ -101,15 +101,17 @@ describe('Serverless Framework Service - change detection ignoreEnvironment', ()
 
   test('A new value of a listed variable alone skips the deployment and names it', async () => {
     const output = await deploy('r2')
-    expect(output).toMatch(/No changes to deploy\. Deployment skipped\./)
-    expect(output).toMatch(/Not deployed: new values for RELEASE_ID \(/)
+    expect(output).toMatch(
+      /Deployment skipped: only RELEASE_ID changed \(listed in provider\.changeDetection\.ignoreEnvironment\)/,
+    )
+    expect(output).not.toMatch(/No changes to deploy/)
     expect(await deployedReleaseId()).toBe('r1')
   })
 
   test('The deployed value skips without naming a pending variable', async () => {
     const output = await deploy('r1')
     expect(output).toMatch(/No changes to deploy\. Deployment skipped\./)
-    expect(output).not.toMatch(/Not deployed:/)
+    expect(output).not.toMatch(/Deployment skipped: only/)
   })
 
   test('--force deploys the new value', async () => {
