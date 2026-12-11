@@ -1175,6 +1175,17 @@ describe('web apps: the trust policy also lets Lambda web functions assume the r
     ).toMatchObject({ widened: true })
   })
 
+  test('a web function pattern narrowed with a policy variable counts as widened', async () => {
+    const doc = narrow()
+    doc.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'] = [
+      SOURCE,
+      WEB.replace(/\*$/, '${aws:PrincipalTag/team}-*'),
+    ]
+    expect(
+      await getBroker({ iam: seed(doc), name: NAME, ...AT }),
+    ).toMatchObject({ widened: true })
+  })
+
   test('a pattern with many wildcards is read without delay', () => {
     const at = {
       identity: { accountId: ACCOUNT, partition: 'aws' },

@@ -216,10 +216,12 @@ const NAME_CHAR = /^[A-Za-z0-9_-]$/
 /**
  * Whether the `ArnLike` pattern (`*` and `?` wildcards) can match some ARN made of `prefix` and a
  * name after it. Follows every way the pattern can be read in step (no backtracking), so a pattern
- * with many wildcards costs at most its length times the prefix's.
+ * with many wildcards costs at most its length times the prefix's. A policy variable such as
+ * `${aws:PrincipalTag/team}` is read as `*`: its value is only known per request, so a pattern that
+ * may match web functions through it counts as matching, and widening never replaces it.
  */
 const patternMatchesSomeName = (pattern, prefix) => {
-  const text = String(pattern)
+  const text = String(pattern).replace(/\$\{[^}]*\}/g, '*')
   // A `*` may match nothing, so the position after it is reachable too.
   const withEmptyStars = (positions) => {
     const all = new Set(positions)
