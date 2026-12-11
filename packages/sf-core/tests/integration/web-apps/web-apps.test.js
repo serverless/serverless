@@ -288,7 +288,7 @@ describe('Serverless Framework Service - Web Apps', () => {
     expect(await apiRevision()).toBe(v1Revision)
   })
 
-  test('aws_iam: an unsigned request gets 403, invoke --web-app signs it', async () => {
+  test('aws_iam: an unsigned request gets 403, invoke --web-app signs the bundled ES module app', async () => {
     const unsigned = await get(urls.admin)
     expect(unsigned.status).toBe(403)
 

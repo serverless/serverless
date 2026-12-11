@@ -114,6 +114,39 @@ const CLASSIC_DEFAULT_EXCLUDES = [
 // file's own name or a glob that covers it — re-includes it.
 const DOTENV_EXCLUDE = '**/.env*'
 
+// An ES module bundle has no `require`, so esbuild's `__require` helper throws
+// `Dynamic require of "x" is not supported` for every CommonJS dependency that
+// loads a module at runtime (express's `debug` loading `tty`, the AWS SDK
+// loading `node:https`). This banner gives the bundle a `require`, built from
+// the bundle's own URL, before any of its code runs. The alias keeps the
+// import from clashing with a `createRequire` binding in the user's banner or
+// the bundled code, and `??=` keeps a global `require` that already exists
+// (a process that loads the bundle in-process may have set one).
+const ESM_REQUIRE_BANNER =
+  'import { createRequire as __slsCreateRequire } from "node:module"; ' +
+  'globalThis.require ??= __slsCreateRequire(import.meta.url);'
+
+/**
+ * The `banner` option of an ES module bundle, with the `require` banner after
+ * the user's own `js` banner. A banner esbuild would refuse (not an object, or
+ * a `js` that is not a string) is passed through unchanged, so esbuild reports
+ * it as written; so is a `js` banner that already holds this banner, whose
+ * second import of the same name would stop the bundle at load.
+ *
+ * @param {object} [banner] - The `banner` option from the build configuration.
+ * @returns {object} The `banner` option to build with.
+ */
+const withEsmRequireBanner = (banner) => {
+  if (banner !== undefined && !_.isPlainObject(banner)) return banner
+  const userJs = banner?.js
+  if (userJs !== undefined && typeof userJs !== 'string') return banner
+  if (userJs?.includes('__slsCreateRequire')) return banner
+  return {
+    ...banner,
+    js: userJs ? `${userJs}\n${ESM_REQUIRE_BANNER}` : ESM_REQUIRE_BANNER,
+  }
+}
+
 const asideOf = (file) => `${file}.${randomBytes(4).toString('hex')}.old`
 
 /**
@@ -2157,6 +2190,13 @@ class Esbuild {
             delete esbuildProps.configFile
             // Applied to the outfile above; esbuild ignores it in outfile mode
             delete esbuildProps.outExtension
+            // A bundle in ES module format gets a `require` for its CommonJS
+            // dependencies (see ESM_REQUIRE_BANNER). Only here: a CommonJS
+            // bundle has `require` already, and `bundle: false` leaves
+            // `require` to the user's own modules.
+            if (esbuildProps.format === 'esm') {
+              esbuildProps.banner = withEsmRequireBanner(esbuildProps.banner)
+            }
 
             const result = await esbuild.build(esbuildProps)
 
