@@ -106,7 +106,8 @@ build:
       '.js': '.mjs'
 
     # Output format. Default: cjs, or esm when the service's package.json has
-    # "type": "module".
+    # "type": "module". An esm bundle starts with a banner that defines
+    # require (see "require in ES module bundles").
     format: esm
 
     # Sourcemaps: true (default: linked maps, and NODE_OPTIONS=--enable-source-maps
@@ -121,6 +122,31 @@ build:
 ```
 
 Dependencies that stay out of the bundle (the packages in `external`, or all of them with `packages: external`) are installed into the artifact's `node_modules`, at the versions your service's `package.json` resolves to. In a [Serverless Compose](../../../guides/compose.md) project, the `package.json` next to `serverless-compose.yml` is a fallback: `external` packages missing from the service's `package.json` are resolved from it, and with `packages: external` it is used when the service declares no dependencies of its own.
+
+### `require` in ES module bundles
+
+An ES module has no `require`. When a function or [web app](./web-apps.md#typescript-and-esbuild) is bundled in ES module format (`format: esm`, or a service `package.json` with `"type": "module"`), the Framework starts each bundle with a banner that defines one:
+
+```text
+import { createRequire as __slsCreateRequire } from "node:module"; globalThis.require ??= __slsCreateRequire(import.meta.url);
+```
+
+Bundled CommonJS dependencies that load a module at run time use that `require`: Express, for example, loads `tty` through its `debug` dependency, and the AWS SDK v3 loads `node:https`. In an ES module bundle with no `require`, such a dependency stops the bundle while it loads, with esbuild's error:
+
+```text
+Error: Dynamic require of "tty" is not supported
+```
+
+On Lambda, the function then stops during init, and a web app answers HTTP `502`.
+
+How the banner combines with your configuration:
+
+- **Your own `banner.js`.** The Framework's banner goes after yours, on a new line, also when your banner calls `createRequire` itself: the Framework imports it under the alias `__slsCreateRequire`, so the names don't clash. A banner such as `import { createRequire } from 'module'; const require = createRequire(import.meta.url);` works unchanged, and you can remove it. The Framework adds nothing in one case: your `banner.js` already imports `createRequire as __slsCreateRequire`, for example the banner above pasted into it. A `banner` that isn't an object, or a `banner.js` that isn't a string, is passed to esbuild unchanged, and esbuild reports it.
+- **An existing global `require`.** The banner assigns `globalThis.require` only when it isn't already set.
+- **CommonJS bundles** (the default `format`) get no banner: CommonJS has `require`.
+- **`bundle: false`** builds get no banner: each file keeps its own imports (see [Building without bundling](#building-without-bundling)).
+
+The banner defines `require` only. `__dirname` and `__filename` are not defined in an ES module bundle: use `import.meta.dirname` and `import.meta.filename`, or `fileURLToPath(import.meta.url)` from `node:url`.
 
 ### esbuild configuration file
 

@@ -114,6 +114,61 @@ const CLASSIC_DEFAULT_EXCLUDES = [
 // file's own name or a glob that covers it — re-includes it.
 const DOTENV_EXCLUDE = '**/.env*'
 
+// An ES module bundle has no `require`, so esbuild's `__require` helper throws
+// `Dynamic require of "x" is not supported` for every CommonJS dependency that
+// loads a module at runtime (express's `debug` loading `tty`, the AWS SDK
+// loading `node:https`). This banner gives the bundle a `require`, built from
+// the bundle's own URL, before any of its code runs. The alias keeps the
+// import from clashing with a `createRequire` binding in the user's banner or
+// the bundled code, and `??=` keeps a global `require` that already exists
+// (a process that loads the bundle in-process may have set one).
+const ESM_REQUIRE_BANNER =
+  'import { createRequire as __slsCreateRequire } from "node:module"; ' +
+  'globalThis.require ??= __slsCreateRequire(import.meta.url);'
+
+// The import that binds the banner's alias. A `js` banner that already holds
+// it (the banner pasted into the user's own) is left as written: a second
+// import of the same name would stop the bundle at load. A mere mention of the
+// name, or the import inside a comment or a string, does not count: esbuild
+// reprints the banner without its comments and with each statement on a line
+// of its own, and only a line that starts with the import matches. A banner
+// esbuild can't parse on its own is checked as written.
+const ESM_REQUIRE_ALIAS_IMPORT =
+  /^\s*import\s*\{[^}]*\bcreateRequire\s+as\s+__slsCreateRequire\b[^}]*\}\s*from\b/m
+const importsEsmRequireAlias = (js) => {
+  let code = js
+  try {
+    code = esbuild.transformSync(js, {
+      format: 'esm',
+      legalComments: 'none',
+    }).code
+  } catch {
+    // Not a complete module on its own: check the text as written.
+  }
+  return ESM_REQUIRE_ALIAS_IMPORT.test(code)
+}
+
+/**
+ * The `banner` option of an ES module bundle, with the `require` banner after
+ * the user's own `js` banner. A banner esbuild would refuse (not an object, or
+ * a `js` that is not a string) is passed through unchanged, so esbuild reports
+ * it as written; so is a `js` banner that already imports `createRequire`
+ * under this banner's alias.
+ *
+ * @param {object} [banner] - The `banner` option from the build configuration.
+ * @returns {object} The `banner` option to build with.
+ */
+const withEsmRequireBanner = (banner) => {
+  if (banner !== undefined && !_.isPlainObject(banner)) return banner
+  const userJs = banner?.js
+  if (userJs !== undefined && typeof userJs !== 'string') return banner
+  if (userJs && importsEsmRequireAlias(userJs)) return banner
+  return {
+    ...banner,
+    js: userJs ? `${userJs}\n${ESM_REQUIRE_BANNER}` : ESM_REQUIRE_BANNER,
+  }
+}
+
 const asideOf = (file) => `${file}.${randomBytes(4).toString('hex')}.old`
 
 /**
@@ -2157,6 +2212,13 @@ class Esbuild {
             delete esbuildProps.configFile
             // Applied to the outfile above; esbuild ignores it in outfile mode
             delete esbuildProps.outExtension
+            // A bundle in ES module format gets a `require` for its CommonJS
+            // dependencies (see ESM_REQUIRE_BANNER). Only here: a CommonJS
+            // bundle has `require` already, and `bundle: false` leaves
+            // `require` to the user's own modules.
+            if (esbuildProps.format === 'esm') {
+              esbuildProps.banner = withEsmRequireBanner(esbuildProps.banner)
+            }
 
             const result = await esbuild.build(esbuildProps)
 

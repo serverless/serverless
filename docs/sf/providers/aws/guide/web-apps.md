@@ -786,6 +786,10 @@ These errors stop `serverless package` and `serverless deploy` before anything i
 
 `WEB_APPS_PYTHON_WHEEL_MISSING` comes from pip's `ERROR: Could not find a version that satisfies the requirement <package> (from versions: none)` or uv's `no usable wheels`; when pip can't reach the package index, the raw pip error is shown instead. `WEB_APPS_PYTHON_DOCKER_ARM64` comes from Docker's `exec format error`, from the default image or your own. `WEB_APPS_PYTHON_DOCKER_IMAGE_NOT_ARM64` comes from Docker reporting that the image was found but does not provide the specified platform (linux/arm64), or has no matching manifest for it, and from a `docker build` that warns that the base image was pulled for another platform. `WEB_APPS_PYTHON_DOCKER_PYTHON_MISMATCH` comes from the version check that runs before pip in your own image. With a `dockerFile`, these messages name the image built from it. The deploy reports every configuration problem it finds in one error: with problems of different kinds, its code is `WEB_APPS_VALIDATION_ERROR`.
 
+### `Dynamic require of "tty" is not supported`
+
+Every request gets HTTP `502` with `lambda-web-error-type: Application.InitCodeError`, and the logs show this line with `tty` or another module name. The web app is an ES module bundle with no `require`, and a bundled CommonJS dependency loads that module at run time. A bundle the Framework builds with esbuild defines `require`; a bundle you build yourself ([Prebuilt output](#prebuilt-output)) needs the same banner. See [`require` in ES module bundles](./building.md#require-in-es-module-bundles).
+
 ### `nothing was listening on 0.0.0.0:3000 within 9000ms`
 
 Every request gets HTTP `502` with `lambda-web-error-type: Application.TimeoutListenError`, and the logs show this line. Causes:

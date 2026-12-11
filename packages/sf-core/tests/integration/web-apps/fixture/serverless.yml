@@ -10,7 +10,7 @@ webApps:
     entry: src/server.js
   # Callers sign their requests (SigV4)
   admin:
-    entry: src/admin.js
+    entry: src/admin.ts
     url:
       authorizer: aws_iam
   # A zip shipped as supplied, without the bootstrap; the suite writes it
