@@ -124,13 +124,14 @@ webApps:
     entry: src/server.ts
 ```
 
-With the default esbuild settings, the AWS SDK clients (`@aws-sdk/*`) a web app imports are bundled into it. A `build.esbuild.exclude` entry does not change that: `exclude` decides what is installed into `node_modules`, not what esbuild bundles. The Lambda Web Functions runtimes don't include the AWS SDK, so a client that is not bundled has to be installed into the artifact's `node_modules`. That is the case with `packages: external`, with `bundle: false`, and when a `build.esbuild.external` entry such as `'@aws-sdk/*'` matches the client. The generated `package.json` leaves `@aws-sdk/*` packages out by default, so list each client the web app uses under `dependencies` in your `package.json` and negate it in `exclude`:
+With the default esbuild settings, the AWS SDK clients (`@aws-sdk/*`) a web app imports are bundled into it. A `build.esbuild.exclude` entry does not change that: `exclude` decides what is installed into `node_modules`, not what esbuild bundles. The Lambda Web Functions runtimes don't include the AWS SDK, so a client that is not bundled has to be installed into the artifact's `node_modules`. That is the case with `packages: external`, with `bundle: false`, and when a `build.esbuild.external` entry such as `'@aws-sdk/*'` matches the client. The generated `package.json` leaves `@aws-sdk/*` packages out by default, so list each client the web app uses under `dependencies` in your `package.json` and negate it in `exclude` after `'@aws-sdk/*'`. Keep the `'@aws-sdk/*'` line: a negation on its own matches every other package, and when no Node.js runtime sets the default (a `provider.runtime` such as `python3.12`), it removes your other dependencies too:
 
 ```yaml
 build:
   esbuild:
     packages: external
     exclude:
+      - '@aws-sdk/*'
       - '!@aws-sdk/client-dynamodb'
 ```
 
@@ -766,7 +767,7 @@ serverless logs --web-app api --startTime 10m
 
 The `lambda-web-error-type` header names platform errors such as initialization failures, timeouts and throttling ([error types](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-troubleshooting.html#web-functions-troubleshooting-error-types)); a response without it came from your app. To go back to the last working version, run `serverless deploy list` and `serverless rollback --timestamp <timestamp>`. For the error types of a Python web app, see [Requests to a Python web app return `502`](#requests-to-a-python-web-app-return-502).
 
-A Node.js web app that imports a package missing from its artifact also deploys successfully, and every request then gets HTTP `502` with `lambda-web-error-type: Runtime.ImportCodeError`. The log names the package, for example `Cannot find package '@aws-sdk/client-dynamodb'`. An AWS SDK client is missing when it is not bundled (`packages: external`, `bundle: false`, or a `build.esbuild.external` entry that matches it) and so has to be installed, because the generated `package.json` leaves `@aws-sdk/*` packages out by default. Removing an `exclude` entry for `'@aws-sdk/*'` does not change that default. List the client under `dependencies` in your `package.json`, negate it in `build.esbuild.exclude` (`'!@aws-sdk/client-dynamodb'`), then deploy again ([TypeScript and esbuild](#typescript-and-esbuild)).
+A Node.js web app that imports a package missing from its artifact also deploys successfully, and every request then gets HTTP `502` with `lambda-web-error-type: Runtime.ImportCodeError`. The log names the package, for example `Cannot find package '@aws-sdk/client-dynamodb'`. An AWS SDK client is missing when it is not bundled (`packages: external`, `bundle: false`, or a `build.esbuild.external` entry that matches it) and so has to be installed, because the generated `package.json` leaves `@aws-sdk/*` packages out by default. Removing an `exclude` entry for `'@aws-sdk/*'` does not change that default. List the client under `dependencies` in your `package.json`, negate it in `build.esbuild.exclude` after `'@aws-sdk/*'` (`'!@aws-sdk/client-dynamodb'`), then deploy again ([TypeScript and esbuild](#typescript-and-esbuild)).
 
 ### Requests to a Python web app return `502`
 
