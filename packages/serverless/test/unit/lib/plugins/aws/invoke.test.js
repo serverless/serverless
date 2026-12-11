@@ -754,6 +754,82 @@ describe('AwsInvoke output', () => {
     expect(stderr).toBe('')
   })
 
+  // An MCP server, and any handler that streams an HTTP response, replies with a JSON prelude
+  // (status, headers, cookies), eight NUL bytes and the body.
+  const httpStream = (prelude, body) =>
+    payloadOf(`${JSON.stringify(prelude)}${'\0'.repeat(8)}${body}`)
+
+  test('prints the body of a streamed HTTP reply, and its status on stderr', async () => {
+    const { stdout, stderr, error } = await run({
+      reply: {
+        StatusCode: 200,
+        ExecutedVersion: '$LATEST',
+        Payload: httpStream(
+          {
+            statusCode: 405,
+            headers: { 'content-type': 'application/json' },
+            cookies: [],
+          },
+          '{"jsonrpc":"2.0","error":{"code":-32000,"message":"Method not allowed."},"id":null}',
+        ),
+      },
+      functionObj: plain,
+    })
+    expect(error).toBeUndefined()
+    expect(stdout).toBe(
+      `${JSON.stringify(
+        {
+          jsonrpc: '2.0',
+          error: { code: -32000, message: 'Method not allowed.' },
+          id: null,
+        },
+        null,
+        4,
+      )}\n`,
+    )
+    expect(stderr).toContain('HTTP 405')
+  })
+
+  test('prints a streamed HTTP reply whose body is not JSON as text', async () => {
+    const { stdout, stderr, error } = await run({
+      reply: {
+        StatusCode: 200,
+        ExecutedVersion: '$LATEST',
+        Payload: httpStream({ statusCode: 200, headers: {} }, 'hello'),
+      },
+      functionObj: plain,
+    })
+    expect(error).toBeUndefined()
+    expect(stdout).toBe('hello\n')
+    expect(stderr).toContain('HTTP 200')
+  })
+
+  test('prints a JSON string payload with its quotes', async () => {
+    const { stdout, error } = await run({
+      reply: {
+        StatusCode: 200,
+        ExecutedVersion: '$LATEST',
+        Payload: payloadOf('"hello"'),
+      },
+      functionObj: plain,
+    })
+    expect(error).toBeUndefined()
+    expect(stdout).toBe('"hello"\n')
+  })
+
+  test('prints a payload that is not JSON as text', async () => {
+    const { stdout, error } = await run({
+      reply: {
+        StatusCode: 200,
+        ExecutedVersion: '$LATEST',
+        Payload: payloadOf('plain text'),
+      },
+      functionObj: plain,
+    })
+    expect(error).toBeUndefined()
+    expect(stdout).toBe('plain text\n')
+  })
+
   test('--json prints one object on stdout', async () => {
     const { stdout, stderr, error } = await run({
       reply: { StatusCode: 202, DurableExecutionArn: ARN },
