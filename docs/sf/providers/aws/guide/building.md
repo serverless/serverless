@@ -75,7 +75,8 @@ build:
     # for nodejs18.x and later, "aws-sdk" for earlier runtimes. An SDK package
     # that package.json dependencies list stays external too. Web apps keep the
     # SDK in the bundle, because their runtimes do not provide it, unless an
-    # entry here matches it or packages: external is set.
+    # entry here matches it, packages: external is set or bundle: false is set
+    # (see "Dependencies without bundling" below).
     external:
       - '@aws-sdk/client-s3'
 
