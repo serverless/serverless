@@ -972,11 +972,47 @@ describe('web apps: the trust policy also lets Lambda web functions assume the r
     ).toMatchObject({ externalId: EXT, widened: true })
   })
 
-  test('a third ArnLike value is still refused', async () => {
+  test('a later form inside the guarantee is accepted, and left as it is', async () => {
     for (const values of [
+      // one more Lambda resource type of this account and region
       [SOURCE, WEB, `arn:aws:lambda:us-east-1:${ACCOUNT}:other/*`],
+      // narrower: web functions only, or a single function
       [WEB],
+      [`arn:aws:lambda:us-east-1:${ACCOUNT}:function:svc-dev-*`],
+    ]) {
+      const iam = seed(
+        withStatement((s) => {
+          s.Condition.ArnLike['lambda:SourceFunctionArn'] = values
+          return s
+        }),
+      )
+      const broker = await getBroker({ iam, name: NAME, ...AT })
+      expect(broker).toMatchObject({ externalId: EXT })
+      expect(writes(iam)).toEqual([])
+    }
+  })
+
+  test('a condition an administrator added only narrows the role, and is accepted', async () => {
+    const iam = seed(
+      withStatement((s) => {
+        s.Condition.IpAddress = { 'aws:SourceIp': '10.0.0.0/8' }
+        s.Condition.StringEquals['aws:PrincipalOrgID'] = 'o-abc'
+        return s
+      }),
+    )
+    expect(await getBroker({ iam, name: NAME, ...AT })).toMatchObject({
+      externalId: EXT,
+    })
+    expect(writes(iam)).toEqual([])
+  })
+
+  test('a source pattern that reaches another account or region, or any ARN, is refused', async () => {
+    for (const values of [
       [SOURCE, `arn:aws:lambda:us-east-1:210987654321:web-function/*`],
+      [SOURCE, `arn:aws:lambda:eu-west-1:${ACCOUNT}:web-function/*`],
+      [SOURCE, `arn:aws:lambda:*:${ACCOUNT}:function:*`],
+      [SOURCE, '*'],
+      [],
     ]) {
       const iam = seed(
         withStatement((s) => {
@@ -987,8 +1023,52 @@ describe('web apps: the trust policy also lets Lambda web functions assume the r
       const error = await getBroker({ iam, name: NAME, ...AT }).catch((e) => e)
       expect(error.code).toBe('DEV_MODE_BROKER_MODIFIED')
       expect(error.message).toContain('lambda:SourceFunctionArn')
+      expect(error.message).toContain('newer version of Serverless Framework')
       expect(writes(iam)).toEqual([])
     }
+  })
+
+  test('trustIsWidened tells from what a pattern covers, not its text', () => {
+    const at = {
+      identity: { accountId: ACCOUNT, partition: 'aws' },
+      region: 'us-east-1',
+    }
+    const withSources = (values) =>
+      role(
+        withStatement((s) => {
+          s.Condition.ArnLike['lambda:SourceFunctionArn'] = values
+          return s
+        }),
+      )
+    expect(trustIsWidened(withSources([SOURCE]), at)).toBe(false)
+    expect(trustIsWidened(withSources([SOURCE, WEB]), at)).toBe(true)
+    // A later, broader form covers web functions without naming them
+    expect(
+      trustIsWidened(
+        withSources([`arn:aws:lambda:us-east-1:${ACCOUNT}:*`]),
+        at,
+      ),
+    ).toBe(true)
+    // A wildcard before text no web function ARN has: functions only
+    expect(
+      trustIsWidened(
+        withSources([`arn:aws:lambda:us-east-1:${ACCOUNT}:*function:team-*`]),
+        at,
+      ),
+    ).toBe(false)
+    expect(
+      trustIsWidened(
+        withSources([`arn:aws:lambda:us-east-1:${ACCOUNT}:*-function/team-*`]),
+        at,
+      ),
+    ).toBe(true)
+    // Matches only the prefix itself, which names no web function
+    expect(
+      trustIsWidened(
+        withSources([`arn:aws:lambda:us-east-1:${ACCOUNT}:web-function/`]),
+        at,
+      ),
+    ).toBe(false)
   })
 
   test('createBroker writes the widened trust', async () => {
@@ -1035,6 +1115,107 @@ describe('web apps: the trust policy also lets Lambda web functions assume the r
     expect(await getBroker({ iam, name: NAME, ...AT })).toMatchObject({
       widened: true,
     })
+  })
+
+  test('widenBrokerTrust adds the web function pattern and keeps what the statement had', async () => {
+    const doc = narrow()
+    doc.Statement[0].Condition.IpAddress = { 'aws:SourceIp': '10.0.0.0/8' }
+    const iam = seed(doc)
+    await widenBrokerTrust({ iam, name: NAME, ...AT, externalId: EXT })
+    const [statement] = JSON.parse(
+      iam.roles.get(NAME).AssumeRolePolicyDocument,
+    ).Statement
+    expect(statement.Condition.ArnLike['lambda:SourceFunctionArn']).toEqual([
+      SOURCE,
+      WEB,
+    ])
+    expect(statement.Condition.IpAddress).toEqual({
+      'aws:SourceIp': '10.0.0.0/8',
+    })
+    expect(statement.Condition.StringEquals['sts:ExternalId']).toBe(EXT)
+    expect(await getBroker({ iam, name: NAME, ...AT })).toMatchObject({
+      widened: true,
+    })
+  })
+
+  test('widenBrokerTrust keeps a function pattern an administrator narrowed', async () => {
+    const doc = narrow()
+    const team = SOURCE.replace(/\*$/, 'team-*')
+    doc.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'] = [team]
+    const iam = seed(doc)
+    await widenBrokerTrust({ iam, name: NAME, ...AT, externalId: EXT })
+    const [statement] = JSON.parse(
+      iam.roles.get(NAME).AssumeRolePolicyDocument,
+    ).Statement
+    expect(statement.Condition.ArnLike['lambda:SourceFunctionArn']).toEqual([
+      team,
+      WEB,
+    ])
+  })
+
+  test('a web function pattern an administrator narrowed counts as widened', async () => {
+    const doc = narrow()
+    doc.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'] = [
+      SOURCE,
+      WEB.replace(/\*$/, 'team-*'),
+    ]
+    expect(
+      await getBroker({ iam: seed(doc), name: NAME, ...AT }),
+    ).toMatchObject({ widened: true })
+  })
+
+  test('a web function pattern narrowed with wildcards counts as widened', async () => {
+    const doc = narrow()
+    doc.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'] = [
+      SOURCE,
+      WEB.replace(/web-function\/\*$/, 'web?function/team-*'),
+    ]
+    expect(
+      await getBroker({ iam: seed(doc), name: NAME, ...AT }),
+    ).toMatchObject({ widened: true })
+  })
+
+  test('a web function pattern narrowed with a policy variable counts as widened', async () => {
+    const doc = narrow()
+    doc.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'] = [
+      SOURCE,
+      WEB.replace(/\*$/, '${aws:PrincipalTag/team}-*'),
+    ]
+    expect(
+      await getBroker({ iam: seed(doc), name: NAME, ...AT }),
+    ).toMatchObject({ widened: true })
+  })
+
+  test('a pattern with many wildcards is read without delay', () => {
+    const at = {
+      identity: { accountId: ACCOUNT, partition: 'aws' },
+      region: 'us-east-1',
+    }
+    const doc = narrow()
+    doc.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'] = [
+      `arn:aws:lambda:us-east-1:${ACCOUNT}:${'*'.repeat(14)}Z`,
+    ]
+    const started = Date.now()
+    expect(trustIsWidened(role(doc), at)).toBe(true)
+    expect(Date.now() - started).toBeLessThan(100)
+  })
+
+  test('an ExternalId that is a policy variable or empty is refused', async () => {
+    for (const value of ['${sts:ExternalId}', '']) {
+      const doc = narrow()
+      doc.Statement[0].Condition.StringEquals['sts:ExternalId'] = value
+      await expect(
+        getBroker({ iam: seed(doc), name: NAME, ...AT }),
+      ).rejects.toMatchObject({ code: 'DEV_MODE_BROKER_MODIFIED' })
+    }
+  })
+
+  test('a NotResource element is refused', async () => {
+    const doc = narrow()
+    doc.Statement[0].NotResource = '*'
+    await expect(
+      getBroker({ iam: seed(doc), name: NAME, ...AT }),
+    ).rejects.toMatchObject({ code: 'DEV_MODE_BROKER_MODIFIED' })
   })
 
   test('widen AccessDenied throws DEV_MODE_BROKER_UPDATE_DENIED with the exact message', async () => {

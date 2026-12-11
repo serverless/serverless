@@ -6,6 +6,7 @@ import {
   getBroker,
 } from '../../../../../../../lib/plugins/aws/dev/attach/broker.js'
 import { ACCOUNT, fakeIam } from './fakes.js'
+import * as out from '../../../../../../../lib/plugins/aws/dev/attach/output.js'
 
 const identity = { accountId: ACCOUNT, partition: 'aws' }
 const region = 'us-east-1'
@@ -86,6 +87,7 @@ describe('ensureAccountSetup and web apps', () => {
     expect(writes(iam)).toEqual(['updateAssumeRolePolicy'])
     expect(first.broker).toMatchObject({ externalId: EXT, widened: true })
     expect(first.main.notices).toEqual([`Updating IAM role ${NAME}`])
+    expect(first.logger.notices).toContain(out.widenedTrustLine(NAME))
     expect(JSON.parse(iam.roles.get(NAME).AssumeRolePolicyDocument)).toEqual(
       buildTrustPolicy({ ...AT, externalId: EXT }),
     )

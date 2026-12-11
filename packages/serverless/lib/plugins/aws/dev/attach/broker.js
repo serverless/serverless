@@ -9,7 +9,9 @@
  * session with web apps (see `widenBrokerTrust`) or by "serverless dev setup".
  *
  * The principal is "*", so the conditions are the only guard: an existing role is used only when
- * its trust policy still means exactly what Dev Mode wrote (see `trustPolicyDifferences`).
+ * its trust policy still gives that guarantee (see `trustPolicyDifferences`), whatever its exact
+ * text. That way a role a later release extends, inside the guarantee, still works for this one.
+ * A later trust form keeps to it; one that cannot takes a new role name.
  */
 import { randomBytes as nodeRandomBytes } from 'crypto'
 import { ServerlessError } from '@serverless/util'
@@ -208,11 +210,58 @@ const externalIdsOf = (statement) =>
 const sourceArnsOf = (statement) =>
   sortedValues(statement?.Condition?.ArnLike?.['lambda:SourceFunctionArn'])
 
-/** Whether the broker's trust lets web functions assume it, besides functions. */
-export const trustIsWidened = (role) =>
-  sourceArnsOf(statementsOf(role).find((s) => s.Sid === BROKER_TRUST_SID)).some(
-    (arn) => arn.includes(':web-function/'),
-  )
+// The characters of a Lambda function name, and so of a web function's name.
+const NAME_CHAR = /^[A-Za-z0-9_-]$/
+
+/**
+ * Whether the `ArnLike` pattern (`*` and `?` wildcards) can match some ARN made of `prefix` and a
+ * name after it. Follows every way the pattern can be read in step (no backtracking), so a pattern
+ * with many wildcards costs at most its length times the prefix's. A policy variable such as
+ * `${aws:PrincipalTag/team}` is read as `*`: its value is only known per request, so a pattern that
+ * may match web functions through it counts as matching, and widening never replaces it.
+ */
+const patternMatchesSomeName = (pattern, prefix) => {
+  const text = String(pattern).replace(/\$\{[^}]*\}/g, '*')
+  // A `*` may match nothing, so the position after it is reachable too.
+  const withEmptyStars = (positions) => {
+    const all = new Set(positions)
+    for (const i of all) if (text[i] === '*') all.add(i + 1)
+    return all
+  }
+  let positions = withEmptyStars([0])
+  for (const char of prefix) {
+    const next = []
+    for (const i of positions) {
+      if (text[i] === '*') next.push(i)
+      else if (text[i] === '?' || text[i] === char) next.push(i + 1)
+    }
+    positions = withEmptyStars(next)
+    if (positions.size === 0) return false
+  }
+  // What is left of the pattern has to match a name: at least one character, all of a name's kind.
+  return [...positions].some((i) => {
+    const rest = text.slice(i)
+    return (
+      rest.length > 0 &&
+      [...rest].every((c) => c === '*' || c === '?' || NAME_CHAR.test(c))
+    )
+  })
+}
+
+/**
+ * Whether the broker's trust lets web functions assume it, besides functions: one of its
+ * `lambda:SourceFunctionArn` patterns can match web functions of this account and region, whichever
+ * form wrote it (an administrator may have narrowed it, with or without wildcards).
+ */
+export const trustIsWidened = (role, { identity, region } = {}) => {
+  const ours = statementsOf(role).find((s) => s.Sid === BROKER_TRUST_SID)
+  const patterns = sourceArnsOf(ours)
+  if (!identity || !region) {
+    return patterns.some((arn) => arn.includes(':web-function/'))
+  }
+  const web = `arn:${identity.partition}:lambda:${region}:${identity.accountId}:web-function/`
+  return patterns.some((pattern) => patternMatchesSomeName(pattern, web))
+}
 
 export const readExternalId = (role) => {
   const ours = statementsOf(role).find((s) => s.Sid === BROKER_TRUST_SID)
@@ -264,62 +313,82 @@ const allowsAssuming = (statement) =>
     ))
 
 /**
- * How the broker's trust policy differs from the one Dev Mode writes, in plain words; empty when
- * it is the same policy. Both forms Dev Mode writes are the same policy here: functions only, as
- * earlier releases wrote it, and with web functions too. Statements that only deny are tolerated:
- * they can only narrow access.
+ * Why the broker's trust policy no longer gives Dev Mode's guarantee, in plain words; empty when
+ * it does. The guarantee: only IAM principals of this account, whose credentials Lambda issued to
+ * a function or web function of this account and region, and who know the one ExternalId, can
+ * assume the role, for sts:AssumeRole and sts:TagSession only. Checked on what the policy allows,
+ * not on its text, so every form Dev Mode writes passes, earlier and later ones included. IAM
+ * combines conditions with AND, so a condition added to the Dev Mode statement only narrows it,
+ * and so does a statement that only denies.
  */
 export const trustPolicyDifferences = ({ role, identity, region }) => {
   const statements = statementsOf(role)
   const ours = statements.find((s) => s.Sid === BROKER_TRUST_SID)
   const ids = externalIdsOf(ours)
-  // Compared with the form whose source patterns it lists; anything else with the widened one.
-  const narrow = sortedValues(sourceArns({ identity, region, web: false }))
-  const expected = buildTrustPolicy({
-    identity,
-    region,
-    externalId: ids[0] ?? null,
-    web: !same(sourceArnsOf(ours), narrow),
-  }).Statement[0]
   const differences = []
   if (ours.Effect !== 'Allow') {
     differences.push(`its effect is ${ours.Effect} instead of Allow`)
   }
-  if (!same(principalOf(ours.Principal), principalOf(expected.Principal))) {
+  if (!same(principalOf(ours.Principal), principalOf({ AWS: '*' }))) {
     differences.push(
       `its principal is ${JSON.stringify(ours.Principal ?? null)} instead of {"AWS":"*"}`,
     )
   }
-  if (!same(sortedValues(ours.Action), sortedValues(expected.Action))) {
+  const actions = sortedValues(ours.Action)
+  const allowed = ['sts:AssumeRole', 'sts:TagSession']
+  if (
+    !actions.includes('sts:AssumeRole') ||
+    actions.some((action) => !allowed.includes(action))
+  ) {
     differences.push(
-      `its allowed actions are ${sortedValues(ours.Action).join(', ') || 'none'} instead of sts:AssumeRole, sts:TagSession`,
+      `its allowed actions are ${actions.join(', ') || 'none'} instead of sts:AssumeRole, sts:TagSession`,
     )
   }
-  for (const element of ['NotPrincipal', 'NotAction', 'Resource']) {
+  for (const element of [
+    'NotPrincipal',
+    'NotAction',
+    'Resource',
+    'NotResource',
+  ]) {
     if (ours[element] !== undefined) {
       differences.push(`it has an unexpected ${element} element`)
     }
   }
-  const want = conditionsOf(expected.Condition)
   const have = conditionsOf(ours.Condition)
-  for (const [entry, values] of Object.entries(want)) {
-    const [operator, key] = entry.split(' ')
-    if (key === 'sts:ExternalId' && ids.length !== 1) {
-      differences.push(
-        ids.length
-          ? 'its sts:ExternalId condition lists several values'
-          : 'its sts:ExternalId condition is missing',
-      )
-    } else if (!(entry in have)) {
-      differences.push(`its ${key} condition (${operator}) is missing`)
-    } else if (!same(have[entry], values)) {
-      differences.push(
-        `its ${key} condition is ${have[entry].join(', ')} instead of ${values.join(', ')}`,
-      )
-    }
+  const accounts = have['StringEquals aws:PrincipalAccount']
+  if (!accounts) {
+    differences.push(
+      'its aws:PrincipalAccount condition (StringEquals) is missing',
+    )
+  } else if (!same(accounts, [identity.accountId])) {
+    differences.push(
+      `its aws:PrincipalAccount condition is ${accounts.join(', ')} instead of ${identity.accountId}`,
+    )
   }
-  for (const entry of Object.keys(have)) {
-    if (!(entry in want)) differences.push(`it has an extra condition ${entry}`)
+  if (ids.length !== 1) {
+    differences.push(
+      ids.length
+        ? 'its sts:ExternalId condition lists several values'
+        : 'its sts:ExternalId condition is missing',
+    )
+  } else if (!ids[0] || ids[0].includes('${')) {
+    // A policy variable such as ${sts:ExternalId} matches whatever ExternalId the caller sends
+    differences.push(
+      'its sts:ExternalId condition is empty or a policy variable instead of one fixed value',
+    )
+  }
+  const sources = have['ArnLike lambda:SourceFunctionArn']
+  // Literal up to the account, so a pattern under it can only name this account's and region's
+  // Lambda resources
+  const lambda = `arn:${identity.partition}:lambda:${region}:${identity.accountId}:`
+  if (!sources?.length) {
+    differences.push(
+      'its lambda:SourceFunctionArn condition (ArnLike) is missing',
+    )
+  } else if (sources.some((arn) => !arn.startsWith(lambda))) {
+    differences.push(
+      `its lambda:SourceFunctionArn condition is ${sources.join(', ')}, which reaches beyond ${lambda}*`,
+    )
   }
   for (const statement of statements) {
     if (statement !== ours && allowsAssuming(statement)) {
@@ -414,9 +483,9 @@ export const getBroker = async ({
   const differences = trustPolicyDifferences({ role, identity, region })
   if (differences.length) {
     throw new ServerlessError(
-      `The IAM role "${name}" was created by Serverless Framework Dev Mode, but its trust policy has been changed since: ${differences.join('; ')}.\n` +
-        'Dev Mode only uses this role with the trust policy it wrote, because those conditions are what limit who can assume it.\n' +
-        `An AWS administrator can delete the role and run "serverless dev setup --region ${region}" to create it again.`,
+      `The IAM role "${name}" was created by Serverless Framework Dev Mode, but its trust policy no longer limits who can assume it as Dev Mode requires: ${differences.join('; ')}.\n` +
+        'Dev Mode uses this role only while its trust policy keeps it to this account, its Lambda functions in this region, and one ExternalId.\n' +
+        `If a newer version of Serverless Framework changed it, upgrade to that version. Otherwise an AWS administrator can delete the role and run "serverless dev setup --region ${region}" to create it again.`,
       'DEV_MODE_BROKER_MODIFIED',
       { stack: false },
     )
@@ -427,7 +496,7 @@ export const getBroker = async ({
     externalId: readExternalId(role),
     path: role.Path,
     created: false,
-    widened: trustIsWidened(role),
+    widened: trustIsWidened(role, { identity, region }),
     createdAt: role.CreateDate ? new Date(role.CreateDate) : undefined,
   }
 }
@@ -725,9 +794,37 @@ export const createBroker = async ({
 }
 
 /**
- * Lets web functions assume an existing broker whose trust lists functions only: rewrites the
- * Dev Mode statement as the widened one with the role's own ExternalId, so attached functions keep
- * working, and keeps every other statement (deny statements an administrator added) as it is.
+ * The Dev Mode statement `statement` with the widened form's web function pattern added to its
+ * `lambda:SourceFunctionArn` values (ArnLike). Only that pattern is added: function patterns an
+ * administrator narrowed stay narrowed.
+ */
+const withWebFunctions = (statement, widened) => {
+  const wanted = list(
+    widened.Statement[0].Condition.ArnLike['lambda:SourceFunctionArn'],
+  ).filter((arn) => arn.includes(':web-function/'))
+  const ArnLike = statement.Condition?.ArnLike ?? {}
+  const values = list(ArnLike['lambda:SourceFunctionArn'])
+  return {
+    ...statement,
+    Condition: {
+      ...statement.Condition,
+      ArnLike: {
+        ...ArnLike,
+        'lambda:SourceFunctionArn': [
+          ...values,
+          ...wanted.filter((arn) => !values.includes(arn)),
+        ],
+      },
+    },
+  }
+}
+
+/**
+ * Lets web functions assume an existing broker whose trust lists functions only: adds the web
+ * function pattern to the Dev Mode statement's `lambda:SourceFunctionArn` and keeps the rest of
+ * it (its ExternalId, so attached functions keep working, and any condition an administrator
+ * added), and every other statement (deny statements) as it is. A role without the Dev Mode
+ * statement gets the whole widened one.
  */
 export const widenBrokerTrust = async ({
   iam,
@@ -745,7 +842,7 @@ export const widenBrokerTrust = async ({
       ? {
           ...current,
           Statement: statements.map((s) =>
-            s.Sid === BROKER_TRUST_SID ? widened.Statement[0] : s,
+            s.Sid === BROKER_TRUST_SID ? withWebFunctions(s, widened) : s,
           ),
         }
       : widened
