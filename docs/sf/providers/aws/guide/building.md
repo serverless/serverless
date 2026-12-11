@@ -71,9 +71,10 @@ build:
     # npm packages left out of the bundle and installed into the artifact's
     # node_modules instead. With bundle: false, this list (or packages: external)
     # decides which dependencies are installed at all. Globs are supported.
-    # The runtime's AWS SDK is added by default: "@aws-sdk/*" for nodejs18.x
-    # and later, "aws-sdk" for earlier runtimes. An SDK package that
-    # package.json dependencies list stays external too.
+    # For functions, the runtime's AWS SDK is added by default: "@aws-sdk/*"
+    # for nodejs18.x and later, "aws-sdk" for earlier runtimes. An SDK package
+    # that package.json dependencies list stays external too. Web apps keep the
+    # SDK in the bundle, because their runtimes do not provide it.
     external:
       - '@aws-sdk/client-s3'
 
@@ -84,9 +85,10 @@ build:
     # installed into the artifact. They are not added to external: with
     # bundling, list a package in both external and exclude when it must be
     # neither bundled nor installed (for example, one a Lambda layer provides).
-    # Globs are supported. "@aws-sdk/*" is excluded by default, including the
-    # "@aws-sdk/*" packages that package.json dependencies list; negate an entry
-    # to ship a specific SDK client at the version in your package.json.
+    # Globs are supported. For functions, "@aws-sdk/*" is excluded by default,
+    # including the "@aws-sdk/*" packages that package.json dependencies list;
+    # negate an entry to ship a specific SDK client at the version in your
+    # package.json.
     exclude:
       - '@aws-sdk/*'
       - '!@aws-sdk/client-bedrock-runtime'
@@ -252,7 +254,7 @@ build:
     packages: external
 ```
 
-The AWS SDK v3 packages (`@aws-sdk/*`) are left out by default because the Node.js runtime provides them; `exclude` controls that list (see [Configuration](#configuration)). An `@aws-sdk/*` package that `dependencies` in your `package.json` lists is left out too. To install the version from your `package.json` into the artifact, negate that package in `exclude`, for example `'!@aws-sdk/client-bedrock-runtime'` after `'@aws-sdk/*'`. The `package.json` in the artifact is generated from yours: devDependencies are removed and `dependencies` is pruned to what the artifact installs. A pattern that re-includes `package.json` — directly, or through a broad positive pattern such as `'**'` — replaces the generated manifest with your own file, devDependencies included, and the build warns when the copy differs from the generated file. Drop `package.json` from the patterns, or follow the broad pattern with `'!package.json'`; the last match wins.
+For functions, the AWS SDK v3 packages (`@aws-sdk/*`) are left out by default because the Node.js runtime provides them; `exclude` controls that list (see [Configuration](#configuration)). An `@aws-sdk/*` package that `dependencies` in your `package.json` lists is left out too. To install the version from your `package.json` into the artifact, negate that package in `exclude`, for example `'!@aws-sdk/client-bedrock-runtime'` after `'@aws-sdk/*'`. [Web apps](./web-apps.md#typescript-and-esbuild) keep the AWS SDK packages they import, because the Lambda Web Functions runtimes do not provide the SDK; an `exclude` or `external` entry you write applies to web apps too. The `package.json` in the artifact is generated from yours: devDependencies are removed and `dependencies` is pruned to what the artifact installs. A pattern that re-includes `package.json` — directly, or through a broad positive pattern such as `'**'` — replaces the generated manifest with your own file, devDependencies included, and the build warns when the copy differs from the generated file. Drop `package.json` from the patterns, or follow the broad pattern with `'!package.json'`; the last match wins.
 
 #### What is compiled and what is copied
 

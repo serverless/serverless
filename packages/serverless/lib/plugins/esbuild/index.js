@@ -1478,9 +1478,20 @@ class Esbuild {
     return { external, exclude }
   }
 
-  async _getDefaultExternalExcludes(runtime) {
+  /**
+   * The modules left out of a build by default: the AWS SDK that the runtime
+   * provides. Lambda's Node.js runtimes for functions include it; the Web
+   * Functions runtimes that run web apps do not, so a web app keeps it.
+   * @param {string} runtime - The runtime the build runs on.
+   * @param {object} [options]
+   * @param {boolean} [options.webApp] - The build is a web app's.
+   */
+  async _getDefaultExternalExcludes(runtime, { webApp = false } = {}) {
     const external = []
     const exclude = []
+    if (webApp) {
+      return { external, exclude }
+    }
     const nodeRuntimeMatch = runtime.match(nodeRuntimeRe)
     if (nodeRuntimeMatch) {
       const version = parseInt(nodeRuntimeMatch.groups.version) || 18
@@ -1501,12 +1512,12 @@ class Esbuild {
     return { external, exclude }
   }
 
-  async _externals(runtime) {
+  async _externals(runtime, { webApp = false } = {}) {
     const packageJson = await this._readPackageJson()
 
     const buildProperties = await this._buildProperties()
     const { external: externalDefault, exclude: excludeDefault } =
-      await this._getDefaultExternalExcludes(runtime)
+      await this._getDefaultExternalExcludes(runtime, { webApp })
 
     let external = Array.from(
       new Set([...externalDefault, ...(buildProperties.external ?? [])]),
@@ -2040,6 +2051,7 @@ class Esbuild {
         external: (
           await this._externals(
             getWebAppRuntime(webApp, this.serverless.service.provider.runtime),
+            { webApp: true },
           )
         ).external,
         webApp: name,

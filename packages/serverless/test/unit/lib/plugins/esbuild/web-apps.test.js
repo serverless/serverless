@@ -571,8 +571,10 @@ describe('esbuild web apps', () => {
       const externals = jest.spyOn(service.plugin, '_externals')
       await service.plugin.hooks[PACKAGE_HOOK]()
 
-      expect(externals).toHaveBeenCalledWith('nodejs26.x')
-      expect(externals).not.toHaveBeenCalledWith('nodejs24.x')
+      expect(externals).toHaveBeenCalledWith('nodejs26.x', { webApp: true })
+      expect(externals).not.toHaveBeenCalledWith('nodejs24.x', {
+        webApp: true,
+      })
     })
 
     test("takes the externals of the web app's own runtime over provider.runtime", async () => {
@@ -584,7 +586,53 @@ describe('esbuild web apps', () => {
       const externals = jest.spyOn(service.plugin, '_externals')
       await service.plugin.hooks[PACKAGE_HOOK]()
 
-      expect(externals).toHaveBeenCalledWith('nodejs24.x')
+      expect(externals).toHaveBeenCalledWith('nodejs24.x', { webApp: true })
+    })
+
+    test('bundles the AWS SDK into a web app and leaves it out of functions', async () => {
+      // The Web Functions runtimes do not provide the AWS SDK the way
+      // Lambda's Node.js function runtimes do, so a web app that imports it
+      // must carry it. A function in the same service still leaves it to the
+      // runtime.
+      const sdkMarker = 'fake-sdk-client-sts-marker'
+      const { serviceDir } = await packageService({
+        provider: { runtime: 'nodejs24.x' },
+        files: {
+          'package.json': JSON.stringify({
+            name: 'svc',
+            dependencies: { '@aws-sdk/client-sts': '^3.0.0' },
+          }),
+          'node_modules/@aws-sdk/client-sts/package.json': JSON.stringify({
+            name: '@aws-sdk/client-sts',
+            version: '3.0.0',
+            main: 'index.js',
+          }),
+          'node_modules/@aws-sdk/client-sts/index.js': `exports.marker = '${sdkMarker}'\n`,
+          'src/handler.ts': [
+            'import { marker } from "@aws-sdk/client-sts"',
+            'export const hello = async () => ({ statusCode: 200, body: marker })',
+            '',
+          ].join('\n'),
+          'src/server.ts': [
+            'import { marker } from "@aws-sdk/client-sts"',
+            'console.log(marker)',
+            '',
+          ].join('\n'),
+        },
+      })
+
+      const webAppEntry = await zipFile(
+        webAppZipPath(serviceDir, 'api'),
+        'src/server.js',
+      )
+      expect(webAppEntry).toContain(sdkMarker)
+
+      const functionEntry = await zipFile(
+        path.join(serviceDir, '.serverless', 'my-service.zip'),
+        'src/handler.js',
+      )
+      expect(functionEntry).not.toContain(sdkMarker)
+      expect(functionEntry).toContain('@aws-sdk/client-sts')
     })
 
     test('builds a service whose only compute is a web app', async () => {

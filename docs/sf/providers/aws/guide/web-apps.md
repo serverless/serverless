@@ -124,6 +124,8 @@ webApps:
     entry: src/server.ts
 ```
 
+The AWS SDK clients (`@aws-sdk/*`) a web app imports are bundled into it. Functions leave the SDK out by default because their Node.js runtimes provide it; the Lambda Web Functions runtimes don't include the AWS SDK. A `build.esbuild.exclude` or `external` entry for `@aws-sdk/*` applies to web apps too: leave it out, or negate the clients the web app uses, for example `'!@aws-sdk/client-dynamodb'` after `'@aws-sdk/*'`.
+
 ### JavaScript without bundling
 
 A JavaScript `entry` that isn't bundled is zipped with the service directory, as an unbundled function is: production dependencies from `node_modules` are included and devDependencies left out. Service-level `package.patterns` apply first, then the web app's own:
@@ -753,6 +755,8 @@ serverless logs --web-app api --startTime 10m
 ```
 
 The `lambda-web-error-type` header names platform errors such as initialization failures, timeouts and throttling ([error types](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-troubleshooting.html#web-functions-troubleshooting-error-types)); a response without it came from your app. To go back to the last working version, run `serverless deploy list` and `serverless rollback --timestamp <timestamp>`. For the error types of a Python web app, see [Requests to a Python web app return `502`](#requests-to-a-python-web-app-return-502).
+
+A Node.js web app that imports a package missing from its artifact also deploys successfully, and every request then gets HTTP `502` with `lambda-web-error-type: Runtime.ImportCodeError`. The log names the package, for example `Cannot find package '@aws-sdk/client-dynamodb'` for an AWS SDK client that a `build.esbuild.exclude` entry such as `'@aws-sdk/*'` left out. The Lambda Web Functions runtimes don't include the AWS SDK, so remove that entry or negate the client after it (`'!@aws-sdk/client-dynamodb'`), then deploy again ([TypeScript and esbuild](#typescript-and-esbuild)).
 
 ### Requests to a Python web app return `502`
 
