@@ -287,6 +287,12 @@ class AwsDeploy {
               )}s)`,
             )}`,
           )
+          const notDeployed = this.ignoredEnvironmentVariablesNotDeployed || []
+          if (notDeployed.length) {
+            log.aside(
+              `Not deployed: new values for ${notDeployed.join(', ')} (listed in provider.changeDetection.ignoreEnvironment). To deploy them now, run the command again with --force.`,
+            )
+          }
           return
         }
 
