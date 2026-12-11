@@ -710,6 +710,16 @@ describe('esbuild web apps', () => {
         ).toHaveProperty('@aws-sdk/client-sts')
       })
 
+      test('installs a client a function keeps through an exclude negation', async () => {
+        // Functions keep the SDK external by default; a negation in `exclude`
+        // asks for the declared client to be installed. A web app elsewhere in
+        // the service does not take that installed copy away.
+        const { dependencies } = await build({
+          exclude: ['@aws-sdk/*', '!@aws-sdk/client-sts'],
+        })
+        expect(dependencies).toEqual({ '@aws-sdk/client-sts': '^3.0.0' })
+      })
+
       test('still leaves the SDK out of a service without web apps', async () => {
         const { serviceDir } = await packageService({
           provider: { runtime: 'nodejs24.x' },

@@ -4291,12 +4291,17 @@ class Esbuild {
     // packages `dependencies` lists are installed like any other, for a web
     // app that leaves them unbundled (`packages: external`, `bundle: false`
     // or an `external` entry). Functions keep the SDK external in their own
-    // builds either way.
+    // builds either way, so the packages they leave external are installed
+    // too, and only the user's own `exclude` entries leave packages out.
     const runtime = (await this._buildsCustomerManagedRuntimeFunction())
       ? CUSTOMER_MANAGED_RUNTIME
       : this.serverless.service.provider.runtime || 'nodejs18.x'
-    const webApp = Object.keys(await this.webApps()).length > 0
-    const { external, exclude } = await this._externals(runtime, { webApp })
+    let { external, exclude } = await this._externals(runtime)
+    if (Object.keys(await this.webApps()).length > 0) {
+      const webAppExternals = await this._externals(runtime, { webApp: true })
+      external = [...new Set([...external, ...webAppExternals.external])]
+      exclude = webAppExternals.exclude
+    }
 
     const packageJson = await this._readPackageJson()
 
