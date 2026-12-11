@@ -111,7 +111,6 @@ const STABLE_PUBLISH_CALLS = [
   'aws s3 cp s3://install.serverless.com/releases.json ./',
   'node updateReleasesJson.cjs',
   'aws s3 cp ./releases.json s3://install.serverless.com/releases.json',
-  'npm run -w=@serverlessinc/release-scripts publish:release 9.9.9',
   'npm run -w=@serverlessinc/release-scripts publish:release-metadata 9.9.9',
   'git tag sf-core-installer@9.9.9',
   'git push origin sf-core-installer@9.9.9',
@@ -149,7 +148,6 @@ describe('prepareReleaseTars.sh', () => {
     ['verifying the package', 'verify-release-package'],
     ['uploading the archive', 'archives/serverless-9.9.9.tgz'],
     ['uploading releases.json', 'cp ./releases.json'],
-    ['recording the release', 'publish:release 9.9.9'],
     ['publishing versions.json', 'publish:release-metadata'],
     ['tagging', 'git tag'],
   ]

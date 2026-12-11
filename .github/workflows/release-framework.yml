@@ -352,15 +352,54 @@ jobs:
           aws-region: us-east-1
       - name: 'Release: Publish'
         run: bash prepareReleaseTars.sh publish
-        env:
-          RELEASES_MONGO_URI: ${{ secrets.RELEASES_MONGO_URI }}
       - name: 'Release: Invalidate Cache'
         run: |
           aws cloudfront create-invalidation --distribution-id E3OEL4OJF1G5FG --paths "/releases.json" "/versions.json" "/versions-latest.txt"
+  record-stable:
+    name: 'Release: Record Stable'
+    needs: publish-stable
+    runs-on: ubuntu-latest
+    # Holds RELEASES_MONGO_URI. Only main may use this environment, so a
+    # workflow pushed on any other branch cannot read the secret. A separate
+    # job because a job in an environment gets an environment OIDC subject,
+    # and the upload role in publish-stable trusts only main's.
+    # Needs no AWS access and no OIDC token.
+    environment: releases-db
+    permissions:
+      contents: read
+    steps:
+      - name: 'Checkout Code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 'Setup: Node.js'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+          check-latest: true
+          # No cache in release builds, so a poisoned cache can't reach what
+          # ships; package-manager-cache also stops the automatic npm cache.
+          package-manager-cache: false
+      - name: 'Setup: npm'
+        uses: ./.github/actions/setup-npm
+      - name: 'Install: Dependencies'
+        run: |
+          cd ../../
+          npm ci
+      - name: 'Release: Record in Releases DB'
+        env:
+          RELEASES_MONGO_URI: ${{ secrets.RELEASES_MONGO_URI }}
+        run: npm run -w=@serverlessinc/release-scripts publish:release "$(jq -r .version package.json)"
   release-npm:
     name: 'Release: NPM Installer'
     needs: publish-stable
     runs-on: ubuntu-latest
+    # npm trusted publishing for this package names this environment, and only
+    # main may use it.
+    environment: npm-publish
+    # Requests the OIDC token npm exchanges for a publish token; it writes
+    # nothing to the repository.
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: ./packages/sf-core-installer

@@ -51,7 +51,7 @@ The workflow triggers on pushes to `main` that touch `packages/sf-core/**`, `pac
   Only runs when a new version was detected. Builds and uploads the production tarballs, updates release metadata (MongoDB and S3), and tags the repository with `sf-core-installer@{version}` (this tag is created inside `packages/sf-core/prepareReleaseTars.sh`, not in the workflow file — distinct from the `sf-core@{version}` tag created by `release-canary`).
 
 - **`release-npm`:**
-  Publishes the installer package to npm after the stable release completes.
+  Publishes the installer package to npm after the stable release completes, through npm trusted publishing (GitHub OIDC, no npm token). Runs in the `npm-publish` environment, which only `main` may use.
 
 > **Note:** The Go-based binary installer (the `curl` install script and launcher binaries) has its own, separate release pipeline: `.github/workflows/release-binary-installer.yml`, triggered manually via `workflow_dispatch`. That pipeline Authenticode-signs the Windows binary via Azure Artifact Signing (GitHub OIDC, no stored credentials) — see `binary-installer/README.md` → "Code Signing" for the required secrets/variables and verification instructions.
 
@@ -134,13 +134,13 @@ The workflow triggers on pushes to `main` that touch `packages/sf-core/**`, `pac
         - **This step is critical because if file locations change, the release could break due to missing files.**
       - Packs the distribution via `scripts/pack-framework-dist.sh` (a direct `tar` archive with a `package/` path prefix — `npm pack` is not used).
       - Uploads tarballs to the production S3 bucket (`install.serverless.com`).
-      - Updates release metadata via two scripts:
-        - `publish:release` (MongoDB, using the `RELEASES_MONGO_URI` secret): inserts a new record into the `releases` collection AND adds the version to the `release-metadata` collection's supported versions.
-        - `publish:release-metadata` (S3): adds the version to `versions.json` in the production bucket.
+      - Updates release metadata with `publish:release-metadata` (S3): adds the version to `versions.json` in the production bucket.
       - Tags the repository with `sf-core-installer@{version}` and pushes the tag.
   - **CloudFront Invalidation:**
     - Create invalidations for the production CloudFront distribution (ID: `E3OEL4OJF1G5FG`).
     - Specifically invalidate `/releases.json` and `/versions.json` to ensure the latest version information is available.
+  - **Releases DB record (`record-stable` job):**
+    - Runs `publish:release` in the `releases-db` environment, the only place the `RELEASES_MONGO_URI` secret is stored (only `main` may use it). It inserts a record into the `releases` collection and adds the version to the `release-metadata` collection's supported versions. A separate job because a job in an environment gets an environment OIDC subject, which the production upload role does not trust.
 
 - **Outcome:**
   - The new version is fully built and deployed to the production S3 bucket.
@@ -254,7 +254,7 @@ The complete canary release process works as follows:
 - The production release process:
   - Uses the version from `package.json` (not the Git SHA).
   - Uploads the tarball to the production S3 bucket (`install.serverless.com`).
-  - Updates the MongoDB metadata using the `publish:release` and `publish:release-metadata` scripts.
+  - Updates the S3 version metadata with `publish:release-metadata`, then records the release in MongoDB with `publish:release` in a separate job.
   - Tags the repository with `sf-core-installer@{version}` and pushes the tag.
   - Creates a CloudFront invalidation for the production distribution.
   - Publishes the npm package.
