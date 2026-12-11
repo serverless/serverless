@@ -1,0 +1,17 @@
+service: sfc-change-detection
+org: serverlesstestaccount
+frameworkVersion: '4'
+
+provider:
+  name: aws
+  runtime: nodejs24.x
+  environment:
+    RELEASE_ID: ${env:CHANGE_DETECTION_RELEASE_ID}
+    STATIC_VALUE: fixed
+  changeDetection:
+    ignoreEnvironment:
+      - RELEASE_ID
+
+functions:
+  function1:
+    handler: index.handler

@@ -278,14 +278,17 @@ class AwsDeploy {
           return
         }
         if (this.serverless.service.provider.shouldNotDeploy) {
+          const elapsed = style.aside(
+            `(${Math.floor(
+              (Date.now() - this.serverless.pluginManager.commandRunStartTime) /
+                1000,
+            )}s)`,
+          )
+          const notDeployed = this.ignoredEnvironmentVariablesNotDeployed || []
           log.aside(
-            `No changes to deploy. Deployment skipped. ${style.aside(
-              `(${Math.floor(
-                (Date.now() -
-                  this.serverless.pluginManager.commandRunStartTime) /
-                  1000,
-              )}s)`,
-            )}`,
+            notDeployed.length
+              ? `Deployment skipped: only ${notDeployed.join(', ')} changed (listed in provider.changeDetection.ignoreEnvironment). Use --force to deploy now. ${elapsed}`
+              : `No changes to deploy. Deployment skipped. ${elapsed}`,
           )
           return
         }
