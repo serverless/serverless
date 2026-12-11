@@ -4286,11 +4286,17 @@ class Esbuild {
    */
   async _writeArtifactPackageJson() {
     // The AWS SDK is excluded because Lambda's Node.js runtimes include it. A
-    // customer-managed runtime in the build may not, so it keeps the SDK.
+    // customer-managed runtime in the build may not, so it keeps the SDK. Nor
+    // do the Web Functions runtimes: with a web app in the build, the SDK
+    // packages `dependencies` lists are installed like any other, for a web
+    // app that leaves them unbundled (`packages: external`, `bundle: false`
+    // or an `external` entry). Functions keep the SDK external in their own
+    // builds either way.
     const runtime = (await this._buildsCustomerManagedRuntimeFunction())
       ? CUSTOMER_MANAGED_RUNTIME
       : this.serverless.service.provider.runtime || 'nodejs18.x'
-    const { external, exclude } = await this._externals(runtime)
+    const webApp = Object.keys(await this.webApps()).length > 0
+    const { external, exclude } = await this._externals(runtime, { webApp })
 
     const packageJson = await this._readPackageJson()
 

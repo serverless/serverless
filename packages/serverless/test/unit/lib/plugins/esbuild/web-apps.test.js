@@ -635,11 +635,12 @@ describe('esbuild web apps', () => {
       expect(functionEntry).toContain('@aws-sdk/client-sts')
     })
 
-    describe('installs an AWS SDK client a web app does not bundle only when exclude negates it', () => {
-      // The generated package.json is shared with functions and leaves
-      // `@aws-sdk/*` out, so a client esbuild leaves external must be negated
-      // in `exclude` to reach node_modules. A negation in `external` neither
-      // bundles nor installs it.
+    describe('installs an AWS SDK client a web app does not bundle', () => {
+      // The Web Functions runtimes have no AWS SDK, so with a web app in the
+      // build the generated package.json keeps the SDK clients `dependencies`
+      // lists, for a web app that leaves them external. An `exclude` entry
+      // the user writes still applies. A negation in `external` neither
+      // bundles nor installs the client.
       const files = {
         'package.json': JSON.stringify({
           name: 'svc',
@@ -680,31 +681,50 @@ describe('esbuild web apps', () => {
         ['packages: external', { packages: 'external' }],
         ['bundle: false', { bundle: false, packages: 'external' }],
         ['an external entry', { external: ['@aws-sdk/*'] }],
-        [
-          'a negation in external',
-          { external: ['@aws-sdk/*', '!@aws-sdk/client-sts'] },
-        ],
-      ])('leaves the client out with %s', async (_, esbuild) => {
+      ])('installs the client with %s', async (_, esbuild) => {
         const { bundled, dependencies } = await build(esbuild)
+        expect(bundled).toBe(false)
+        expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('leaves the client out with a negation in external', async () => {
+        const { bundled, dependencies } = await build({
+          external: ['@aws-sdk/*', '!@aws-sdk/client-sts'],
+        })
         expect(bundled).toBe(false)
         expect(dependencies).not.toHaveProperty('@aws-sdk/client-sts')
       })
 
-      test.each([
-        ['packages: external', { packages: 'external' }],
-        ['bundle: false', { bundle: false, packages: 'external' }],
-        ['an external entry', { external: ['@aws-sdk/*'] }],
-      ])(
-        'installs the client with %s and a negation in exclude',
-        async (_, esbuild) => {
-          const { bundled, dependencies } = await build({
-            ...esbuild,
-            exclude: ['@aws-sdk/*', '!@aws-sdk/client-sts'],
-          })
-          expect(bundled).toBe(false)
-          expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
-        },
-      )
+      test('applies an exclude entry the user writes', async () => {
+        expect(
+          (await build({ packages: 'external', exclude: ['@aws-sdk/*'] }))
+            .dependencies,
+        ).not.toHaveProperty('@aws-sdk/client-sts')
+        expect(
+          (
+            await build({
+              packages: 'external',
+              exclude: ['@aws-sdk/*', '!@aws-sdk/client-sts'],
+            })
+          ).dependencies,
+        ).toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('still leaves the SDK out of a service without web apps', async () => {
+        const { serviceDir } = await packageService({
+          provider: { runtime: 'nodejs24.x' },
+          webApps: {},
+          files,
+          build: { esbuild: { packages: 'external' } },
+        })
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        expect(dependencies).not.toHaveProperty('@aws-sdk/client-sts')
+      })
 
       test('keeps the other dependencies when no Node.js runtime sets the default', async () => {
         // provider.runtime python3.12 sets no `@aws-sdk/*` default, so a

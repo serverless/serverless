@@ -124,18 +124,19 @@ webApps:
     entry: src/server.ts
 ```
 
-With the default esbuild settings, the AWS SDK clients (`@aws-sdk/*`) a web app imports are bundled into it. A `build.esbuild.exclude` entry does not change that: `exclude` decides what is installed into `node_modules`, not what esbuild bundles. The Lambda Web Functions runtimes don't include the AWS SDK, so a client that is not bundled has to be installed into the artifact's `node_modules`. That is the case with `packages: external`, with `bundle: false`, and when a `build.esbuild.external` entry such as `'@aws-sdk/*'` matches the client. The generated `package.json` leaves `@aws-sdk/*` packages out by default, so list each client the web app uses under `dependencies` in your `package.json` and negate it in `exclude` after `'@aws-sdk/*'`. Keep the `'@aws-sdk/*'` line: a negation on its own matches every other package, and when no Node.js runtime sets the default (a `provider.runtime` such as `python3.12`), it removes your other dependencies too. When `provider.runtime` is not a Node.js runtime, no `@aws-sdk/*` default applies, and the clients that `dependencies` lists are installed without either line:
+With the default esbuild settings, the AWS SDK clients (`@aws-sdk/*`) a web app imports are bundled into it. The Lambda Web Functions runtimes don't include the AWS SDK, so a client that is not bundled is installed into the artifact's `node_modules` from `dependencies` in your `package.json`, like any other dependency. That is the case with `packages: external`, and when a `build.esbuild.external` entry such as `'@aws-sdk/*'` matches the client:
 
 ```yaml
 build:
   esbuild:
     packages: external
-    exclude:
-      - '@aws-sdk/*'
-      - '!@aws-sdk/client-dynamodb'
 ```
 
-To have a client bundled instead, remove or narrow the `external` entry so that it no longer matches the client.
+To have a client bundled instead, remove or narrow the `external` entry so that it no longer matches the client. With `bundle: false`, dependencies are installed only when `packages: external` or an `external` list is set ([Dependencies without bundling](./building.md#dependencies-without-bundling)).
+
+Functions and web apps share the generated `package.json` and `node_modules`, so the `@aws-sdk/*` packages installed for a web app are also in the function artifacts of the service. Functions keep the SDK external in their own bundles, and a function loads the installed copy when one is present.
+
+A `build.esbuild.exclude` entry decides what is installed into `node_modules`, not what esbuild bundles. `exclude: ['@aws-sdk/*']` removes the SDK clients from `node_modules`; to keep one, negate it after that entry (`'!@aws-sdk/client-dynamodb'`). A negation on its own matches every other package, so always write it after `'@aws-sdk/*'`.
 
 ### JavaScript without bundling
 
@@ -767,7 +768,7 @@ serverless logs --web-app api --startTime 10m
 
 The `lambda-web-error-type` header names platform errors such as initialization failures, timeouts and throttling ([error types](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-troubleshooting.html#web-functions-troubleshooting-error-types)); a response without it came from your app. To go back to the last working version, run `serverless deploy list` and `serverless rollback --timestamp <timestamp>`. For the error types of a Python web app, see [Requests to a Python web app return `502`](#requests-to-a-python-web-app-return-502).
 
-A Node.js web app that imports a package missing from its artifact also deploys successfully, and every request then gets HTTP `502` with `lambda-web-error-type: Runtime.ImportCodeError`. The log names the package, for example `Cannot find package '@aws-sdk/client-dynamodb'`. An AWS SDK client is missing when it is not bundled (`packages: external`, `bundle: false`, or a `build.esbuild.external` entry that matches it) and so has to be installed, because the generated `package.json` leaves `@aws-sdk/*` packages out by default. Removing an `exclude` entry for `'@aws-sdk/*'` does not change that default. List the client under `dependencies` in your `package.json`, negate it in `build.esbuild.exclude` after `'@aws-sdk/*'` (`'!@aws-sdk/client-dynamodb'`), then deploy again ([TypeScript and esbuild](#typescript-and-esbuild)).
+A Node.js web app that imports a package missing from its artifact also deploys successfully, and every request then gets HTTP `502` with `lambda-web-error-type: Runtime.ImportCodeError`. The log names the package, for example `Cannot find package '@aws-sdk/client-dynamodb'`. An AWS SDK client is missing when it is neither bundled nor installed: it is left out of the bundle (`packages: external`, or a `build.esbuild.external` entry that matches it) and not listed under `dependencies` in your `package.json`, a `build.esbuild.exclude` entry such as `'@aws-sdk/*'` removes it, or `bundle: false` is set without `packages: external`. List the client under `dependencies`, remove the `exclude` entry or negate the client after it (`'!@aws-sdk/client-dynamodb'`), then deploy again ([TypeScript and esbuild](#typescript-and-esbuild)).
 
 ### Requests to a Python web app return `502`
 
