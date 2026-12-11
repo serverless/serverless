@@ -212,6 +212,23 @@ describe('esbuild ES module bundles get a require', () => {
     expect(runHandler(file).status).toBe(0)
   })
 
+  test('a user banner that holds the banner after a URL string is kept as written', async () => {
+    const userBanner =
+      'const endpoint = "https://example.com"; ' +
+      'import { createRequire as __slsCreateRequire } from "node:module"; ' +
+      'globalThis.require ??= __slsCreateRequire(import.meta.url);'
+    const { plugin } = makeService({
+      type: 'module',
+      build: { esbuild: { banner: { js: userBanner } } },
+    })
+    await plugin._build()
+
+    const file = builtFile(plugin, 'handler')
+    const contents = fs.readFileSync(file, 'utf8')
+    expect(contents.split('__slsCreateRequire(').length).toBe(2)
+    expect(runHandler(file).status).toBe(0)
+  })
+
   test('a user banner that only mentions the alias still gets the banner', async () => {
     for (const userBanner of [
       '// __slsCreateRequire compatibility',
