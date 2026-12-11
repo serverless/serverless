@@ -743,6 +743,37 @@ describe('esbuild web apps', () => {
         })
       })
 
+      test('installs every SDK client without exclude when no Node.js runtime sets the default', async () => {
+        const { serviceDir } = await packageService({
+          functions: {},
+          provider: { runtime: 'python3.12' },
+          webApps: { api: { entry: 'src/server.ts', runtime: 'nodejs24.x' } },
+          files: {
+            ...files,
+            'package.json': JSON.stringify({
+              name: 'svc',
+              dependencies: {
+                '@aws-sdk/client-sts': '^3.0.0',
+                '@aws-sdk/client-s3': '^3.0.0',
+                express: '^5.0.0',
+              },
+            }),
+          },
+          build: { esbuild: { packages: 'external' } },
+        })
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        expect(dependencies).toEqual({
+          '@aws-sdk/client-sts': '^3.0.0',
+          '@aws-sdk/client-s3': '^3.0.0',
+          express: '^5.0.0',
+        })
+      })
+
       test('bundles the client whatever exclude says', async () => {
         const { bundled } = await build({ exclude: ['@aws-sdk/*'] })
         expect(bundled).toBe(true)
