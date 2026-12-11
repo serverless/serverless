@@ -456,7 +456,8 @@ class ServerlessAppsyncPlugin {
       ? DateTime.fromMillis(lastTs + 1).toISO()
       : this.options.startTime
 
-    if (this.options.tail) {
+    // Stop tailing once the reader of stdout has gone (`appsync logs --tail | head -n 5`)
+    if (this.options.tail && !process.stdout.closedByReader) {
       const interval = this.options.interval
         ? parseInt(this.options.interval, 10)
         : 1000

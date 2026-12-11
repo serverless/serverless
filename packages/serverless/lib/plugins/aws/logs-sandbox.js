@@ -127,7 +127,7 @@ class AwsLogsSandbox {
         }
         throw err
       }
-      for (const e of res.events || []) process.stdout.write(`${e.message}\n`)
+      for (const e of res.events || []) this.logger.result(e.message.trimEnd())
       return res.nextToken
     }
 

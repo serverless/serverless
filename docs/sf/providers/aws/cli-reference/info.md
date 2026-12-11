@@ -46,7 +46,7 @@ serverless info
 
 ## Output of serverless info
 
-`serverless info` prints one line or section per item:
+`serverless info` prints one line or section per item, on [standard output](./README.md#standard-output-and-standard-error), so `summary=$(serverless info)` captures the summary without the progress lines:
 
 ```text
 service: my-service

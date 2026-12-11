@@ -70,7 +70,7 @@ export async function showLogEvents(params) {
   const { logStreamNames } = params
 
   if (!logStreamNames || !logStreamNames.length) {
-    if (options.tail) {
+    if (options.tail && !process.stdout.closedByReader) {
       const newLogStreamNames = await getLogStreams()
       await showLogEvents({ ...params, logStreamNames: newLogStreamNames })
     }
@@ -135,7 +135,7 @@ export async function showLogEvents(params) {
 
     // Print log messages w/ custom formatting
     results.events.forEach((e) => {
-      logger.notice(formatLambdaLogEvent(e.message))
+      logger.result(formatLambdaLogEvent(e.message))
     })
   }
 
@@ -145,7 +145,8 @@ export async function showLogEvents(params) {
     delete options.nextToken
   }
 
-  if (options.tail) {
+  // Stop tailing once the reader of stdout has gone (`logs --tail | head -n 5`)
+  if (options.tail && !process.stdout.closedByReader) {
     // Set listening message
     progress.notice(`Listening ${style.aside(startTimeHumanReadable)}`)
 

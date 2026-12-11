@@ -181,7 +181,7 @@ class AwsLogsAgent {
    */
   async showLogs(logStreamNames) {
     if (!logStreamNames || !logStreamNames.length) {
-      if (this.options.tail) {
+      if (this.options.tail && !process.stdout.closedByReader) {
         const newLogStreamNames = await this.getLogStreams()
         return this.showLogs(newLogStreamNames)
       }
@@ -247,7 +247,7 @@ class AwsLogsAgent {
       results.events.forEach((e) => {
         const msg = e.message.trimEnd()
         if (msg) {
-          this.logger.notice(msg)
+          this.logger.result(msg)
         }
       })
     }
@@ -258,7 +258,8 @@ class AwsLogsAgent {
       delete this.options.nextToken
     }
 
-    if (this.options.tail) {
+    // Stop tailing once the reader of stdout has gone (`logs --tail | head -n 5`)
+    if (this.options.tail && !process.stdout.closedByReader) {
       this.progress.notice(`Listening ${style.aside(startTimeHumanReadable)}`)
 
       if (results.events && results.events.length) {

@@ -723,7 +723,7 @@ class Compose {
             if (command[0] !== 'get-state' && isMultipleComponents) {
               this.successfulRuns.add(alias)
 
-              this.logger.writeCompose(
+              this.logger.resultCompose(
                 `${style.strong('✔')} ${style.bold(`${alias}`)}`,
               )
 
@@ -731,7 +731,7 @@ class Compose {
 
               if (outputs && Object.keys(outputs).length > 0) {
                 for (const key in outputs) {
-                  this.logger.writeCompose(
+                  this.logger.resultCompose(
                     `    ${style.aside(`${key}:`)} ${outputs[key]}`,
                   )
                 }
@@ -742,7 +742,7 @@ class Compose {
               ) {
                 await runnerOutput.deferredOutput()
               }
-              this.logger.writeCompose(' ')
+              this.logger.resultCompose(' ')
             }
           } catch (err) {
             this.failedRuns[alias] = [err]
@@ -1185,7 +1185,7 @@ class Compose {
       failedMessage = `${style.error(`${failedCount} failed`)}`
     }
 
-    this.logger.writeCompose(
+    this.logger.resultCompose(
       `${style.aside('Results:')} ${deployedCount} services succeeded, ${failedMessage}, ${skippedCount} skipped, ${totalCount} total    ${style.aside('Time:')} ${getHumanFriendlyTime({ seconds: duration })}\n`,
     )
   }

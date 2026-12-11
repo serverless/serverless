@@ -12,6 +12,7 @@ jest.unstable_mockModule('@serverless/util', () => {
         info: () => {},
         debug: () => {},
         writeCompose: () => {},
+        resultCompose: () => {},
         logoCompose: () => {},
       }),
     },

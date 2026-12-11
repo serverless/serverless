@@ -295,13 +295,18 @@ describe('Compose --service subset first run exits 0 (regression)', () => {
   test('deploy --service=middle,worker on a fresh stage succeeds cleanly (exit code 0, 0 failed)', async () => {
     process.argv[2] = 'deploy'
 
+    // The run report (results on stdout) and any failure lines (on stderr), in the order written
     let stderrOut = ''
+    const capture = (chunk) => {
+      stderrOut += chunk.toString()
+      return true
+    }
     const stderrSpy = jest
       .spyOn(process.stderr, 'write')
-      .mockImplementation((chunk) => {
-        stderrOut += chunk.toString()
-        return true
-      })
+      .mockImplementation(capture)
+    const stdoutSpy = jest
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(capture)
 
     // Capture and neutralize process.exitCode around the run so the bug's
     // lingering exit code neither escapes into Jest nor false-passes here.
@@ -320,6 +325,7 @@ describe('Compose --service subset first run exits 0 (regression)', () => {
       observedExitCode = process.exitCode
       process.exitCode = prevExitCode
       stderrSpy.mockRestore()
+      stdoutSpy.mockRestore()
     }
 
     const output = stripAnsi(stderrOut)

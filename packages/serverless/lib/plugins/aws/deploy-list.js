@@ -2,7 +2,7 @@ import validate from './lib/validate.js'
 import findAndGroupDeployments from './utils/find-and-group-deployments.js'
 import setBucketName from './lib/set-bucket-name.js'
 import ServerlessError from '../../serverless-error.js'
-import { log } from '@serverless/util'
+import { log, style } from '@serverless/util'
 
 class AwsDeployList {
   constructor(serverless, options, pluginUtils) {
@@ -69,7 +69,7 @@ class AwsDeployList {
     deployments.forEach((deployment) => {
       const match = deployment[0].directory.match(directoryRegex)
       const date = new Date(Date.parse(match[2]))
-      this.logger.notice(
+      this.logger.result(
         `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(
           2,
           0,
@@ -80,14 +80,14 @@ class AwsDeployList {
           0,
         )}:${String(date.getUTCSeconds()).padStart(2, 0)} UTC`,
       )
-      this.logger.aside(`Timestamp: ${match[1]}`)
-      this.logger.aside('Files:')
+      this.logger.result(style.aside(`Timestamp: ${match[1]}`))
+      this.logger.result(style.aside('Files:'))
       deployment.forEach((entry) => {
-        this.logger.aside(`  - ${entry.file}`)
+        this.logger.result(style.aside(`  - ${entry.file}`))
       })
       // If this is not the last item in the array, show blank line
       if (deployment !== deployments[deployments.length - 1])
-        this.logger.blankLine()
+        this.logger.result('')
     })
   }
 
@@ -152,17 +152,22 @@ class AwsDeployList {
       name = name.replace(`${this.serverless.service.service}-`, '')
       name = name.replace(`${this.provider.getStage()}-`, '')
 
-      this.logger.notice(name)
+      this.logger.result(name)
       const versionsLength = func.Versions.length
       const versions = func.Versions.map(
         (funcEntry) => funcEntry.Version,
       ).slice(Math.max(0, func.Versions.length - 5))
       if (versionsLength < 6)
-        this.logger.aside(`  All Versions: ${versions.join(', ')}`)
-      else this.logger.aside(`  Latest Versions: ${versions.join(', ')}`)
+        this.logger.result(
+          style.aside(`  All Versions: ${versions.join(', ')}`),
+        )
+      else
+        this.logger.result(
+          style.aside(`  Latest Versions: ${versions.join(', ')}`),
+        )
 
       // If this is not the last item in the array, show blank line
-      if (func !== funcs[funcs.length - 1]) this.logger.blankLine()
+      if (func !== funcs[funcs.length - 1]) this.logger.result('')
     })
   }
 }

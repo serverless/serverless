@@ -68,6 +68,8 @@ A list of billable instances has been saved to acme-instances.csv in the current
 If you have any questions about your usage, please contact support@serverless.com.
 ```
 
+The line with the Instance Credit count goes to [standard output](./README.md#standard-output-and-standard-error); the other lines go to standard error.
+
 ## Examples
 
 ### Show the usage of your default org

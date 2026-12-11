@@ -26,7 +26,12 @@ const makePlugin = ({
       getRegion: () => 'us-east-1',
     }),
   }
-  const logger = { aside: jest.fn(), notice: jest.fn(), blankLine: jest.fn() }
+  const logger = {
+    aside: jest.fn(),
+    notice: jest.fn(),
+    result: jest.fn(),
+    blankLine: jest.fn(),
+  }
   const progress = { notice: jest.fn(), remove: jest.fn() }
   const plugin = new AwsLogsWebApp(serverless, options, {
     log: logger,
@@ -72,7 +77,7 @@ describe('logs --web-app', () => {
         filterPattern: 'ERROR',
       }),
     )
-    expect(logger.notice).toHaveBeenCalledWith('hello from the web app')
+    expect(logger.result).toHaveBeenCalledWith('hello from the web app')
   })
 
   it("leaves the command's options as they were", async () => {
@@ -112,6 +117,25 @@ describe('logs --web-app', () => {
       ]),
     ])
     expect(options).toEqual({ 'web-app': 'api', tail: true, interval: 1 })
+  })
+
+  it('--tail stops once the reader of stdout has gone', async () => {
+    const options = { 'web-app': 'api', tail: true, interval: 1 }
+    let lookups = 0
+    const { plugin } = makePlugin({
+      options,
+      describeLogStreams: async () => {
+        lookups += 1
+        return { logStreams: [{ logStreamName: 'stream-1' }] }
+      },
+    })
+    process.stdout.closedByReader = true
+    try {
+      await plugin.hooks['logs:logs']()
+    } finally {
+      delete process.stdout.closedByReader
+    }
+    expect(lookups).toBe(1)
   })
 
   const NO_LOGS = {

@@ -42,6 +42,6 @@ export default async function ({ templateFile, format = 'yaml' }) {
     )
   }
 
-  log.writeCompose(out)
-  log.writeCompose(' ')
+  log.resultCompose(out)
+  log.resultCompose('')
 }
