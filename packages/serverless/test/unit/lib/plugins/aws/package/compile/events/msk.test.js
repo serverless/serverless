@@ -469,4 +469,57 @@ describe('AwsCompileMSKEvents', () => {
       ).toThrow(/greater than "max"/)
     })
   })
+
+  describe('functionResponseType', () => {
+    const compileWithMskEvent = (extra) => {
+      awsCompileMSKEvents.serverless.service.functions = {
+        first: {
+          events: [
+            {
+              msk: {
+                arn: 'arn:aws:kafka:us-east-1:111111111111:cluster/my-cluster/abc-123',
+                topic: 'my-topic',
+                ...extra,
+              },
+            },
+          ],
+        },
+      }
+      awsCompileMSKEvents.compileMSKEvents()
+      const resources =
+        awsCompileMSKEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources
+      return Object.values(resources).find(
+        (r) => r.Type === 'AWS::Lambda::EventSourceMapping',
+      )
+    }
+
+    it('maps functionResponseType to FunctionResponseTypes', () => {
+      const esm = compileWithMskEvent({
+        functionResponseType: 'ReportBatchItemFailures',
+      })
+      expect(esm.Properties.FunctionResponseTypes).toEqual([
+        'ReportBatchItemFailures',
+      ])
+    })
+
+    it('emits nothing when the key is absent', () => {
+      const esm = compileWithMskEvent({})
+      expect(esm.Properties).not.toHaveProperty('FunctionResponseTypes')
+    })
+
+    it('combines with provisionedPollers', () => {
+      const esm = compileWithMskEvent({
+        functionResponseType: 'ReportBatchItemFailures',
+        provisionedPollers: { min: 1, max: 100 },
+      })
+      expect(esm.Properties.FunctionResponseTypes).toEqual([
+        'ReportBatchItemFailures',
+      ])
+      expect(esm.Properties.ProvisionedPollerConfig).toEqual({
+        MinimumPollers: 1,
+        MaximumPollers: 100,
+      })
+    })
+  })
 })

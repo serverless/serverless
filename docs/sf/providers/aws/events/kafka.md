@@ -82,6 +82,7 @@ The `kafka` event accepts these keys:
 | `filterPatterns`            | list of 1–10 patterns (5 in queue mode)      | No filter                    | Patterns a record must match to reach the function             |
 | `enabled`                   | boolean                                      | `true`                       | Whether Lambda polls the topic                                 |
 | `provisionedPollers`        | object, or `false`                           | Not set: on-demand mode      | Provisioned mode settings                                      |
+| `functionResponseType`      | `ReportBatchItemFailures`                    | Not set                      | Let the function report which records of a batch failed        |
 | `destinations.onFailure`    | SQS queue or SNS topic ARN, or `{arn, type}` | Not set                      | Where Lambda sends a record of each batch it stops retrying    |
 
 ## Authentication
@@ -326,6 +327,56 @@ Provisioned mode adds a charge per event poller, and `min` pollers run all the t
 **Important:** Removing `provisionedPollers` from `serverless.yml`, or running `serverless rollback` to a deployment without it, leaves provisioned mode on for the deployed mapping, and its pollers keep running. To turn provisioned mode off, deploy once with `provisionedPollers: false`. Use `false` only for a mapping that already exists; for a new mapping, omit the key.
 
 See [Provisioned mode for Kafka event source mappings](https://docs.aws.amazon.com/lambda/latest/dg/kafka-scaling-modes.html#kafka-provisioned-mode).
+
+## Partial batch failures
+
+By default, when the function returns an error, Lambda treats the whole batch as failed and processes every record in it again. To retry only the records that failed, set the `kafka` event's `functionResponseType` to `ReportBatchItemFailures`:
+
+```yaml
+functions:
+  compute:
+    handler: handler.compute
+    events:
+      - kafka:
+          accessConfigurations:
+            saslScram512Auth: arn:aws:secretsmanager:us-east-1:123456789012:secret:MyBrokerSecret
+          bootstrapServers:
+            - broker1.example.com:9092
+          topic: orders
+          functionResponseType: ReportBatchItemFailures
+```
+
+The handler then returns the topic-partition and offset of each failed record in `batchItemFailures`. The `partition` value has the form `<topic>-<partition number>`, and `offset` is an integer:
+
+```javascript
+// handler.mjs
+export const compute = async (event) => {
+  const batchItemFailures = []
+  for (const records of Object.values(event.records)) {
+    for (const record of records) {
+      try {
+        await processRecord(
+          JSON.parse(Buffer.from(record.value, 'base64').toString()),
+        )
+      } catch (error) {
+        batchItemFailures.push({
+          itemIdentifier: {
+            partition: `${record.topic}-${record.partition}`,
+            offset: record.offset,
+          },
+        })
+      }
+    }
+  }
+  return { batchItemFailures }
+}
+
+const processRecord = async (order) => {
+  console.log(order)
+}
+```
+
+`ReportBatchItemFailures` is the only allowed value. Returning `null` or an empty `batchItemFailures` list tells Lambda the whole batch succeeded, and a `partition` or `offset` that isn't in the invoked event counts as a failure of the whole batch. See [Configuring error handling controls for Kafka event sources](https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html).
 
 ## On-failure destination
 

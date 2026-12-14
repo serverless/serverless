@@ -158,6 +158,12 @@ events:
           type: 'string',
           pattern: anyCasePattern(KAFKA_CONSUMPTION_MODES),
         },
+        functionResponseType: {
+          description: `Enable partial batch failure reporting: the function returns the topic-partition and offset of each record that failed, and Lambda retries only those.
+@see https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html
+@example 'ReportBatchItemFailures'`,
+          enum: ['ReportBatchItemFailures'],
+        },
         destinations: onFailureDestinationsSchema,
         filterPatterns: { $ref: '#/definitions/filterPatterns' },
         provisionedPollers: {
@@ -410,6 +416,12 @@ provisionedPollers:
 
         if (enabled != null) {
           kafkaResource.Properties.Enabled = enabled
+        }
+
+        if (event.kafka.functionResponseType != null) {
+          kafkaResource.Properties.FunctionResponseTypes = [
+            event.kafka.functionResponseType,
+          ]
         }
 
         // Only queue mode is emitted: stream is Lambda's default, so an explicit

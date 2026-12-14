@@ -71,6 +71,12 @@ msk:
           maxLength: 200,
           pattern: '[a-zA-Z0-9-/*:_+=.@-]*',
         },
+        functionResponseType: {
+          description: `Enable partial batch failure reporting: the function returns the topic-partition and offset of each record that failed, and Lambda retries only those.
+@see https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html
+@example 'ReportBatchItemFailures'`,
+          enum: ['ReportBatchItemFailures'],
+        },
         filterPatterns: {
           description: `Event filter patterns.
 @see https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventfiltering.html`,
@@ -216,6 +222,12 @@ provisionedPollers:
 
           if (enabled != null) {
             mskResource.Properties.Enabled = enabled
+          }
+
+          if (event.msk.functionResponseType != null) {
+            mskResource.Properties.FunctionResponseTypes = [
+              event.msk.functionResponseType,
+            ]
           }
 
           if (saslScram512 != null) {
