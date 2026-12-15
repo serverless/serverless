@@ -2,15 +2,19 @@ package version
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"sf-core/src/metadata"
+
+	"github.com/fatih/color"
 )
 
 func TestGetVersionsFile_UsesMetadataThrottling(t *testing.T) {
@@ -964,5 +968,94 @@ func TestCleanupUnusedEsbuildBinaries_UnknownDirsUntouched(t *testing.T) {
 	dirs := esbuildPlatformDirs(esbuildDir)
 	if len(dirs) != 2 {
 		t.Fatalf("expected 2 dirs (current + unknown), got %d: %v", len(dirs), dirs)
+	}
+}
+
+// captureOutput runs fn and returns what it wrote to standard output and to
+// standard error, including writes through the color package's writers.
+func captureOutput(t *testing.T, fn func()) (string, string) {
+	t.Helper()
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origStdout, origStderr := os.Stdout, os.Stderr
+	origColorOutput, origColorError := color.Output, color.Error
+	os.Stdout, os.Stderr = outW, errW
+	color.Output, color.Error = outW, errW
+	defer func() {
+		os.Stdout, os.Stderr = origStdout, origStderr
+		color.Output, color.Error = origColorOutput, origColorError
+	}()
+
+	outC := make(chan string)
+	errC := make(chan string)
+	go func() { b, _ := io.ReadAll(outR); outC <- string(b) }()
+	go func() { b, _ := io.ReadAll(errR); errC <- string(b) }()
+
+	fn()
+
+	outW.Close()
+	errW.Close()
+	return <-outC, <-errC
+}
+
+func TestGetFrameworkVersion_CanaryNoticeGoesToStderr(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("HOME", tempHome)
+	t.Setenv("USERPROFILE", tempHome)
+	rel := filepath.Join(tempHome, ".serverless", "releases", "canary-1.2.3", "package", "dist")
+	if err := os.MkdirAll(rel, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rel, "sf-core.js"), []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(tempHome, "serverless.yml")
+	if err := os.WriteFile(cfg, []byte("frameworkVersion: canary-1.2.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr := captureOutput(t, func() {
+		if _, err := GetFrameworkVersion(cfg, false); err != nil {
+			t.Errorf("GetFrameworkVersion canary: %v", err)
+		}
+	})
+	if stdout != "" {
+		t.Fatalf("expected nothing on stdout, got %q", stdout)
+	}
+	if !strings.Contains(stderr, "Using Canary release channel") {
+		t.Fatalf("expected the canary notice on stderr, got %q", stderr)
+	}
+}
+
+func TestGetVersion_BlockedVersionWarningGoesToStderr(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("HOME", tempHome)
+	t.Setenv("USERPROFILE", tempHome)
+	cacheDir := filepath.Join(tempHome, ".serverless", "binaries")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"blockedVersions":["4.0.0"],"supportedVersions":["4.0.0","4.1.0"]}`)
+	if err := os.WriteFile(filepath.Join(cacheDir, "versions.json"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	metadata.WriteLocalMetadata("4.1.0")
+
+	stdout, stderr := captureOutput(t, func() {
+		if _, err := getVersion("4.0.0", false); err != nil {
+			t.Errorf("getVersion: %v", err)
+		}
+	})
+	if stdout != "" {
+		t.Fatalf("expected nothing on stdout, got %q", stdout)
+	}
+	if !strings.Contains(stderr, "has been flagged") {
+		t.Fatalf("expected the blocked-version warning on stderr, got %q", stderr)
 	}
 }
