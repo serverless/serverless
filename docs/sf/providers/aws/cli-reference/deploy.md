@@ -41,7 +41,7 @@ Without `--stage` and `--region`, the command deploys to `provider.stage` and `p
 | `--config`                          | `-c`  | file path | `serverless.yml`                    | No       | Service configuration file to use (`serverless.yml`, `.yaml`, `.json`, `.js`, `.mjs`, `.cjs` or `.ts`).                                                                                       |
 | `--package`                         | `-p`  | directory | `package.path`, else `.serverless`  | No       | Deploy a directory created by [`serverless package`](./package.md), relative to the current working directory, and skip packaging. Without it, the command packages into `.serverless` first. |
 | `--verbose`                         |       | flag      | off                                 | No       | Print each CloudFormation stack event during the deployment, and the stack outputs after it.                                                                                                  |
-| `--force`                           |       | flag      | off                                 | No       | Deploy even when nothing changed since the latest deployment.                                                                                                                                 |
+| `--force`                           |       | flag      | off                                 | No       | Deploy even when nothing changed since the latest deployment, and deploy the environment variable values that [change detection](#change-detection) left out.                                 |
 | `--conceal`                         |       | flag      | off                                 | No       | Print API Gateway API key names without their values.                                                                                                                                         |
 | `--aws-s3-accelerate`               |       | flag      | off                                 | No       | Enable [S3 Transfer Acceleration](https://docs.aws.amazon.com/AmazonS3/latest/userguide/transfer-acceleration.html) on the service stack's own deployment bucket and upload through it.       |
 | `--no-aws-s3-accelerate`            |       | flag      | none                                | No       | Suspend S3 Transfer Acceleration on the service stack's own deployment bucket.                                                                                                                |
@@ -61,7 +61,7 @@ A run of `serverless deploy` does this, in order:
 
 1. Packages the service into `.serverless`, unless `--package` or `package.path` names an existing package.
 2. Looks up the CloudFormation stack `<service>-<stage>` (or `provider.stackName`). When it doesn't exist yet, the stack is created in step 5 with the full template; with a stack-owned deployment bucket, it is created here, with just the bucket.
-3. Compares the compiled template, the service state and every code package with the latest deployment stored in the deployment bucket. When all of them match and the last deploy completed (it didn't fail or roll back), it stops and prints `No changes to deploy. Deployment skipped.`
+3. Compares the compiled template, the service state and every code package with the latest deployment stored in the deployment bucket. When all of them match and the last deploy completed (it didn't fail or roll back), it stops and prints `No changes to deploy. Deployment skipped.` To leave environment variable values out of this comparison, see [Change detection](#change-detection).
 4. Uploads the template, the state file and the code packages to a new folder `<deploymentPrefix>/<service>/<stage>/<timestamp>/` in the deployment bucket.
 5. Updates the stack, directly or through a change set (`provider.deploymentMethod`; see [Deployment method](../guide/deploying.md#deployment-method)), and waits for CloudFormation to finish.
 6. Deletes the oldest deployment folders, keeping the newest `provider.deploymentBucket.maxPreviousDeploymentArtifacts` (default `5`). With `codeStorageMode: reference` it keeps them all; [`serverless prune --includeArtifacts`](./prune.md) removes them.
@@ -69,6 +69,89 @@ A run of `serverless deploy` does this, in order:
 Unless `provider.versionFunctions` is `false`, each deployed function change publishes a new Lambda version. The kept deployment folders are what [`serverless deploy list`](./deploy-list.md) shows and [`serverless rollback`](./rollback.md) restores. For the bucket itself, see [Deployment bucket](../../../guides/deployment-bucket.md).
 
 `serverless deploy` is safe to re-run: with no changes the deployment is skipped, and with changes the stack is updated to match `serverless.yml`.
+
+## Change detection
+
+`serverless deploy` skips a deployment that would change nothing. After packaging, the command compares the compiled CloudFormation template, the service state file and every code package with the latest deployment stored in the deployment bucket. When all of them match and the latest deployment completed, the command uploads nothing, leaves the stack as it is and prints:
+
+```text
+No changes to deploy. Deployment skipped. (3s)
+```
+
+To deploy when nothing changed, run `serverless deploy --force`.
+
+### Ignore environment variables that change on every build
+
+A release id or commit hash that CI or a plugin writes into an environment variable, such as `SENTRY_RELEASE` or `DD_VERSION`, has a different value on every build. With such a variable, every `serverless deploy` differs from the latest deployment, so every run updates the stack and, unless `provider.versionFunctions` is `false`, publishes a version of each function the variable is set on. To leave the values of these variables out of the comparison, list the variable names under `provider.changeDetection.ignoreEnvironment`:
+
+```yaml
+# serverless.yml
+service: my-service
+
+provider:
+  name: aws
+  runtime: nodejs26.x
+  environment:
+    SENTRY_RELEASE: ${env:GITHUB_SHA}
+  changeDetection:
+    ignoreEnvironment:
+      - SENTRY_RELEASE
+
+functions:
+  hello:
+    handler: handler.hello
+```
+
+In this example, `GITHUB_SHA` is the commit hash that GitHub Actions sets for each run. A run that only brings a different commit hash is skipped, and a run that also changes code or configuration deploys the service with the current commit hash.
+
+With `provider.changeDetection.ignoreEnvironment` set, `serverless deploy` does the following, depending on what differs from the latest deployment:
+
+| What differs from the latest deployment                                              | What `serverless deploy` does                                                                         |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Only the values of listed variables                                                  | Skips the deployment. The deployed functions keep the values from the latest deployment.              |
+| Anything else: code, configuration, or the value of a variable that isn't listed     | Deploys the service, with the current values of the listed variables.                                 |
+| A listed variable is added to or removed from an `environment` map                   | Deploys the service. Only the values are left out of the comparison; the variable names are compared. |
+| A name is added to or removed from `ignoreEnvironment`                               | Deploys the service, because the list is part of the service configuration.                           |
+| Nothing, or only the values of listed variables, and the command runs with `--force` | Deploys the service, with the current values of the listed variables.                                 |
+
+When `serverless deploy` skips a deployment in which listed variables have different values, the output names those variables instead of printing `No changes to deploy`:
+
+```text
+Deployment skipped: only SENTRY_RELEASE changed (listed in provider.changeDetection.ignoreEnvironment). Use --force to deploy now. (3s)
+```
+
+`ignoreEnvironment` follows these rules:
+
+- **Type**: a list of environment variable names. Each name consists of letters, digits and underscores, doesn't start with a digit, and is listed once. Names are case-sensitive.
+- **Default**: no list; every environment variable value is compared.
+- **Scope**: a name applies to every `environment` map of the service: `provider.environment`, each function's `environment`, the `environment` of each web app, agent and sandbox, `appSync.environment`, and the variables that a plugin writes into the configuration before packaging.
+- **Values in other places still count**: only values in `environment` maps are left out. The same value in another part of `serverless.yml`, such as `custom`, `provider.tags` or `provider.stackTags`, makes `serverless deploy` run. Write the release id only into `environment`.
+- **Only the comparison changes**: the template that `serverless deploy` deploys is the same with and without the list. [`serverless deploy function`](./deploy-function.md), [`serverless package`](./package.md) and [`serverless info`](./info.md) don't use the list.
+
+[Configuration validation](../../../configuration-validation.md) reports a name that doesn't follow the **Type** rule, for example `SENTRY-RELEASE`, with this message:
+
+```text
+at 'provider.changeDetection.ignoreEnvironment.0': must be an environment variable name (letters, digits and underscores, not starting with a digit), not true or false
+```
+
+`ignoreEnvironment: true` and `ignoreEnvironment: false` get the same message: `ignoreEnvironment` takes a list of names, not a switch.
+
+### Ignore the version variables of the Datadog plugin
+
+The Datadog plugin (`serverless-plugin-datadog`) takes `DD_VERSION` from a function's `environment` first, then from `provider.environment`, and only then from `custom.datadog.version`. A version in `custom.datadog.version` is a value outside `environment`, so it makes every deployment run. Set the version as `DD_VERSION` in `provider.environment` and list it. With `custom.datadog.enableSourceCodeIntegration` on, which is the plugin's default, the plugin also adds the commit hash to the `DD_TAGS` variable as a `git.commit.sha` tag, so list `DD_TAGS` too:
+
+```yaml
+# serverless.yml
+provider:
+  environment:
+    DD_VERSION: ${env:GITHUB_SHA}
+  changeDetection:
+    ignoreEnvironment:
+      - DD_VERSION
+      - DD_TAGS
+```
+
+With `DD_TAGS` listed, a change to any other Datadog tag in `DD_TAGS` is also left out of the comparison and is deployed with the next deployment that runs. To keep `DD_TAGS` compared, leave it off the list and set `custom.datadog.enableSourceCodeIntegration: false`, which stops the plugin from adding the commit hash.
 
 ## Run serverless deploy in CI
 

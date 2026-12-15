@@ -50,6 +50,7 @@ import { buildWebAppsAnalytics } from '@serverless/framework/lib/plugins/aws/web
 import { buildCloudExtensionsAnalytics } from '@serverless/framework/lib/plugins/aws/cloud-extensions/analytics.js'
 import { isCustomerManagedRuntime } from '@serverless/framework/lib/plugins/aws/lib/customer-managed-runtime.js'
 import { buildProvisionedPollersAnalytics } from '@serverless/framework/lib/plugins/aws/package/compile/events/lib/provisioned-pollers-analytics.js'
+import { buildChangeDetectionAnalytics } from '@serverless/framework/lib/plugins/aws/lib/change-detection-analytics.js'
 import { Deployment } from '../platform/deployments.js'
 
 // Dev Mode commands that read only the service directory's .serverless/dev and talk to the
@@ -529,6 +530,11 @@ export class TraditionalRunner extends Runner {
         this.config,
         this.compiledCloudFormationTemplate,
       ),
+      // Change detection config-shape block, same contract as the sandboxes/mcp
+      // ones: total (never throws), `{}` when no environment variable is
+      // ignored, `{ changeDetection: { ignoreEnvironment: <count> } }`
+      // otherwise. Never the variable names.
+      ...buildChangeDetectionAnalytics(this.config),
     }
 
     // plugins

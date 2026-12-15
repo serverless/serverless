@@ -2001,6 +2001,34 @@ deploymentBucket:
 @default 'serverless'`,
               type: 'string',
             },
+            changeDetection: {
+              description: `What \`serverless deploy\` compares with the latest deployment to decide whether to deploy or skip.
+@see https://www.serverless.com/framework/docs/providers/aws/cli-reference/deploy#change-detection
+@example
+changeDetection:
+  ignoreEnvironment:
+    - SENTRY_RELEASE`,
+              type: 'object',
+              properties: {
+                ignoreEnvironment: {
+                  description: `Names of environment variables whose values \`serverless deploy\` leaves out when it compares the service with the latest deployment. A deployment that differs only in these values is skipped. The next deployment that runs, or \`serverless deploy --force\`, deploys the current values.
+@see https://www.serverless.com/framework/docs/providers/aws/cli-reference/deploy#change-detection
+@example
+ignoreEnvironment:
+  - SENTRY_RELEASE
+  - DD_VERSION`,
+                  type: 'array',
+                  items: {
+                    type: 'string',
+                    // An environment variable name. Not "true" or "false":
+                    // the validator coerces a boolean into a one-item list.
+                    pattern: '^(?!(?:true|false)$)[A-Za-z_][A-Za-z0-9_]*$',
+                  },
+                  uniqueItems: true,
+                },
+              },
+              additionalProperties: false,
+            },
             disableRollback: {
               description: `Disable automatic CloudFormation rollback on failure.
 @default false`,

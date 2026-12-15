@@ -280,6 +280,13 @@ provider:
     key: value
   # How CloudFormation deploys: 'direct' (default) or 'changesets'
   deploymentMethod: direct
+  # What 'serverless deploy' compares with the latest deployment before it deploys or skips. Optional
+  # See https://www.serverless.com/framework/docs/providers/aws/cli-reference/deploy#change-detection
+  changeDetection:
+    # Names of environment variables whose values are left out of that comparison. Optional (default: none)
+    # A deployment that differs only in these values is skipped; the next one that runs, or --force, deploys them
+    ignoreEnvironment:
+      - SENTRY_RELEASE
   # SNS topic ARNs, in the same Region, that receive the stack's events. Optional
   notificationArns:
     - 'arn:aws:sns:us-east-1:123456789012:mytopic'

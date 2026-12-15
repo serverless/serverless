@@ -238,6 +238,9 @@ export default {
       ),
     )
 
+    const changeDetectionOptions = normalizeFiles.changeDetectionOptions(
+      this.serverless.service,
+    )
     const localHashesMap = new Map([
       [
         'compiled-cloudformation-template.json',
@@ -247,6 +250,7 @@ export default {
             JSON.stringify(
               normalizeFiles.normalizeCloudFormationTemplate(
                 compiledCfTemplate,
+                changeDetectionOptions,
               ),
             ),
           )
@@ -256,7 +260,14 @@ export default {
         stateBasename,
         crypto
           .createHash('sha256')
-          .update(JSON.stringify(normalizeFiles.normalizeState(stateObject)))
+          .update(
+            JSON.stringify(
+              normalizeFiles.normalizeState(
+                stateObject,
+                changeDetectionOptions,
+              ),
+            ),
+          )
           .digest('base64'),
       ],
     ])
@@ -375,6 +386,13 @@ export default {
     ) {
       logger.debug('no changes detected - do not deploy')
       this.serverless.service.provider.shouldNotDeploy = true
+      // Ignored variables with a value the skipped deploy leaves undeployed
+      this.ignoredEnvironmentVariablesNotDeployed =
+        normalizeFiles.changedIgnoredEnvironmentVariables(
+          this.previousDeploymentState,
+          stateObject,
+          changeDetectionOptions,
+        )
       return
     }
     logger.debug('different artifacts resolved - deploy')

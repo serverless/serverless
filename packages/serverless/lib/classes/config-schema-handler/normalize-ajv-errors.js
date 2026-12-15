@@ -33,6 +33,10 @@ const logLevelKeyOf = (instancePath) =>
 const isKafkaConsumptionModeInstancePath = RegExp.prototype.test.bind(
   /^\/functions\/[^/]+\/events\/\d+\/kafka\/consumptionMode$/,
 )
+// An item of `provider.changeDetection.ignoreEnvironment`
+const isIgnoredEnvironmentVariableInstancePath = RegExp.prototype.test.bind(
+  /^\/provider\/changeDetection\/ignoreEnvironment\/\d+$/,
+)
 const oneOfPathPattern = /\/(?:anyOf|oneOf)(?:\/\d+\/|$)/
 const isAnyOfPathTypePostfix = RegExp.prototype.test.bind(/^\/\d+\/type$/)
 const oneOfKeywords = new Set(['anyOf', 'oneOf'])
@@ -310,6 +314,12 @@ const improveMessages = (resultErrorsSet) => {
         // The runtime pattern spells out "24 or newer" as a regular expression
         if (isWebAppRuntimeInstancePath(error.instancePath)) {
           error.message = `must be ${RUNTIME_RULE}`
+        } else if (
+          isIgnoredEnvironmentVariableInstancePath(error.instancePath)
+        ) {
+          // The pattern also excludes the booleans the validator coerces
+          error.message =
+            'must be an environment variable name (letters, digits and underscores, not starting with a digit), not true or false'
         } else if (isKafkaConsumptionModeInstancePath(error.instancePath)) {
           // The pattern spells each mode in any case; name the modes instead
           error.message = `must be equal to one of the allowed values [${[

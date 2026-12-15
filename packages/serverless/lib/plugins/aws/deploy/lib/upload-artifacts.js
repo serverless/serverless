@@ -63,8 +63,10 @@ export default {
 
     const compiledCfTemplate =
       this.serverless.service.provider.compiledCloudFormationTemplate
-    const normCfTemplate =
-      normalizeFiles.normalizeCloudFormationTemplate(compiledCfTemplate)
+    const normCfTemplate = normalizeFiles.normalizeCloudFormationTemplate(
+      compiledCfTemplate,
+      normalizeFiles.changeDetectionOptions(this.serverless.service),
+    )
     const fileHash = crypto
       .createHash('sha256')
       .update(JSON.stringify(normCfTemplate))
@@ -100,7 +102,14 @@ export default {
     const stateObject = JSON.parse(content)
     const fileHash = crypto
       .createHash('sha256')
-      .update(JSON.stringify(normalizeFiles.normalizeState(stateObject)))
+      .update(
+        JSON.stringify(
+          normalizeFiles.normalizeState(
+            stateObject,
+            normalizeFiles.changeDetectionOptions(this.serverless.service),
+          ),
+        ),
+      )
       .digest('base64')
 
     let params = {
