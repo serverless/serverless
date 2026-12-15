@@ -157,7 +157,7 @@ func getVersion(frameworkVersion string, force bool) (*GetVersionResult, error) 
 	}
 
 	if blockedVersions[frameworkVersion] {
-		fmt.Printf("WARNING: This version, %s, of Serverless Framework contains known bugs or security issues and has been flagged. We recommend you upgrade to a more recent version.\n", frameworkVersion)
+		fmt.Fprintf(os.Stderr, "WARNING: This version, %s, of Serverless Framework contains known bugs or security issues and has been flagged. We recommend you upgrade to a more recent version.\n", frameworkVersion)
 	}
 
 	shouldPrintAutoUpdateWarning := false
@@ -260,7 +260,7 @@ func GetFrameworkVersion(filename string, shouldCheckForUpdates bool) (*Framewor
 	}
 
 	if isCanary {
-		color.Yellow("Using Canary release channel\n")
+		color.New(color.FgYellow).Fprintln(os.Stderr, "Using Canary release channel")
 	}
 
 	var releaseRecord *ReleaseRecord
@@ -466,8 +466,8 @@ func downloadFrameworkVersion(releaseRecord *ReleaseRecord, shouldPrintAutoUpdat
 
 		var s *spinner.Spinner
 		if useSpinner {
-			fmt.Printf("\n")
-			s = spinner.New(spinner.CharSets[14], 100*time.Millisecond)
+			fmt.Fprintln(os.Stderr)
+			s = spinner.New(spinner.CharSets[14], 100*time.Millisecond, spinner.WithWriterFile(os.Stderr))
 			s.Suffix = " Updating"
 			s.Color("red")
 			s.Start()
@@ -479,7 +479,7 @@ func downloadFrameworkVersion(releaseRecord *ReleaseRecord, shouldPrintAutoUpdat
 			if useSpinner && s != nil && !spinnerStopped {
 				s.Stop()
 				clearLength := len(s.Suffix) + 10
-				fmt.Print("\r" + strings.Repeat(" ", clearLength) + "\r")
+				fmt.Fprint(os.Stderr, "\r"+strings.Repeat(" ", clearLength)+"\r")
 				spinnerStopped = true
 			}
 		}
@@ -653,7 +653,7 @@ func downloadFrameworkVersion(releaseRecord *ReleaseRecord, shouldPrintAutoUpdat
 
 		fmt.Fprintf(os.Stderr, "✔ Installed Serverless Framework v%s\n", releaseRecord.Version)
 		if shouldPrintAutoUpdateWarning {
-			color.RGB(140, 141, 145).Printf("Disable auto-updates by adding \"frameworkVersion\" to your serverless.yml (frameworkVersion: ~%s)\n", releaseRecord.Version)
+			color.RGB(140, 141, 145).Fprintf(os.Stderr, "Disable auto-updates by adding \"frameworkVersion\" to your serverless.yml (frameworkVersion: ~%s)\n", releaseRecord.Version)
 		}
 	}
 	return releasePath, nil
