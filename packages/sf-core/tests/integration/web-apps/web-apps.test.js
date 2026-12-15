@@ -288,7 +288,7 @@ describe('Serverless Framework Service - Web Apps', () => {
     expect(await apiRevision()).toBe(v1Revision)
   })
 
-  test('aws_iam: an unsigned request gets 403, invoke --web-app signs the bundled ES module app', async () => {
+  test('aws_iam: an unsigned request gets 403, invoke --web-app signs the bundled ES module app and its AWS SDK client runs', async () => {
     const unsigned = await get(urls.admin)
     expect(unsigned.status).toBe(403)
 
@@ -298,6 +298,13 @@ describe('Serverless Framework Service - Web Apps', () => {
     expect(output).toMatch(/HTTP 200/)
     expect(output).toMatch(/"app":"admin"/)
     expect(output).toMatch(/"path":"\/signed"/)
+
+    // The bundled AWS SDK client calls STS from inside the ES module bundle
+    const sdkOutput = await captureOutput(() =>
+      run(['invoke'], { 'web-app': 'admin', path: '/sts' }),
+    )
+    expect(sdkOutput).toMatch(/HTTP 200/)
+    expect(sdkOutput).toMatch(/"sts":true/)
   })
 
   test('package.artifact: the prebuilt zip listens on AWS_LAMBDA_HTTP_ENDPOINT', async () => {
