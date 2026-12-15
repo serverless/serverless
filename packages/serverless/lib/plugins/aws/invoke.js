@@ -16,6 +16,40 @@ import {
 } from './dev/state/handled.js'
 import { setCliNames, shownPath } from './dev/commands/cli-names.js'
 
+// A handler that streams an HTTP response (an MCP server, a streamed Function URL) replies with a
+// JSON prelude (status, headers, cookies), eight NUL bytes and then the body.
+const HTTP_STREAM_DELIMITER = '\0'.repeat(8)
+
+const parseJson = (text) => {
+  try {
+    return { value: JSON.parse(text) }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A reply's payload as `invoke` prints it: `body` parsed as JSON, else its text (`text` is then
+ * true), and `status`, the HTTP status of a streamed HTTP response.
+ */
+const readReply = (text) => {
+  const whole = parseJson(text)
+  if (whole) return { body: whole.value, text: false }
+  const delimiter = text.indexOf(HTTP_STREAM_DELIMITER)
+  const prelude =
+    delimiter > 0 ? parseJson(text.slice(0, delimiter)) : undefined
+  if (prelude?.value && typeof prelude.value === 'object') {
+    const rest = text.slice(delimiter + HTTP_STREAM_DELIMITER.length)
+    const body = parseJson(rest)
+    return {
+      status: prelude.value.statusCode,
+      body: body ? body.value : rest,
+      text: !body,
+    }
+  }
+  return { body: text, text: true }
+}
+
 class AwsInvoke {
   constructor(serverless, options, pluginUtils) {
     this.serverless = serverless
@@ -281,9 +315,11 @@ class AwsInvoke {
     }
 
     if (invocationReply.Payload) {
-      const response = JSON.parse(this.payloadToString(invocationReply.Payload))
-
-      writeText(JSON.stringify(response, null, 4))
+      const { status, body, text } = readReply(
+        this.payloadToString(invocationReply.Payload),
+      )
+      if (status !== undefined) this.logger.notice(`HTTP ${status}`)
+      writeText(text ? body : JSON.stringify(body, null, 4))
     }
 
     if (invocationReply.LogResult) {
