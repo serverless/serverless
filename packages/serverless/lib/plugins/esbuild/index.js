@@ -1478,9 +1478,20 @@ class Esbuild {
     return { external, exclude }
   }
 
-  async _getDefaultExternalExcludes(runtime) {
+  /**
+   * The modules left out of a build by default: the AWS SDK that the runtime
+   * provides. Lambda's Node.js runtimes for functions include it; the Web
+   * Functions runtimes that run web apps do not, so a web app keeps it.
+   * @param {string} runtime - The runtime the build runs on.
+   * @param {object} [options]
+   * @param {boolean} [options.webApp] - The build is a web app's.
+   */
+  async _getDefaultExternalExcludes(runtime, { webApp = false } = {}) {
     const external = []
     const exclude = []
+    if (webApp) {
+      return { external, exclude }
+    }
     const nodeRuntimeMatch = runtime.match(nodeRuntimeRe)
     if (nodeRuntimeMatch) {
       const version = parseInt(nodeRuntimeMatch.groups.version) || 18
@@ -1501,12 +1512,12 @@ class Esbuild {
     return { external, exclude }
   }
 
-  async _externals(runtime) {
+  async _externals(runtime, { webApp = false } = {}) {
     const packageJson = await this._readPackageJson()
 
     const buildProperties = await this._buildProperties()
     const { external: externalDefault, exclude: excludeDefault } =
-      await this._getDefaultExternalExcludes(runtime)
+      await this._getDefaultExternalExcludes(runtime, { webApp })
 
     let external = Array.from(
       new Set([...externalDefault, ...(buildProperties.external ?? [])]),
@@ -2040,6 +2051,7 @@ class Esbuild {
         external: (
           await this._externals(
             getWebAppRuntime(webApp, this.serverless.service.provider.runtime),
+            { webApp: true },
           )
         ).external,
         webApp: name,
@@ -4274,11 +4286,22 @@ class Esbuild {
    */
   async _writeArtifactPackageJson() {
     // The AWS SDK is excluded because Lambda's Node.js runtimes include it. A
-    // customer-managed runtime in the build may not, so it keeps the SDK.
+    // customer-managed runtime in the build may not, so it keeps the SDK. Nor
+    // do the Web Functions runtimes: with a web app in the build, the SDK
+    // packages `dependencies` lists are installed like any other, for a web
+    // app that leaves them unbundled (`packages: external`, `bundle: false`
+    // or an `external` entry). Functions keep the SDK external in their own
+    // builds either way, so the packages they leave external are installed
+    // too, and only the user's own `exclude` entries leave packages out.
     const runtime = (await this._buildsCustomerManagedRuntimeFunction())
       ? CUSTOMER_MANAGED_RUNTIME
       : this.serverless.service.provider.runtime || 'nodejs18.x'
-    const { external, exclude } = await this._externals(runtime)
+    let { external, exclude } = await this._externals(runtime)
+    if (Object.keys(await this.webApps()).length > 0) {
+      const webAppExternals = await this._externals(runtime, { webApp: true })
+      external = [...new Set([...external, ...webAppExternals.external])]
+      exclude = webAppExternals.exclude
+    }
 
     const packageJson = await this._readPackageJson()
 
