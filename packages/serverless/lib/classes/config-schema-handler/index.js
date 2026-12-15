@@ -131,6 +131,8 @@ class ConfigSchemaHandler {
               : `${ERROR_PREFIX} ${messages[0]}`
           }\n\nLearn more about configuration validation here: http://slss.io/configuration-validation`,
           'INVALID_NON_SCHEMA_COMPLIANT_CONFIGURATION',
+          // The message says what to fix in the configuration: no stack trace.
+          { stack: false },
         )
       } else {
         log.warning(
