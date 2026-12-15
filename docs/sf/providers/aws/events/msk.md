@@ -237,7 +237,11 @@ functions:
           arn: arn:aws:kafka:us-east-1:123456789012:cluster/MyCluster/a1b2c3d4-5678-90ab-cdef-11111EXAMPLE-1
           topic: orders
           functionResponseType: ReportBatchItemFailures
+          provisionedPollers:
+            min: 1
 ```
+
+Partial batch responses are only available in provisioned mode, so the example above sets `provisionedPollers`. Provisioned mode incurs additional AWS charges based on event poller usage.
 
 The handler then returns the topic-partition and offset of each failed record in `batchItemFailures`. The `partition` value has the form `<topic>-<partition number>`, and `offset` is an integer:
 
