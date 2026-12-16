@@ -304,7 +304,9 @@ provisionedPollers:
         }
       })
 
-      if (!skipGlobalRolePermissions) {
+      // A function with its own `role` doesn't use the shared role, so its
+      // secret and topic grants must not land there
+      if (!skipGlobalRolePermissions && !functionObj.role) {
         sharedRoleEvents.push(
           ...functionObj.events.filter((event) => event.msk),
         )
