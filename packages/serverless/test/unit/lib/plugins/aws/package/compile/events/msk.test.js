@@ -39,6 +39,8 @@ jest.unstable_mockModule('@serverless/util', () => ({
 // Import after mocking
 const { default: AwsCompileMSKEvents } =
   await import('../../../../../../../../lib/plugins/aws/package/compile/events/msk/index.js')
+const { buildMskStatements } =
+  await import('../../../../../../../../lib/plugins/aws/package/compile/events/msk/permissions.js')
 const { default: AwsProvider } =
   await import('../../../../../../../../lib/plugins/aws/provider.js')
 const { default: Serverless } =
@@ -201,6 +203,95 @@ describe('AwsCompileMSKEvents', () => {
       expect(mskStatement).toBeDefined()
       expect(mskStatement.Resource).toContain(mskArn)
     })
+
+    it('merges the msk statements of all functions on the shared role', () => {
+      awsCompileMSKEvents.serverless.service.functions = {
+        first: { events: [{ msk: { arn: mskArn, topic: 'a' } }] },
+        second: { events: [{ msk: { arn: mskArn, topic: 'b' } }] },
+      }
+
+      awsCompileMSKEvents.compileMSKEvents()
+
+      const statements =
+        awsCompileMSKEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources.IamRoleLambdaExecution
+          .Properties.Policies[0].PolicyDocument.Statement
+      const describe = statements.filter((s) =>
+        s.Action.includes('kafka:DescribeCluster'),
+      )
+      expect(describe).toHaveLength(1)
+      expect(describe[0].Resource).toEqual([mskArn])
+      const read = statements.find((s) =>
+        s.Action.includes('kafka-cluster:ReadData'),
+      )
+      expect(read.Resource).toHaveLength(2)
+      expect(
+        statements.filter((s) => s.Action.includes('ec2:DescribeVpcs')),
+      ).toHaveLength(1)
+    })
+
+    it('keeps only discovery grants on the shared role for a function with its own role', () => {
+      awsCompileMSKEvents.serverless.service.functions = {
+        first: {
+          role: 'arn:aws:iam::111111111111:role/custom',
+          events: [
+            { msk: { arn: mskArn, topic, saslScram512: saslScram512Arn } },
+          ],
+        },
+        second: {
+          role: 'arn:aws:iam::111111111111:role/custom',
+          events: [{ msk: { arn: mskArn, topic } }],
+        },
+      }
+
+      awsCompileMSKEvents.compileMSKEvents()
+
+      const statements =
+        awsCompileMSKEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources.IamRoleLambdaExecution
+          .Properties.Policies[0].PolicyDocument.Statement
+      expect(statements).toEqual([
+        {
+          Effect: 'Allow',
+          Action: ['kafka:DescribeCluster', 'kafka:GetBootstrapBrokers'],
+          Resource: [mskArn],
+        },
+        expect.objectContaining({
+          Action: expect.arrayContaining(['ec2:CreateNetworkInterface']),
+        }),
+      ])
+    })
+
+    it.each([
+      ['logical ID', 'IamRoleLambdaExecution'],
+      ['Fn::GetAtt', { 'Fn::GetAtt': ['IamRoleLambdaExecution', 'Arn'] }],
+      ['Fn::Sub', { 'Fn::Sub': '${IamRoleLambdaExecution.Arn}' }],
+      ['Fn::Sub list', { 'Fn::Sub': ['${IamRoleLambdaExecution.Arn}', {}] }],
+    ])(
+      'gives a function whose role names the shared role by %s the full grants',
+      (_label, role) => {
+        awsCompileMSKEvents.serverless.service.functions = {
+          first: {
+            role,
+            events: [
+              { msk: { arn: mskArn, topic, saslScram512: saslScram512Arn } },
+            ],
+          },
+        }
+
+        awsCompileMSKEvents.compileMSKEvents()
+
+        expect(
+          awsCompileMSKEvents.serverless.service.provider
+            .compiledCloudFormationTemplate.Resources.IamRoleLambdaExecution
+            .Properties.Policies[0].PolicyDocument.Statement,
+        ).toContainEqual({
+          Effect: 'Allow',
+          Action: ['secretsmanager:GetSecretValue'],
+          Resource: [saslScram512Arn],
+        })
+      },
+    )
 
     it('should add EC2 IAM statement to default role', () => {
       awsCompileMSKEvents.serverless.service.functions = {
@@ -575,6 +666,147 @@ describe('AwsCompileMSKEvents', () => {
       })
     })
   })
+
+  describe('destinations', () => {
+    const compileWithMskEvent = (extra) => {
+      awsCompileMSKEvents.serverless.service.functions = {
+        first: {
+          events: [
+            {
+              msk: {
+                arn: 'arn:aws:kafka:us-east-1:111111111111:cluster/my-cluster/abc-123',
+                topic: 'my-topic',
+                ...extra,
+              },
+            },
+          ],
+        },
+      }
+      awsCompileMSKEvents.compileMSKEvents()
+      const resources =
+        awsCompileMSKEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources
+      return {
+        esm: Object.values(resources).find(
+          (r) => r.Type === 'AWS::Lambda::EventSourceMapping',
+        ),
+        statements:
+          resources.IamRoleLambdaExecution.Properties.Policies[0].PolicyDocument
+            .Statement,
+      }
+    }
+
+    it.each([
+      ['SQS', 'arn:aws:sqs:us-east-1:111111111111:failed'],
+      ['SNS', 'arn:aws:sns:us-east-1:111111111111:failed'],
+      ['S3', 'arn:aws:s3:::failed-records'],
+    ])(
+      'sets an %s destination without provisioned pollers',
+      (_name, onFailure) => {
+        const { esm } = compileWithMskEvent({ destinations: { onFailure } })
+        expect(esm.Properties.DestinationConfig).toEqual({
+          OnFailure: { Destination: onFailure },
+        })
+      },
+    )
+
+    it('takes the object form with an intrinsic and a type', () => {
+      const arn = { 'Fn::GetAtt': ['FailedQueue', 'Arn'] }
+      const { esm, statements } = compileWithMskEvent({
+        destinations: { onFailure: { arn, type: 'SQS' } },
+      })
+      expect(esm.Properties.DestinationConfig).toEqual({
+        OnFailure: { Destination: arn },
+      })
+      expect(statements).toContainEqual({
+        Effect: 'Allow',
+        Action: ['sqs:ListQueues', 'sqs:SendMessage'],
+        Resource: [arn],
+      })
+    })
+
+    it('sets a kafka:// destination in provisioned mode', () => {
+      const { esm } = compileWithMskEvent({
+        provisionedPollers: { min: 1 },
+        destinations: { onFailure: 'kafka://my-topic-dlt' },
+      })
+      expect(esm.Properties.DestinationConfig).toEqual({
+        OnFailure: { Destination: 'kafka://my-topic-dlt' },
+      })
+    })
+
+    it('refuses a kafka:// destination without provisioned pollers', () => {
+      expect(() =>
+        compileWithMskEvent({
+          destinations: { onFailure: 'kafka://my-topic-dlt' },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS',
+        }),
+      )
+      expect(() =>
+        compileWithMskEvent({
+          provisionedPollers: false,
+          destinations: { onFailure: 'kafka://my-topic-dlt' },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS',
+        }),
+      )
+    })
+
+    it('refuses the source topic as a kafka:// destination', () => {
+      expect(() =>
+        compileWithMskEvent({
+          provisionedPollers: { min: 1 },
+          destinations: { onFailure: 'kafka://my-topic' },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_KAFKA_DESTINATION_IS_SOURCE',
+        }),
+      )
+    })
+
+    it('refuses a destination that is not a queue, topic or bucket', () => {
+      expect(() =>
+        compileWithMskEvent({
+          destinations: {
+            onFailure: 'arn:aws:lambda:us-east-1:111111111111:function:x',
+          },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'FUNCTION_MSK_DESTINATION_TYPE_UNSUPPORTED',
+        }),
+      )
+    })
+
+    it('emits nothing when the key is absent', () => {
+      const { esm } = compileWithMskEvent({})
+      expect(esm.Properties.DestinationConfig).toBeUndefined()
+    })
+
+    it.each([
+      ['SASL/SCRAM', { saslScram512: saslScram512Arn }],
+      ['IAM authentication', {}],
+    ])('adds the %s statements to the shared role', (_name, extra) => {
+      const event = {
+        arn: 'arn:aws:kafka:us-east-1:111111111111:cluster/my-cluster/abc-123',
+        topic: 'my-topic',
+        ...extra,
+      }
+      const { statements } = compileWithMskEvent(extra)
+      expect(statements).toEqual(
+        buildMskStatements({
+          functionName: 'first',
+          functionObject: { events: [{ msk: event }] },
+        }),
+      )
+    })
+  })
 })
 
 describe('msk config validation through configSchemaHandler', () => {
@@ -655,6 +887,22 @@ describe('msk config validation through configSchemaHandler', () => {
       expect(await validationMessages({ functionResponseType })).toEqual([])
     },
   )
+
+  it.each(['arn:aws:sqs:us-east-1:111111111111:failed', 'kafka://orders-dlt'])(
+    'accepts destinations.onFailure %s',
+    async (onFailure) => {
+      expect(
+        await validationMessages({
+          provisionedPollers: { min: 1 },
+          destinations: { onFailure },
+        }),
+      ).toEqual([])
+    },
+  )
+
+  it('rejects destinations without onFailure', async () => {
+    expect(await validationMessages({ destinations: {} })).not.toEqual([])
+  })
 
   it('rejects an unknown functionResponseType', async () => {
     expect(

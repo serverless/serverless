@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import applyPerFunctionPermissions from '../../../../../../../lib/plugins/aws/package/lib/roles-per-function-permissions.js'
+import { buildMskStatements } from '../../../../../../../lib/plugins/aws/package/compile/events/msk/permissions.js'
 
 describe('applyPerFunctionPermissions - Destination Permissions', () => {
   let serverless
@@ -1459,5 +1460,67 @@ describe('applyPerFunctionPermissions - Cloud Extensions', () => {
       webFunctionName: 'myapp-dev-web',
     })
     expect(syncStateCount(statements)).toBe(0)
+  })
+})
+
+describe('applyPerFunctionPermissions - msk', () => {
+  const provider = {
+    naming: { getLogGroupName: (name) => `/aws/lambda/${name}` },
+    getLogGroupClass: () => undefined,
+  }
+  const serverless = {
+    service: {
+      provider: {},
+      getFunction: (name) => ({ name: `test-service-dev-${name}` }),
+    },
+    getProvider: () => provider,
+  }
+  const functionIamRole = {
+    Properties: {
+      ManagedPolicyArns: [],
+      AssumeRolePolicyDocument: { Statement: [] },
+    },
+  }
+
+  it('grants a dedicated role the same statements as the shared role', () => {
+    const functionObject = {
+      name: 'test-function',
+      events: [
+        {
+          msk: {
+            arn: 'arn:aws:kafka:us-east-1:111111111111:cluster/orders/abcd-s1',
+            topic: 'orders',
+            saslScram512:
+              'arn:aws:secretsmanager:us-east-1:111111111111:secret:AmazonMSK_orders-AbCdEf',
+            destinations: {
+              onFailure: 'arn:aws:sqs:us-east-1:111111111111:orders-failed',
+            },
+          },
+        },
+        {
+          msk: {
+            arn: 'arn:aws:kafka:us-east-1:111111111111:cluster/payments/ef01-s1',
+            topic: 'payments',
+          },
+        },
+      ],
+    }
+    const policyStatements = []
+    applyPerFunctionPermissions({
+      functionName: 'worker',
+      functionObject,
+      functionIamRole,
+      policyStatements,
+      serverless,
+      provider,
+    })
+    const expected = buildMskStatements({
+      functionName: 'worker',
+      functionObject,
+    })
+    expect(expected.length).toBeGreaterThan(0)
+    for (const statement of expected) {
+      expect(policyStatements).toContainEqual(statement)
+    }
   })
 })

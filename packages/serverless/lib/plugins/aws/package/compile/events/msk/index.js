@@ -2,11 +2,43 @@ import getMskClusterNameToken from './get-msk-cluster-name-token.js'
 import resolveLambdaTarget from '../../../../utils/resolve-lambda-target.js'
 import ServerlessError from '../../../../../../serverless-error.js'
 import usesDedicatedPerFunctionRole from '../../../lib/uses-dedicated-per-function-role.js'
+import { buildMskStatements } from './permissions.js'
 import _ from 'lodash'
+import { DEFAULT_EXECUTION_ROLE_LOGICAL_ID } from '../../../../lib/execution-role.js'
 import {
   compileKafkaFunctionResponseTypes,
   kafkaFunctionResponseTypeSchema,
 } from '../lib/kafka-function-response-types.js'
+import {
+  onFailureDestinationsSchema,
+  resolveOnFailureDestination,
+  assertOnFailureDestinationFits,
+} from '../lib/on-failure-destination.js'
+
+// Destination types the msk event sends failed batches to.
+const MSK_DESTINATION_TYPES = ['sqs', 'sns', 's3', 'kafka']
+
+// A function `role` that names the generated role, by logical ID,
+// `Fn::GetAtt` or a `Fn::Sub` of its ARN, still uses the shared role
+const usesGeneratedRole = (role) => {
+  if (role === DEFAULT_EXECUTION_ROLE_LOGICAL_ID) return true
+  if (!_.isPlainObject(role)) return false
+  if ('Fn::GetAtt' in role) {
+    return _.isEqual(role['Fn::GetAtt'], [
+      DEFAULT_EXECUTION_ROLE_LOGICAL_ID,
+      'Arn',
+    ])
+  }
+  if ('Fn::Sub' in role) {
+    const sub = role['Fn::Sub']
+    const [template, variables] = Array.isArray(sub) ? sub : [sub]
+    return (
+      template === `\${${DEFAULT_EXECUTION_ROLE_LOGICAL_ID}.Arn}` &&
+      _.isEmpty(variables)
+    )
+  }
+  return false
+}
 
 class AwsCompileMSKEvents {
   constructor(serverless) {
@@ -76,6 +108,7 @@ msk:
           pattern: '[a-zA-Z0-9-/*:_+=.@-]*',
         },
         functionResponseType: kafkaFunctionResponseTypeSchema,
+        destinations: onFailureDestinationsSchema,
         filterPatterns: {
           description: `Event filter patterns.
 @see https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventfiltering.html`,
@@ -125,6 +158,10 @@ provisionedPollers:
   }
 
   compileMSKEvents() {
+    // The shared role gets one set of statements for the msk events of every
+    // function that uses it, which keeps its policy small
+    const sharedRoleEvents = []
+    const sharedRoleDiscoveryClusters = []
     this.serverless.service.getAllFunctions().forEach((functionName) => {
       const functionObj = this.serverless.service.getFunction(functionName)
       const cfTemplate =
@@ -134,25 +171,6 @@ provisionedPollers:
         serverless: this.serverless,
         awsProvider: this.provider,
       })
-
-      // It is required to add the following statement in order to be able to connect to MSK cluster
-      const ec2Statement = {
-        Effect: 'Allow',
-        Action: [
-          'ec2:CreateNetworkInterface',
-          'ec2:DescribeNetworkInterfaces',
-          'ec2:DescribeVpcs',
-          'ec2:DeleteNetworkInterface',
-          'ec2:DescribeSubnets',
-          'ec2:DescribeSecurityGroups',
-        ],
-        Resource: '*',
-      }
-      const mskStatement = {
-        Effect: 'Allow',
-        Action: ['kafka:DescribeCluster', 'kafka:GetBootstrapBrokers'],
-        Resource: [],
-      }
 
       functionObj.events.forEach((event) => {
         if (event.msk) {
@@ -244,6 +262,33 @@ provisionedPollers:
               secureAccessConfigurations
           }
 
+          if (event.msk.destinations) {
+            const destination = resolveOnFailureDestination(
+              event.msk.destinations.onFailure,
+              { eventType: 'msk', functionName },
+            )
+            if (!MSK_DESTINATION_TYPES.includes(destination.type)) {
+              throw new ServerlessError(
+                `The "msk" event of function "${functionName}" sends failed batches to ${JSON.stringify(destination.arn)}, which is not an SQS queue, SNS topic, S3 bucket or Kafka topic. The msk event's destinations.onFailure takes an SQS queue, SNS topic or S3 bucket ARN, or kafka://<topic>.`,
+                'FUNCTION_MSK_DESTINATION_TYPE_UNSUPPORTED',
+              )
+            }
+            const { provisionedPollers } = event.msk
+            assertOnFailureDestinationFits(destination, {
+              eventType: 'msk',
+              functionName,
+              topics: [topic],
+              provisioned:
+                provisionedPollers != null &&
+                typeof provisionedPollers === 'object' &&
+                (provisionedPollers.min != null ||
+                  provisionedPollers.max != null),
+            })
+            mskResource.Properties.DestinationConfig = {
+              OnFailure: { Destination: destination.arn },
+            }
+          }
+
           if (filterPatterns) {
             mskResource.Properties.FilterCriteria = {
               Filters: filterPatterns.map((pattern) => ({
@@ -279,25 +324,41 @@ provisionedPollers:
             mskResource.Properties.ProvisionedPollerConfig = {}
           }
 
-          mskStatement.Resource.push(eventSourceArn)
-
           cfTemplate.Resources[mskEventLogicalId] = mskResource
         }
       })
 
-      if (
-        !skipGlobalRolePermissions &&
-        cfTemplate.Resources.IamRoleLambdaExecution
-      ) {
-        const statement =
-          cfTemplate.Resources.IamRoleLambdaExecution.Properties.Policies[0]
-            .PolicyDocument.Statement
-        if (mskStatement.Resource.length) {
-          statement.push(mskStatement)
-          statement.push(ec2Statement)
+      if (!skipGlobalRolePermissions) {
+        const mskEvents = functionObj.events.filter(
+          (event) => event && event.msk,
+        )
+        if (functionObj.role && !usesGeneratedRole(functionObj.role)) {
+          // A function with its own role keeps only the discovery and EC2
+          // grants it has always put on the shared role; its secret, topic
+          // and destination grants belong on its own role
+          sharedRoleDiscoveryClusters.push(
+            ...mskEvents.map((event) => event.msk.arn).filter(Boolean),
+          )
+        } else {
+          sharedRoleEvents.push(...mskEvents)
         }
       }
     })
+
+    const cfTemplate =
+      this.serverless.service.provider.compiledCloudFormationTemplate
+    if (
+      (sharedRoleEvents.length || sharedRoleDiscoveryClusters.length) &&
+      cfTemplate.Resources.IamRoleLambdaExecution
+    ) {
+      cfTemplate.Resources.IamRoleLambdaExecution.Properties.Policies[0].PolicyDocument.Statement.push(
+        ...buildMskStatements({
+          functionName: 'shared role',
+          functionObject: { events: sharedRoleEvents },
+          discoveryClusterArns: sharedRoleDiscoveryClusters,
+        }),
+      )
+    }
   }
 }
 
