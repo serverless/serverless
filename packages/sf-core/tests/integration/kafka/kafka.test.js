@@ -338,6 +338,14 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
       const { FailedBatchesBucketName } = await stackOutputs(serviceStackName)
       if (FailedBatchesBucketName) await emptyBucket(FailedBatchesBucketName)
       await run(['remove'], {}, { expectError: true })
+      // The mappings run until CloudFormation deletes them, after the bucket
+      // was emptied, so a late failed batch can leave the bucket non-empty.
+      // By now the mappings are gone: empty the bucket again and retry once.
+      if (FailedBatchesBucketName && (await stackExists(serviceStackName))) {
+        await waitForStableStack(serviceStackName)
+        await emptyBucket(FailedBatchesBucketName)
+        await run(['remove'], {}, { expectError: true })
+      }
       if (await stackExists(serviceStackName)) {
         throw new Error('the stack still exists')
       }
