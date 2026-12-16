@@ -104,7 +104,13 @@ The previous deployment failed with rollback disabled, so the stack accepts only
 
 A deploy in `standard` mode onto that stack stops too, whatever its `disableRollback` setting, and prints the same advice. Only the CloudFormation message above it differs: with `disableRollback: true`, CloudFormation asks for a request with `DeploymentConfig` mode `EXPRESS`. To switch a stack in that state back to `standard` mode, first complete one express-mode deploy with rollback off.
 
-When the first deploy of a stack fails with rollback on, CloudFormation rolls the stack back to `ROLLBACK_COMPLETE`, a state that accepts no updates. In express mode, the next `serverless deploy` deletes that stack and creates it again, also while the rollback is still in progress.
+When the first deploy of a stack fails with rollback on, CloudFormation rolls the stack back to `ROLLBACK_COMPLETE`, a state that accepts no updates. In standard mode, CloudFormation then deletes the stack on its own. In express mode, the stack stays, and the next `serverless deploy` stops with:
+
+```text
+The AWS CloudFormation stack "my-service-dev" is in the 'ROLLBACK_COMPLETE' state: its first deployment failed with rollback on, so CloudFormation accepts no updates to it. Run "serverless remove", then deploy again.
+```
+
+Run `serverless remove`, which CloudFormation accepts also while the rollback is still in progress (`ROLLBACK_IN_PROGRESS`), then deploy again.
 
 ### Deployment bucket settings
 

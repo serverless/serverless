@@ -45,23 +45,22 @@ const buildCtx = ({ status, express }) => {
 
 describe('createStack with a stack whose first deployment rolled back', () => {
   it.each(['ROLLBACK_COMPLETE', 'ROLLBACK_IN_PROGRESS'])(
-    'deletes the stack in %s and creates it again in Express mode',
+    'stops on a stack in %s in Express mode and points to serverless remove',
     async (status) => {
       const ctx = buildCtx({ status, express: true })
 
-      await ctx.createStack()
+      const error = await ctx.createStack().catch((e) => e)
 
-      expect(ctx.requests[1]).toEqual([
-        'CloudFormation',
-        'deleteStack',
-        { StackName: stackId, DeploymentConfig: { Mode: 'EXPRESS' } },
-        { sdkVersion: 3 },
-      ])
-      expect(ctx.monitorStack).toHaveBeenCalledWith('delete', {
-        StackId: stackId,
-      })
-      expect(ctx.createLater).toBe(true)
-      expect(ctx.stackStatus).toBeUndefined()
+      expect(error.code).toBe('AWS_CLOUDFORMATION_ROLLED_BACK_FIRST_DEPLOYMENT')
+      expect(error.message).toBe(
+        `The AWS CloudFormation stack "shop-dev" is in the '${status}' state: ` +
+          'its first deployment failed with rollback on, ' +
+          'so CloudFormation accepts no updates to it. ' +
+          'Run "serverless remove", then deploy again.',
+      )
+      expect(ctx.requests).toHaveLength(1)
+      expect(ctx.monitorStack).not.toHaveBeenCalled()
+      expect(ctx.createLater).toBeUndefined()
     },
   )
 

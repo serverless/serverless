@@ -3,8 +3,10 @@ import isChangeSetWithoutChanges from '../../utils/is-change-set-without-changes
 import { log, progress } from '@serverless/util'
 
 const inactiveStateNames = new Set(['REVIEW_IN_PROGRESS'])
-// States of a stack whose first deployment failed and rolled back; in Express
-// mode the deploy replaces such a stack (see replaceRolledBackStack)
+// States of a stack whose first deployment failed with rollback on.
+// CloudFormation accepts no update there. Standard mode avoids them with
+// OnFailure: DELETE, which Express mode does not accept, so in Express mode the
+// deploy stops and points to `serverless remove`
 const rolledBackFirstDeploymentStates = new Set([
   'ROLLBACK_IN_PROGRESS',
   'ROLLBACK_COMPLETE',
@@ -84,39 +86,6 @@ export default {
     await this.monitorStack('create', monitorCfData)
   },
 
-  /**
-   * A first deployment that failed with rollback enabled leaves the stack in
-   * ROLLBACK_IN_PROGRESS and then ROLLBACK_COMPLETE, where CloudFormation
-   * accepts no update. Standard mode avoids those states with
-   * OnFailure: DELETE, which Express mode does not accept, so in Express mode
-   * the deploy deletes the stack, which never completed a deployment, and
-   * creates it again. CloudFormation accepts the delete while the rollback is
-   * still in progress.
-   */
-  async replaceRolledBackStack(stackId) {
-    log.info(
-      'Deleting the stack left by a failed first deployment, to create it again',
-    )
-    await this.provider.request(
-      'CloudFormation',
-      'deleteStack',
-      {
-        StackName: stackId,
-        DeploymentConfig: { Mode: 'EXPRESS' },
-        ...(this.provider.getCustomDeploymentRole()
-          ? { RoleARN: this.provider.getCustomDeploymentRole() }
-          : {}),
-      },
-      { sdkVersion: 3 },
-    )
-    await this.monitorStack('delete', { StackId: stackId })
-    this.stackStatus = undefined
-    this.stackLastUpdatedTime = undefined
-    if (!this.provider.isLegacyDeploymentBucketEnabled) {
-      this.createLater = true
-    }
-  },
-
   async createStack() {
     const stackName = this.provider.naming.getStackName()
     if (
@@ -178,7 +147,15 @@ export default {
               rolledBackFirstDeploymentStates.has(stackStatus) &&
               this.provider.isExpressDeployment()
             ) {
-              return this.replaceRolledBackStack(data.Stacks[0].StackId)
+              throw new ServerlessError(
+                [
+                  `The AWS CloudFormation stack "${stackName}" is in the '${stackStatus}' state: `,
+                  'its first deployment failed with rollback on, ',
+                  'so CloudFormation accepts no updates to it. ',
+                  'Run "serverless remove", then deploy again.',
+                ].join(''),
+                'AWS_CLOUDFORMATION_ROLLED_BACK_FIRST_DEPLOYMENT',
+              )
             }
             return Promise.resolve('alreadyCreated')
           }),
