@@ -1330,6 +1330,14 @@ describe('AwsCompileKafkaEvents', () => {
         { onFailure: { type: 'sqs' } },
         'The "kafka" event of function "worker" sets destinations without an onFailure destination. Set destinations.onFailure to an SQS queue, SNS topic or S3 bucket ARN.',
       ],
+      [
+        { onFailure: { arn: 'kafka://failed-records', type: 's3' } },
+        'The "kafka" event of function "worker" sets destinations.onFailure.arn to "kafka://failed-records". Write a Kafka topic destination as the string "kafka://<topic>"; the object form with arn and type takes ARNs only.',
+      ],
+      [
+        { onFailure: { arn: 'kafka://failed-records' } },
+        'The "kafka" event of function "worker" sets destinations.onFailure.arn to "kafka://failed-records". Write a Kafka topic destination as the string "kafka://<topic>"; the object form with arn and type takes ARNs only.',
+      ],
     ])('explains a malformed destinations %j', (destinations, message) => {
       expect(() =>
         compile({ events: [{ kafka: { ...baseKafkaEvent, destinations } }] }),

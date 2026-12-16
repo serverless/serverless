@@ -954,26 +954,29 @@ describe('AwsCompileStreamEvents', () => {
       })
     })
 
-    it('should refuse a Kafka topic onFailure destination', () => {
-      awsCompileStreamEvents.serverless.service.functions = {
-        first: {
-          events: [
-            {
-              stream: {
-                arn: 'arn:aws:kinesis:region:account:stream/foo',
-                destinations: { onFailure: 'kafka://failed-batches' },
+    it.each(['kafka://failed-batches', 'kafka://x'])(
+      'should refuse the Kafka topic onFailure destination %s',
+      (onFailure) => {
+        awsCompileStreamEvents.serverless.service.functions = {
+          first: {
+            events: [
+              {
+                stream: {
+                  arn: 'arn:aws:kinesis:region:account:stream/foo',
+                  destinations: { onFailure },
+                },
               },
-            },
-          ],
-        },
-      }
+            ],
+          },
+        }
 
-      expect(() => awsCompileStreamEvents.compileStreamEvents()).toThrow(
-        expect.objectContaining({
-          code: 'EVENT_ON_FAILURE_DESTINATION_UNSUPPORTED',
-        }),
-      )
-    })
+        expect(() => awsCompileStreamEvents.compileStreamEvents()).toThrow(
+          expect.objectContaining({
+            code: 'EVENT_ON_FAILURE_DESTINATION_UNSUPPORTED',
+          }),
+        )
+      },
+    )
 
     it('should support filterPatterns property', () => {
       awsCompileStreamEvents.serverless.service.functions = {

@@ -601,6 +601,10 @@ This happens when the `kafka://` destination names the event's own `topic` (erro
 
 This happens when the topic name after `kafka://` is shorter than 4 characters, longer than 249, starts with `.` or contains another character (error code `EVENT_ON_FAILURE_DESTINATION_INVALID`). Correct the topic name.
 
+### `The "kafka" event of function "..." sets destinations.onFailure.arn to "kafka://...". Write a Kafka topic destination as the string "kafka://<topic>"; the object form with arn and type takes ARNs only.`
+
+This happens when a `kafka://` topic is written in the object form, `onFailure: { arn: kafka://..., type: ... }` (error code `EVENT_ON_FAILURE_DESTINATION_INVALID`). Write it as the plain string `onFailure: kafka://<topic>`.
+
 ### The deploy stops with a Lambda error that names `s3:PutObject` although the role allows it
 
 This happens when the S3 destination bucket is encrypted with a customer managed KMS key and the execution role lacks `kms:GenerateDataKey` on that key. Add the permission in `provider.iam.role.statements` (see [Send failed records to an S3 bucket](#send-failed-records-to-an-s3-bucket)).
