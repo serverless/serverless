@@ -147,7 +147,7 @@ build:
       - '@aws-sdk/*'
 ```
 
-Don't set this entry when a web app leaves a client out of its bundle (`packages: external`, or an `external` entry that matches the client): that web app needs the installed copy, and without it every request gets HTTP `502` with `Runtime.ImportCodeError` ([Requests return `502` after a successful deploy](#requests-return-502-after-a-successful-deploy)). The entry also applies to the functions of the service, which then load the AWS SDK that their Node.js runtime provides.
+Don't set this entry when a web app leaves a client out of its bundle (`packages: external`, or an `external` entry that matches the client): that web app needs the installed copy, and without it every request gets HTTP `502` with `Runtime.ImportCodeError` ([Requests return `502` after a successful deploy](#requests-return-502-after-a-successful-deploy)). The entry also applies to the functions of the service, which then load the AWS SDK that their Node.js runtime provides. That version can be older than the one your `package.json` declares; when a function needs the declared version of a client, keep that client installed with a negation (`'!@aws-sdk/client-dynamodb'`).
 
 ### JavaScript without bundling
 
