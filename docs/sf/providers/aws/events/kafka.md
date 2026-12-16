@@ -459,6 +459,28 @@ provider:
 
 Lambda checks that the role can list the bucket and write to it, including the use of the key, when it creates the event source mapping. Without `kms:GenerateDataKey`, the deploy stops with a Lambda error that names `s3:PutObject`. If the permission is removed after the deploy, Lambda drops the record of each failed batch; see [Event source mapping metrics](https://docs.aws.amazon.com/lambda/latest/dg/monitoring-metrics-types.html#event-source-mapping-metrics) for the error metrics that count failed deliveries.
 
+An S3 bucket ARN doesn't name the account that owns the bucket, and bucket names are global. If a bucket named by ARN is deleted, another AWS account can create a bucket with the same name, and the records go there. To keep the records in your account, add a statement that denies writing to the bucket unless your account owns it, in the same place as the KMS permission above:
+
+```yaml
+provider:
+  name: aws
+  iam:
+    role:
+      statements:
+        - Effect: Deny
+          Action:
+            - s3:PutObject
+            - s3:ListBucket
+          Resource:
+            - arn:aws:s3:::my-failed-records
+            - arn:aws:s3:::my-failed-records/*
+          Condition:
+            StringNotEquals:
+              s3:ResourceAccount: '123456789012'
+```
+
+With this statement, a deploy against a bucket in another account stops with a Lambda error that the role can't call `ListBucket`. A bucket defined in the same `serverless.yml` stays in your account as long as the stack keeps it.
+
 ### Send failed records to a Kafka topic
 
 To send failed records to a topic in the same cluster, set the `kafka` event's `destinations.onFailure` to `kafka://` followed by the topic name. The event must use [provisioned mode](#provisioned-mode):
