@@ -4365,17 +4365,6 @@ class Esbuild {
     const packageJson = await this._readPackageJson()
     const buildProperties = await this._buildProperties()
 
-    if (Object.keys(await this.webApps()).length > 0) {
-      const webAppExternals = await this._externals(runtime, { webApp: true })
-      external = [...new Set([...external, ...webAppExternals.external])]
-      const declared = Object.keys(packageJson.dependencies ?? {})
-      const webAppLoadsInstalledPackages =
-        buildProperties.packages === 'external' ||
-        buildProperties.bundle === false ||
-        declared.some((name) => webAppExternals.external.includes(name))
-      if (webAppLoadsInstalledPackages) exclude = webAppExternals.exclude
-    }
-
     let composePackageJson = {}
 
     if (this.serverless.compose?.isWithinCompose) {
@@ -4394,6 +4383,22 @@ class Esbuild {
             'This may cause issues if your service relies on dependencies defined at the compose level.',
         )
       }
+    }
+
+    if (Object.keys(await this.webApps()).length > 0) {
+      const webAppExternals = await this._externals(runtime, { webApp: true })
+      external = [...new Set([...external, ...webAppExternals.external])]
+      // A Compose-root dependency the build leaves external is installed
+      // too, so it counts as well.
+      const declared = [
+        ...Object.keys(packageJson.dependencies ?? {}),
+        ...Object.keys(composePackageJson.dependencies ?? {}),
+      ]
+      const webAppLoadsInstalledPackages =
+        buildProperties.packages === 'external' ||
+        buildProperties.bundle === false ||
+        declared.some((name) => webAppExternals.external.includes(name))
+      if (webAppLoadsInstalledPackages) exclude = webAppExternals.exclude
     }
 
     const packageJsonNoDevDeps = {

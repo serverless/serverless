@@ -120,6 +120,33 @@ describe('esbuild _preparePackageJson', () => {
     expect(spawnMock).toHaveBeenCalledTimes(1)
   })
 
+  test('web app with a compose-root package left external keeps the service SDK client', async () => {
+    // The wrapper comes from the compose root and stays out of the bundle, so
+    // it can load the SDK client the service declares; the client stays.
+    const composeRoot = makeDir({
+      'serverless-compose.yml': 'services:\n  my-service:\n    path: service\n',
+      'package.json': JSON.stringify({
+        dependencies: { 'sdk-wrapper': '^1.0.0' },
+      }),
+      'service/package.json': JSON.stringify({
+        dependencies: { '@aws-sdk/client-sts': '^3.0.0' },
+      }),
+    })
+    const serviceDir = path.join(composeRoot, 'service')
+    const plugin = makePlugin(serviceDir, {
+      esbuild: { external: ['sdk-wrapper'] },
+      isWithinCompose: true,
+    })
+    plugin._webApps = { api: { entry: 'src/server.ts' } }
+
+    await plugin._preparePackageJson()
+
+    expect(readBuildPackageJson(serviceDir).dependencies).toEqual({
+      '@aws-sdk/client-sts': '^3.0.0',
+      'sdk-wrapper': '^1.0.0',
+    })
+  })
+
   test('compose service with its own dependencies keeps exactly those with packages: "external" — the compose root is not merged in', async () => {
     const composeRoot = makeDir({
       'serverless-compose.yml': 'services:\n  my-service:\n    path: service\n',
