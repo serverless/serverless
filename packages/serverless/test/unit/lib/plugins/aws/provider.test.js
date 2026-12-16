@@ -222,6 +222,27 @@ describe('AwsProvider', () => {
     })
   })
 
+  describe('#getDeploymentConfigRequestOptions()', () => {
+    afterEach(() => {
+      delete mockAwsRequest.usesV3
+    })
+
+    it('sends the call to AWS endpoints when the other calls use AWS SDK v2', () => {
+      mockAwsRequest.usesV3 = false
+      expect(awsProvider.getDeploymentConfigRequestOptions()).toEqual({
+        sdkVersion: 3,
+        ignoreConfiguredEndpointUrls: true,
+      })
+    })
+
+    it('follows the endpoint settings when every call uses AWS SDK v3', () => {
+      mockAwsRequest.usesV3 = true
+      expect(awsProvider.getDeploymentConfigRequestOptions()).toEqual({
+        sdkVersion: 3,
+      })
+    })
+  })
+
   describe('#getCredentials()', () => {
     // Note: getCredentials uses `resolveCredentials` which is complex and uses the chain.
     // In unit tests, we often Mock `resolveCredentials` or the properties it relies on.

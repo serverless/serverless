@@ -2,7 +2,7 @@
  * Express mode (`provider.deploymentMode: express`): what each stack operation sends.
  */
 
-import { afterAll, afterEach, describe, it, expect } from '@jest/globals'
+import { describe, it, expect } from '@jest/globals'
 
 const { default: AwsProvider } =
   await import('../../../../../../lib/plugins/aws/provider.js')
@@ -46,17 +46,6 @@ const buildProvider = (providerConfig) =>
     { stage: 'dev', region: 'us-east-1' },
   )
 
-// SLS_AWS_SDK=3 moves every call to AWS SDK v3 and the configured endpoint;
-// each test starts without it
-const savedSdkSetting = process.env.SLS_AWS_SDK
-delete process.env.SLS_AWS_SDK
-afterEach(() => {
-  delete process.env.SLS_AWS_SDK
-})
-afterAll(() => {
-  if (savedSdkSetting !== undefined) process.env.SLS_AWS_SDK = savedSdkSetting
-})
-
 // Express stack calls without SLS_AWS_SDK=3
 const EXPRESS_REQUEST_OPTIONS = {
   sdkVersion: 3,
@@ -65,6 +54,8 @@ const EXPRESS_REQUEST_OPTIONS = {
 
 const buildPlugin = (providerConfig = {}) => {
   const provider = buildProvider(providerConfig)
+  // Without SLS_AWS_SDK=3, whatever the environment running the tests sets
+  provider.isAwsSdkV3Default = () => false
   const requests = []
   provider.request = async (...args) => {
     requests.push(args)
@@ -183,8 +174,8 @@ describe('stack parameters in Express mode', () => {
   })
 
   it('send the stack calls to the configured endpoint with SLS_AWS_SDK=3', () => {
-    process.env.SLS_AWS_SDK = '3'
     const plugin = buildPlugin({ deploymentMode: 'express' })
+    plugin.provider.isAwsSdkV3Default = () => true
     expect(plugin.provider.getStackRequestOptions()).toEqual({ sdkVersion: 3 })
   })
 

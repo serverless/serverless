@@ -3827,9 +3827,18 @@ destinations:
    * reach the same endpoints.
    */
   getDeploymentConfigRequestOptions() {
-    return String(process.env.SLS_AWS_SDK || '').toLowerCase() === '3'
+    return this.isAwsSdkV3Default()
       ? { sdkVersion: 3 }
       : { sdkVersion: 3, ignoreConfiguredEndpointUrls: true }
+  }
+
+  /**
+   * Whether every provider.request call goes through AWS SDK v3
+   * (SLS_AWS_SDK=3), as the request module read it when it loaded, so the
+   * calls that pick SDK v3 themselves follow the same setting.
+   */
+  isAwsSdkV3Default() {
+    return awsRequest.usesV3 === true
   }
 
   /**
