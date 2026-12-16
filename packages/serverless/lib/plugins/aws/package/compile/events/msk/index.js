@@ -3,6 +3,10 @@ import resolveLambdaTarget from '../../../../utils/resolve-lambda-target.js'
 import ServerlessError from '../../../../../../serverless-error.js'
 import usesDedicatedPerFunctionRole from '../../../lib/uses-dedicated-per-function-role.js'
 import _ from 'lodash'
+import {
+  compileKafkaFunctionResponseTypes,
+  kafkaFunctionResponseTypeSchema,
+} from '../lib/kafka-function-response-types.js'
 
 class AwsCompileMSKEvents {
   constructor(serverless) {
@@ -71,12 +75,7 @@ msk:
           maxLength: 200,
           pattern: '[a-zA-Z0-9-/*:_+=.@-]*',
         },
-        functionResponseType: {
-          description: `Enable partial batch failure reporting: the function returns the topic-partition and offset of each record that failed, and Lambda retries only those.
-@see https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html
-@example 'ReportBatchItemFailures'`,
-          enum: ['ReportBatchItemFailures'],
-        },
+        functionResponseType: kafkaFunctionResponseTypeSchema,
         filterPatterns: {
           description: `Event filter patterns.
 @see https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventfiltering.html`,
@@ -224,10 +223,14 @@ provisionedPollers:
             mskResource.Properties.Enabled = enabled
           }
 
-          if (event.msk.functionResponseType != null) {
-            mskResource.Properties.FunctionResponseTypes = [
-              event.msk.functionResponseType,
-            ]
+          const functionResponseTypes = compileKafkaFunctionResponseTypes({
+            eventType: 'msk',
+            functionName,
+            functionResponseType: event.msk.functionResponseType,
+            provisionedPollers: event.msk.provisionedPollers,
+          })
+          if (functionResponseTypes) {
+            mskResource.Properties.FunctionResponseTypes = functionResponseTypes
           }
 
           if (saslScram512 != null) {

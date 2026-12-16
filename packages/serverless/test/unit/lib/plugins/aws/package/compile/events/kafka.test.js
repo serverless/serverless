@@ -764,13 +764,55 @@ describe('AwsCompileKafkaEvents', () => {
       )
     }
 
-    it('maps functionResponseType to FunctionResponseTypes', () => {
+    it('maps functionResponseType to FunctionResponseTypes in provisioned mode', () => {
       const esm = compileWithKafkaEvent({
         functionResponseType: 'ReportBatchItemFailures',
+        provisionedPollers: { min: 1 },
       })
       expect(esm.Properties.FunctionResponseTypes).toEqual([
         'ReportBatchItemFailures',
       ])
+    })
+
+    it('accepts provisionedPollers with only max', () => {
+      const esm = compileWithKafkaEvent({
+        functionResponseType: 'ReportBatchItemFailures',
+        provisionedPollers: { max: 10 },
+      })
+      expect(esm.Properties.FunctionResponseTypes).toEqual([
+        'ReportBatchItemFailures',
+      ])
+    })
+
+    it.each([
+      ['unset', {}],
+      ['false', { provisionedPollers: false }],
+    ])(
+      'rejects functionResponseType when provisionedPollers is %s',
+      (_label, extra) => {
+        expect(() =>
+          compileWithKafkaEvent({
+            functionResponseType: 'ReportBatchItemFailures',
+            ...extra,
+          }),
+        ).toThrow(
+          'The "kafka" event of function "first" sets functionResponseType "ReportBatchItemFailures" without provisionedPollers.',
+        )
+      },
+    )
+
+    it('compiles false to an empty list, which turns the setting off', () => {
+      const esm = compileWithKafkaEvent({ functionResponseType: false })
+      expect(esm.Properties.FunctionResponseTypes).toEqual([])
+    })
+
+    it('compiles false next to provisionedPollers: false', () => {
+      const esm = compileWithKafkaEvent({
+        functionResponseType: false,
+        provisionedPollers: false,
+      })
+      expect(esm.Properties.FunctionResponseTypes).toEqual([])
+      expect(esm.Properties.ProvisionedPollerConfig).toEqual({})
     })
 
     it('emits nothing when the key is absent', () => {
@@ -1283,11 +1325,17 @@ describe('kafka config validation through configSchemaHandler', () => {
     ).toEqual([])
   })
 
-  it('names the allowed value for an unknown functionResponseType', async () => {
+  it('accepts functionResponseType false', async () => {
+    expect(await validationMessages({ functionResponseType: false })).toEqual(
+      [],
+    )
+  })
+
+  it('rejects an unknown functionResponseType', async () => {
     expect(
       await validationMessages({ functionResponseType: 'ReportAll' }),
     ).toEqual([
-      "at 'functions.worker.events.0.kafka.functionResponseType': must be equal to one of the allowed values [ReportBatchItemFailures]",
+      "at 'functions.worker.events.0.kafka.functionResponseType': must be equal to one of the allowed values",
     ])
   })
 

@@ -1,4 +1,15 @@
-import { jest, describe, beforeEach, it, expect } from '@jest/globals'
+import {
+  jest,
+  describe,
+  beforeEach,
+  beforeAll,
+  afterAll,
+  it,
+  expect,
+} from '@jest/globals'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
 
 // Mock @serverless/util
 jest.unstable_mockModule('@serverless/util', () => ({
@@ -494,13 +505,55 @@ describe('AwsCompileMSKEvents', () => {
       )
     }
 
-    it('maps functionResponseType to FunctionResponseTypes', () => {
+    it('maps functionResponseType to FunctionResponseTypes in provisioned mode', () => {
       const esm = compileWithMskEvent({
         functionResponseType: 'ReportBatchItemFailures',
+        provisionedPollers: { min: 1 },
       })
       expect(esm.Properties.FunctionResponseTypes).toEqual([
         'ReportBatchItemFailures',
       ])
+    })
+
+    it('accepts provisionedPollers with only max', () => {
+      const esm = compileWithMskEvent({
+        functionResponseType: 'ReportBatchItemFailures',
+        provisionedPollers: { max: 10 },
+      })
+      expect(esm.Properties.FunctionResponseTypes).toEqual([
+        'ReportBatchItemFailures',
+      ])
+    })
+
+    it.each([
+      ['unset', {}],
+      ['false', { provisionedPollers: false }],
+    ])(
+      'rejects functionResponseType when provisionedPollers is %s',
+      (_label, extra) => {
+        expect(() =>
+          compileWithMskEvent({
+            functionResponseType: 'ReportBatchItemFailures',
+            ...extra,
+          }),
+        ).toThrow(
+          'The "msk" event of function "first" sets functionResponseType "ReportBatchItemFailures" without provisionedPollers.',
+        )
+      },
+    )
+
+    it('compiles false to an empty list, which turns the setting off', () => {
+      const esm = compileWithMskEvent({ functionResponseType: false })
+      expect(esm.Properties.FunctionResponseTypes).toEqual([])
+    })
+
+    it('compiles false next to provisionedPollers: false', () => {
+      const esm = compileWithMskEvent({
+        functionResponseType: false,
+        provisionedPollers: false,
+      })
+      expect(esm.Properties.FunctionResponseTypes).toEqual([])
+      expect(esm.Properties.ProvisionedPollerConfig).toEqual({})
     })
 
     it('emits nothing when the key is absent', () => {
@@ -521,5 +574,93 @@ describe('AwsCompileMSKEvents', () => {
         MaximumPollers: 100,
       })
     })
+  })
+})
+
+describe('msk config validation through configSchemaHandler', () => {
+  // The first validation compiles the whole config schema into an empty cache
+  // directory, which can take longer than Jest's 5 s default on slower runners.
+  jest.setTimeout(30_000)
+
+  let schemaCacheDir
+  let previousSchemaCacheBaseDir
+
+  beforeAll(() => {
+    schemaCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sls-schema-cache-'))
+    previousSchemaCacheBaseDir = process.env.SLS_SCHEMA_CACHE_BASE_DIR
+    process.env.SLS_SCHEMA_CACHE_BASE_DIR = schemaCacheDir
+  })
+
+  afterAll(() => {
+    if (previousSchemaCacheBaseDir === undefined) {
+      delete process.env.SLS_SCHEMA_CACHE_BASE_DIR
+    } else {
+      process.env.SLS_SCHEMA_CACHE_BASE_DIR = previousSchemaCacheBaseDir
+    }
+    fs.rmSync(schemaCacheDir, { recursive: true, force: true })
+  })
+
+  // The messages the handler reports; [] when the config is valid.
+  const validationMessages = async (extra) => {
+    const configurationInput = {
+      service: 'orders',
+      configValidationMode: 'error',
+      provider: { name: 'aws', region: 'us-east-1' },
+      functions: {
+        worker: {
+          handler: 'index.handler',
+          events: [
+            {
+              msk: {
+                arn: 'arn:aws:kafka:us-east-1:111111111111:cluster/my-cluster/abc-123',
+                topic: 'orders',
+                ...extra,
+              },
+            },
+          ],
+        },
+      },
+    }
+    const serverless = new Serverless({
+      commands: [],
+      options: {},
+      servicePath: process.cwd(),
+      serviceConfigFileName: 'serverless.yml',
+      service: configurationInput,
+    })
+    serverless.credentialProviders = { aws: { getCredentials: jest.fn() } }
+    serverless.service.loadServiceFileParam()
+    serverless.setProvider(
+      'aws',
+      new AwsProvider(serverless, { stage: 'dev', region: 'us-east-1' }),
+    )
+    new AwsCompileMSKEvents(serverless)
+    const handleErrorMessages = jest.spyOn(
+      serverless.configSchemaHandler,
+      'handleErrorMessages',
+    )
+    try {
+      await serverless.configSchemaHandler.validateConfig(configurationInput)
+    } catch (error) {
+      if (error.code !== 'INVALID_NON_SCHEMA_COMPLIANT_CONFIGURATION') {
+        throw error
+      }
+    }
+    return handleErrorMessages.mock.calls.flatMap(([messages]) => messages)
+  }
+
+  it.each(['ReportBatchItemFailures', false])(
+    'accepts functionResponseType %s',
+    async (functionResponseType) => {
+      expect(await validationMessages({ functionResponseType })).toEqual([])
+    },
+  )
+
+  it('rejects an unknown functionResponseType', async () => {
+    expect(
+      await validationMessages({ functionResponseType: 'ReportAll' }),
+    ).toEqual([
+      "at 'functions.worker.events.0.msk.functionResponseType': must be equal to one of the allowed values",
+    ])
   })
 })
