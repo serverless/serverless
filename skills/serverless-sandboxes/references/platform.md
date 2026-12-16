@@ -183,36 +183,89 @@ important consequence: **anything baked in at build time (via `ready` /
 `validate`, or written into the filesystem during the build) is shared by
 every instance of that version.** Don't generate per-instance secrets,
 session tokens, or identifiers during the build — they'd be identical across
-every instance. Generate them in the `run` hook instead, once you have that
-instance's `runHookPayload`.
+every instance. Create them after the instance starts, once you have that
+instance's `runHookPayload`, in an image whose runtime gives different
+random values per instance (next section).
 
 ### Snapshot uniqueness
 
-Because every instance boots from the same snapshot, anything your code
-generates while the image builds — UUIDs, PRNG seeds, tokens, fetched
-secrets — is baked into that snapshot and comes out **identical across every
-instance**, including instances resumed later from the same snapshot. Fix it
-in one of these ways, in order of preference:
+The snapshot is of the running application, so it includes the state of the
+random number generators inside the process. The kernel's generator is fresh
+in each instance. Two things follow.
 
-1. Generate the value at first use instead of at build time.
-2. Generate it in the `run` hook — the one point that's guaranteed to run
-   per-instance.
-3. If you must read randomness elsewhere, read it per-call from a CSPRNG
-   rather than seeding state once. In Node, use `crypto.randomUUID()` or
-   `crypto.randomBytes()` — never a `Math.random()`-seeded generator.
+**A value created before the snapshot is identical in every instance** —
+UUIDs, seeds, tokens, fetched secrets, whether created at startup or in
+`ready` / `validate`. Create per-instance values after the instance starts:
+in the `run` hook or while handling a request.
 
-AWS documents the kernel RNG as reseeded across snapshot resume, so per-call
-reads (e.g. `/dev/urandom`, `crypto.randomBytes`) stay safe. But userspace
-libraries don't automatically benefit from that reseeding unless they also
-re-read from the kernel per call — only AWS's own default base
-(`public.ecr.aws/lambda/microvms:al2023-minimal`) ships an OpenSSL build that
-auto-reseeds on resume; other base images may not. For safe CSPRNGs in other
-languages, see
-[AWS's MicroVMs image docs](https://docs.aws.amazon.com/lambda/latest/dg/microvms-images.html).
+**Whether a value created after the start differs per instance depends on
+the base image.** Default to the AWS base image with Node.js from its
+packages:
+
+```dockerfile
+FROM public.ecr.aws/lambda/microvms:al2023-minimal
+RUN microdnf install -y nodejs24 && microdnf clean all
+WORKDIR /app
+COPY server.mjs .
+EXPOSE 8080
+CMD ["node", "server.mjs"]
+```
+
+| Source                                                                                         | AWS base image + `nodejs24` package | Node.js that bundles OpenSSL (official `node` images such as `node:24-slim` / `node:24-alpine`, nodejs.org downloads) |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `crypto.randomUUID()`, `crypto.randomBytes()`, `crypto.getRandomValues()`, generated key pairs | Differ per instance                 | Same values in instances started from the same build, also in the `run` hook                                          |
+| `crypto.randomUUID()` when the code already called it before the snapshot                      | Repeats                             | Repeats                                                                                                               |
+| `Math.random()`                                                                                | Repeats                             | Repeats                                                                                                               |
+| Kernel reads: `/proc/sys/kernel/random/uuid`, `/dev/urandom`                                   | Differ per instance                 | Differ per instance                                                                                                   |
+
+- With a Node.js that bundles OpenSSL, the values repeat while the image
+  version is less than about an hour old, and every deploy that builds a new
+  image version starts that period again. Don't treat waiting as a remedy:
+  switch the base image.
+- `node -p "process.config.variables.node_shared_openssl"` prints `true` for
+  a build that uses the image's OpenSSL (the `nodejs24` package on the AWS
+  base image) and `false` for one that bundles its own.
+- `crypto.randomUUID()` keeps a cache once called. Call it for the first time
+  after the instance starts, or pass `{ disableEntropyCache: true }`.
+- Never use `Math.random()` for IDs, tokens or secrets.
+- Python: `secrets`, `uuid.uuid4()` and `os.urandom()` differ per instance;
+  the `random` module repeats.
+- Other runtimes: follow
+  [AWS's Working with snapshots page](https://docs.aws.amazon.com/lambda/latest/dg/microvms-images-snapshots.html)
+  and run the check below.
+
+When the sandbox must build on another base image, either read IDs from the
+kernel — dependencies and key generation still use the in-process generator:
+
+```javascript
+import { readFileSync } from 'node:fs'
+
+// A version 4 UUID from the kernel generator, fresh in every instance
+const id = readFileSync('/proc/sys/kernel/random/uuid', 'utf8').trim()
+```
+
+— or start the application process in the `run` hook from a small hook
+server, so its generators are seeded in the instance; every launch then takes
+the application's start-up time.
+
+**Check on a deployed sandbox**, right after a deploy that built a new image
+version (later, `crypto` values differ on any base image, while values
+created before the snapshot and `Math.random()` still repeat; `dev` starts a
+fresh container per launch, so run-time values never repeat there, though a
+value written into the image during the build does). Launch three instances and
+compare a random value from each. Lambda builds each image version once per
+Graviton chip generation, and each build has its own snapshot, so two
+instances can differ only because they started from different builds. With
+three, at least two start from the same build:
+
+```bash
+for i in 1 2 3; do serverless invoke --sandbox <name>; done
+```
 
 Container base images:
 
-- Default: `public.ecr.aws/lambda/microvms:al2023-minimal`.
+- Default for a `Dockerfile`'s `FROM`: `public.ecr.aws/lambda/microvms:al2023-minimal`,
+  with the runtime installed from its packages (`microdnf install -y nodejs24`).
 - AWS-managed alternative: `arn:aws:lambda:<region>:aws:microvm-image:al2023-1`.
 
 Managed base-image versions are deprecated and eventually expire, after which
