@@ -454,7 +454,7 @@ Some permissions depend on resources the Framework can't inspect, such as a cust
 - **Default role:** `provider.iam.role.statements`.
 - **Per-function role** (`provider.iam.role.mode: perFunction`, or a function that sets `iam.role.statements` or `iam.role.managedPolicies`): the function's `iam.role.statements`. Provider statements also reach the role when the function inherits them: in `perFunction` mode unless it sets `iam.inheritStatements: false`, and in `shared` mode only when inheritance is turned on, as with `iam.inheritStatements: true`.
 - **Existing role** (`provider.iam.role` as an ARN, `provider.role`, or the function's `role`): that role. The Framework doesn't change it.
-- **`serverless-iam-roles-per-function` plugin installed:** the plugin builds function roles from `functions.<name>.iamRoleStatements`, so add function statements there.
+- **`serverless-iam-roles-per-function` plugin installed:** the plugin builds the role of each function that sets `iamRoleStatements` from those statements, and the other functions use the default role. Add the statement to the function's `iamRoleStatements`, and set `iamRoleStatementsInherit: true` there to keep the provider statements on that role. The plugin adds its own event permissions, which can differ from the Framework's: add any it leaves out, such as the S3 permissions of a failure destination, to `iamRoleStatements` as well.
 
 The Framework reads either a built-in key or its legacy counterpart, not both: `provider.iam.role.statements` replaces `provider.iamRoleStatements`, and a function's `iam.role.statements` replaces its `iamRoleStatements`. Before adding a statement to a built-in key, move the statements under the legacy key to it, so they stay on the role.
 
