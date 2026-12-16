@@ -217,7 +217,7 @@ destinations:
 
 Lambda writes one JSON object to the bucket for each discarded batch. The object holds the metadata an SQS queue or SNS topic receives (`requestContext` with the `condition`, such as `RetryAttemptsExhausted`, and `approximateInvokeCount`; `responseContext`; and the batch's position in the stream) and, under `payload`, the invocation event with the batch's records.
 
-When the bucket is encrypted with a customer managed AWS KMS key (SSE-KMS), the execution role also needs `kms:GenerateDataKey` on that key. The Framework doesn't add this permission. Add it in `provider.iam.role.statements`; for a function with `iam.inheritStatements: false`, add it in that function's `iam.role.statements`, and for an existing role set in `iam.role`, add it to that role:
+When the bucket is encrypted with a customer managed AWS KMS key (SSE-KMS), the execution role also needs `kms:GenerateDataKey` on that key. The Framework doesn't add this permission. Add it in `provider.iam.role.statements`. A function with a role of its own gets provider statements only when it inherits them (in the default `shared` mode, only with `iam.inheritStatements: true`), so otherwise add it in that function's `iam.role.statements`; for an existing role set in `iam.role`, add it to that role:
 
 ```yaml
 provider:
