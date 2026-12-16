@@ -4349,23 +4349,32 @@ class Esbuild {
   async _writeArtifactPackageJson() {
     // The AWS SDK is excluded because Lambda's Node.js runtimes include it. A
     // customer-managed runtime in the build may not, so it keeps the SDK. Nor
-    // do the Web Functions runtimes: with a web app in the build, the SDK
-    // packages `dependencies` lists are installed like any other, for a web
-    // app that leaves them unbundled (`packages: external`, `bundle: false`
-    // or an `external` entry). Functions keep the SDK external in their own
-    // builds either way, so the packages they leave external are installed
-    // too, and only the user's own `exclude` entries leave packages out.
+    // do the Web Functions runtimes: when a web app leaves any declared
+    // dependency unbundled (`packages: external`, `bundle: false` or an
+    // `external` entry that matches it), that package may load an SDK client
+    // at runtime, so the SDK packages `dependencies` lists are installed like
+    // any other, and only the user's own `exclude` entries leave packages out.
+    // A web app that bundles every dependency, as the default settings do,
+    // never loads an installed copy, so the default exclude stays and the
+    // artifacts hold the bundle alone.
     const runtime = (await this._buildsCustomerManagedRuntimeFunction())
       ? CUSTOMER_MANAGED_RUNTIME
       : this.serverless.service.provider.runtime || 'nodejs18.x'
     let { external, exclude } = await this._externals(runtime)
+
+    const packageJson = await this._readPackageJson()
+    const buildProperties = await this._buildProperties()
+
     if (Object.keys(await this.webApps()).length > 0) {
       const webAppExternals = await this._externals(runtime, { webApp: true })
       external = [...new Set([...external, ...webAppExternals.external])]
-      exclude = webAppExternals.exclude
+      const declared = Object.keys(packageJson.dependencies ?? {})
+      const webAppLoadsInstalledPackages =
+        buildProperties.packages === 'external' ||
+        buildProperties.bundle === false ||
+        declared.some((name) => webAppExternals.external.includes(name))
+      if (webAppLoadsInstalledPackages) exclude = webAppExternals.exclude
     }
-
-    const packageJson = await this._readPackageJson()
 
     let composePackageJson = {}
 
@@ -4392,8 +4401,6 @@ class Esbuild {
     }
 
     delete packageJsonNoDevDeps.devDependencies
-
-    const buildProperties = await this._buildProperties()
 
     if (packageJson.dependencies || composePackageJson.dependencies) {
       if (buildProperties.packages !== 'external') {
