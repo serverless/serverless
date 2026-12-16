@@ -1,0 +1,12 @@
+service: sfc-express-mode
+org: serverlesstestaccount
+frameworkVersion: '4'
+
+provider:
+  name: aws
+  runtime: nodejs24.x
+  deploymentMode: express
+
+functions:
+  function1:
+    handler: index.handler

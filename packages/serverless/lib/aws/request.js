@@ -7,5 +7,8 @@ const awsRequest = (...args) =>
   USE_V3 ? v3Request(...args) : v2Request(...args)
 awsRequest.memoized = (...args) =>
   USE_V3 ? v3Request.memoized(...args) : v2Request.memoized(...args)
+// Whether this module sends calls through AWS SDK v3, read once when it loads,
+// so a caller that picks an SDK itself can follow the same setting
+awsRequest.usesV3 = USE_V3
 
 export default awsRequest

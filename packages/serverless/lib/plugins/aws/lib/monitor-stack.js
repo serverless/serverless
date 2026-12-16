@@ -57,6 +57,27 @@ const getFailureContext = (serverless, event) => {
   )
 }
 
+const isOwnStackEvent = (event) =>
+  event.ResourceType === 'AWS::CloudFormation::Stack' &&
+  event.StackName === event.LogicalResourceId
+
+/**
+ * Index of the event that starts the current operation, given the index of its
+ * newest stack-level <ACTION>_IN_PROGRESS event in a newest-first list: the
+ * oldest such event of the stack itself that is newer than the stack's
+ * previous event with another status.
+ */
+const findOperationStart = (stackEvents, index, action) => {
+  const startStatus = `${action.toUpperCase()}_IN_PROGRESS`
+  let start = index
+  for (let i = index + 1; i < stackEvents.length; i++) {
+    if (!isOwnStackEvent(stackEvents[i])) continue
+    if (stackEvents[i].ResourceStatus !== startStatus) break
+    start = i
+  }
+  return start
+}
+
 export default {
   async checkStackProgress(
     action,
@@ -93,7 +114,11 @@ export default {
                     `${action.toUpperCase()}_IN_PROGRESS`
                   )
                     return false
-                  firstEventId = event.EventId
+                  // An Express mode create adds a second stack-level
+                  // CREATE_IN_PROGRESS event near its end: the operation
+                  // starts at the oldest one since the previous operation
+                  index = findOperationStart(stackEvents, index, action)
+                  firstEventId = stackEvents[index].EventId
                 }
                 stackEvents = stackEvents.slice(0, index + 1)
                 return true

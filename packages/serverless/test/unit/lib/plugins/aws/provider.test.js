@@ -195,6 +195,52 @@ describe('AwsProvider', () => {
       expect(mockV3Request).toHaveBeenCalledTimes(1)
       expect(mockAwsRequest).not.toHaveBeenCalled()
     })
+
+    it('passes ignoreConfiguredEndpointUrls to the AWS SDK v3 client', async () => {
+      await awsProvider.request(
+        'CloudFormation',
+        'createStack',
+        { StackName: 'shop-dev' },
+        { sdkVersion: 3, ignoreConfiguredEndpointUrls: true },
+      )
+      expect(mockV3Request).toHaveBeenCalledTimes(1)
+      expect(mockV3Request.mock.calls[0][0].params).toMatchObject({
+        ignoreConfiguredEndpointUrls: true,
+      })
+    })
+
+    it('leaves ignoreConfiguredEndpointUrls off without the option', async () => {
+      await awsProvider.request(
+        'CloudFormation',
+        'createStack',
+        { StackName: 'shop-dev' },
+        { sdkVersion: 3 },
+      )
+      expect(mockV3Request.mock.calls[0][0].params).not.toHaveProperty(
+        'ignoreConfiguredEndpointUrls',
+      )
+    })
+  })
+
+  describe('#getDeploymentConfigRequestOptions()', () => {
+    afterEach(() => {
+      delete mockAwsRequest.usesV3
+    })
+
+    it('sends the call to AWS endpoints when the other calls use AWS SDK v2', () => {
+      mockAwsRequest.usesV3 = false
+      expect(awsProvider.getDeploymentConfigRequestOptions()).toEqual({
+        sdkVersion: 3,
+        ignoreConfiguredEndpointUrls: true,
+      })
+    })
+
+    it('follows the endpoint settings when every call uses AWS SDK v3', () => {
+      mockAwsRequest.usesV3 = true
+      expect(awsProvider.getDeploymentConfigRequestOptions()).toEqual({
+        sdkVersion: 3,
+      })
+    })
   })
 
   describe('#getCredentials()', () => {

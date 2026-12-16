@@ -33,6 +33,10 @@ const logLevelKeyOf = (instancePath) =>
 const isKafkaConsumptionModeInstancePath = RegExp.prototype.test.bind(
   /^\/functions\/[^/]+\/events\/\d+\/kafka\/consumptionMode$/,
 )
+// `provider.deploymentMode`, spelled in any case by its pattern
+const DEPLOYMENT_MODES = ['express', 'standard']
+const isDeploymentModeInstancePath = (instancePath) =>
+  instancePath === '/provider/deploymentMode'
 // An item of `provider.changeDetection.ignoreEnvironment`
 const isIgnoredEnvironmentVariableInstancePath = RegExp.prototype.test.bind(
   /^\/provider\/changeDetection\/ignoreEnvironment\/\d+$/,
@@ -320,6 +324,8 @@ const improveMessages = (resultErrorsSet) => {
           // The pattern also excludes the booleans the validator coerces
           error.message =
             'must be an environment variable name (letters, digits and underscores, not starting with a digit), not true or false'
+        } else if (isDeploymentModeInstancePath(error.instancePath)) {
+          error.message = `must be equal to one of the allowed values [${DEPLOYMENT_MODES.join(', ')}]`
         } else if (isKafkaConsumptionModeInstancePath(error.instancePath)) {
           // The pattern spells each mode in any case; name the modes instead
           error.message = `must be equal to one of the allowed values [${[

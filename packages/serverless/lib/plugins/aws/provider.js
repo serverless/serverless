@@ -2031,7 +2031,7 @@ ignoreEnvironment:
             },
             disableRollback: {
               description: `Disable automatic CloudFormation rollback on failure.
-@default false`,
+@default false (true with \`deploymentMode: express\`)`,
               type: 'boolean',
             },
             endpointType: {
@@ -2695,6 +2695,14 @@ logs:
 @default 'direct'
 @see https://www.serverless.com/framework/docs/providers/aws/guide/deploying#deployment-method`,
               enum: ['changesets', 'direct'],
+            },
+            deploymentMode: {
+              description: `CloudFormation deployment mode. \`express\` ends each deploy, remove and rollback once CloudFormation has applied each resource's configuration, while resources may still be settling, and leaves rollback off unless \`disableRollback: false\` is set.
+@default 'standard'
+@see https://www.serverless.com/framework/docs/providers/aws/guide/deploying#express-mode`,
+              type: 'string',
+              // Any case; the error message lists the values (normalize-ajv-errors)
+              pattern: anyCasePattern(['standard', 'express']),
             },
             enableLegacyDeploymentBucket: {
               description: `Use legacy stack-managed deployment bucket behavior.
@@ -3576,6 +3584,9 @@ destinations:
    * @param {Object} [options] - Options to modify the request behavior
    * @prop [options.useCache] - Utilize cache to retrieve results
    * @prop [options.region] - Specify when to request to different region
+   * @prop [options.sdkVersion] - 3 sends the request through AWS SDK v3
+   * @prop [options.ignoreConfiguredEndpointUrls] - With sdkVersion 3, send the
+   *   request to AWS's own endpoint even when an AWS endpoint setting is present
    */
   async request(service, method, params, options) {
     // TODO: Determine calling module and log that
@@ -3592,6 +3603,9 @@ destinations:
       },
     }
     const useV3 = _.get(requestOptions, 'sdkVersion') === 3
+    if (useV3 && requestOptions.ignoreConfiguredEndpointUrls === true) {
+      serviceOptions.params.ignoreConfiguredEndpointUrls = true
+    }
     const requestFn = useV3 ? v3Request : awsRequest
     return (shouldCache ? requestFn.memoized : requestFn)(
       serviceOptions,
@@ -3784,6 +3798,57 @@ destinations:
     const { provider } = this.serverless.service
 
     return _.get(provider, 'iam.deploymentRole', provider.cfnRole)
+  }
+
+  isExpressDeployment() {
+    const mode = this.serverless.service.provider.deploymentMode
+    return typeof mode === 'string' && mode.toLowerCase() === 'express'
+  }
+
+  /**
+   * The DeploymentConfig sent with every stack operation in Express mode.
+   * Rollback follows AWS's Express default (off) unless the service sets
+   * `disableRollback: false`.
+   */
+  getExpressDeploymentConfig() {
+    return {
+      Mode: 'EXPRESS',
+      DisableRollback:
+        this.serverless.service.provider.disableRollback !== false,
+    }
+  }
+
+  /**
+   * Request options for a CloudFormation call that reads or sends
+   * DeploymentConfig. The field is not in the AWS SDK v2 CloudFormation model,
+   * so the call goes through SDK v3. Unless SLS_AWS_SDK=3 sends every call
+   * through SDK v3, it ignores the AWS endpoint settings, as the deployment's
+   * SDK v2 calls do, so all of the deployment's CloudFormation and S3 calls
+   * reach the same endpoints.
+   */
+  getDeploymentConfigRequestOptions() {
+    return this.isAwsSdkV3Default()
+      ? { sdkVersion: 3 }
+      : { sdkVersion: 3, ignoreConfiguredEndpointUrls: true }
+  }
+
+  /**
+   * Whether every provider.request call goes through AWS SDK v3
+   * (SLS_AWS_SDK=3), as the request module read it when it loaded, so the
+   * calls that pick SDK v3 themselves follow the same setting.
+   */
+  isAwsSdkV3Default() {
+    return awsRequest.usesV3 === true
+  }
+
+  /**
+   * Request options for a stack call: in Express mode every stack operation
+   * carries DeploymentConfig.
+   */
+  getStackRequestOptions() {
+    return this.isExpressDeployment()
+      ? this.getDeploymentConfigRequestOptions()
+      : undefined
   }
 
   // Check if role is provided as a string or a CF function reference to existing role

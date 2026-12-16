@@ -280,6 +280,11 @@ provider:
     key: value
   # How CloudFormation deploys: 'direct' (default) or 'changesets'
   deploymentMethod: direct
+  # CloudFormation deployment mode: 'standard' (default) or 'express'
+  # 'express' ends deploy, remove and rollback once CloudFormation has applied each resource's configuration,
+  # and leaves rollback off unless disableRollback is false
+  # See https://www.serverless.com/framework/docs/providers/aws/guide/deploying#express-mode
+  deploymentMode: standard
   # What 'serverless deploy' compares with the latest deployment before it deploys or skips. Optional
   # See https://www.serverless.com/framework/docs/providers/aws/cli-reference/deploy#change-detection
   changeDetection:
@@ -296,7 +301,7 @@ provider:
       ParameterValue: 'Value'
       # Reuse the value from the previous deployment instead of ParameterValue. Optional
       # UsePreviousValue: true
-  # Keep resources created by a failed deployment instead of rolling back (default: false); for non-production stages
+  # Keep resources created by a failed deployment instead of rolling back (default: false; true with deploymentMode: express)
   disableRollback: true
   # CloudFormation rollback triggers: CloudWatch alarms watched during and after deployment. Optional
   rollbackConfiguration:

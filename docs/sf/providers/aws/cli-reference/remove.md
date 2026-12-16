@@ -28,6 +28,8 @@ serverless remove --stage dev --region us-east-1
 
 Without `--stage` and `--region`, the command removes the stage in `provider.stage` and `provider.region`, or stage `dev` in `us-east-1`.
 
+With `provider.deploymentMode: express`, CloudFormation deletes the stack in [express mode](../guide/deploying.md#express-mode): the command can end while some resources are still being deleted.
+
 **Warning:** `serverless remove` deletes the stack's resources, including stateful ones such as DynamoDB tables and S3 buckets defined under `resources`, unless they have a [`DeletionPolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-deletionpolicy.html) of `Retain`. It doesn't ask for confirmation.
 
 ## Options

@@ -3,6 +3,14 @@ import isChangeSetWithoutChanges from '../../utils/is-change-set-without-changes
 import { log, progress } from '@serverless/util'
 
 const inactiveStateNames = new Set(['REVIEW_IN_PROGRESS'])
+// States of a stack whose first deployment failed with rollback on.
+// CloudFormation accepts no update there. A standard-mode CreateStack avoids
+// them with OnFailure: DELETE, which Express mode does not accept, so in Express
+// mode the deploy stops and points to `serverless remove`
+const rolledBackFirstDeploymentStates = new Set([
+  'ROLLBACK_IN_PROGRESS',
+  'ROLLBACK_COMPLETE',
+])
 
 export default {
   async create() {
@@ -25,6 +33,7 @@ export default {
         'CloudFormation',
         'createStack',
         params,
+        this.provider.getStackRequestOptions(),
       )
     } else {
       // Change-set based deployment
@@ -43,6 +52,7 @@ export default {
         'CloudFormation',
         'createChangeSet',
         createChangeSetParams,
+        this.provider.getStackRequestOptions(),
       )
 
       // Wait for changeset to be created
@@ -131,6 +141,20 @@ export default {
               throw new ServerlessError(
                 errorMessage,
                 'AWS_CLOUDFORMATION_INACTIVE_STACK',
+              )
+            }
+            if (
+              rolledBackFirstDeploymentStates.has(stackStatus) &&
+              this.provider.isExpressDeployment()
+            ) {
+              throw new ServerlessError(
+                [
+                  `The AWS CloudFormation stack "${stackName}" is in the '${stackStatus}' state: `,
+                  'its first deployment failed with rollback on, ',
+                  'so CloudFormation accepts no updates to it. ',
+                  'Run "serverless remove", then deploy again.',
+                ].join(''),
+                'AWS_CLOUDFORMATION_ROLLED_BACK_FIRST_DEPLOYMENT',
               )
             }
             return Promise.resolve('alreadyCreated')
