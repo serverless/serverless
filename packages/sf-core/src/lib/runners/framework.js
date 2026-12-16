@@ -794,6 +794,7 @@ const runFramework = async ({
     orgId,
     orgName,
     accessKey: accessKeyV1 || accessKeyV2,
+    licenseKeyUsed: !accessKeyV1 && Boolean(accessKeyV2),
     servicePath,
     serviceConfigFileName,
     service,

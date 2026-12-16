@@ -18,3 +18,20 @@ describe('the AWS credential source the CLI runner passes', () => {
     expect(serverless.awsCredentialSource).toBeUndefined()
   })
 })
+
+describe('the Serverless Framework credential type the CLI runner passes', () => {
+  test('marks a License Key', () => {
+    const serverless = new Serverless({
+      commands: [],
+      options: {},
+      accessKey: 'key',
+      licenseKeyUsed: true,
+    })
+    expect(serverless.licenseKeyUsed).toBe(true)
+  })
+
+  test('is false when none is passed', () => {
+    const serverless = new Serverless({ commands: [], options: {} })
+    expect(serverless.licenseKeyUsed).toBe(false)
+  })
+})

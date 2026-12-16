@@ -142,10 +142,13 @@ export const validateAndGetToken = async ({
   service,
   lambdaFunctions = [],
   frameworkVersion,
+  licenseKeyUsed = false,
 }) => {
   try {
+    // The Dashboard check needs a login or an Access Key
     if (
-      await isAnyFunctionIntegrated({
+      !licenseKeyUsed &&
+      (await isAnyFunctionIntegrated({
         dashboardAccessToken,
         lambdaFunctionNames: lambdaFunctions?.map((f) => f.name) ?? [],
         stage,
@@ -153,7 +156,7 @@ export const validateAndGetToken = async ({
         awsAccountId,
         orgId,
         frameworkVersion,
-      })
+      }))
     ) {
       throw new ServerlessError(
         'At least one of the provided Lambda functions is already integrated with Dashboard.' +

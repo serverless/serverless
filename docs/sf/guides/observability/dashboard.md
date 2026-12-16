@@ -40,7 +40,7 @@ The Dashboard instruments functions on the `nodejs12.x` to `nodejs22.x` and `pyt
 
 ## Requirements for Dashboard observability
 
-- A Serverless Framework account at [app.serverless.com](https://app.serverless.com). The CLI must be signed in with `serverless login`, or have an Access Key of the org named in `org` in `SERVERLESS_ACCESS_KEY`.
+- A Serverless Framework account at [app.serverless.com](https://app.serverless.com). The CLI must be signed in with `serverless login`, or have an Access Key of the org named in `org` in `SERVERLESS_ACCESS_KEY`. With a License Key, `serverless deploy` skips Dashboard observability, prints a warning when the stage turns it on, and deploys normally.
 - `org` and `app` set in `serverless.yml`. Without `app`, `observability: dashboard` instruments nothing, and `true` or `false` stops the command with `To instrument your service, you must set the "app" property in your config file.`
 - For the first deploy to an AWS account that isn't connected to the org: AWS credentials that can create a CloudFormation stack with named IAM roles in `us-east-1`.
 
