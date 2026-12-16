@@ -1743,6 +1743,8 @@ functions:
           filterPatterns:
             - value:
                 a: [1, 2]
+          # Optional, let the function report which records of a batch failed. Needs provisionedPollers. Set to false to turn it off on an existing mapping
+          functionResponseType: ReportBatchItemFailures
           # Optional, provisioned mode: dedicated event pollers (additional cost). Set to false to disable on an existing mapping
           provisionedPollers:
             # Optional, must be in 1-200 range
@@ -1832,6 +1834,8 @@ functions:
           filterPatterns:
             - value:
                 eventName: [INSERT]
+          # Optional, let the function report which records of a batch failed. Needs provisionedPollers. Set to false to turn it off on an existing mapping
+          functionResponseType: ReportBatchItemFailures
           # Optional, provisioned mode: dedicated event pollers (additional cost). Set to false to disable on an existing mapping
           provisionedPollers:
             # Optional, must be in 1-200 range

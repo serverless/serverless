@@ -4,6 +4,10 @@ import usesDedicatedPerFunctionRole from '../../lib/uses-dedicated-per-function-
 import _ from 'lodash'
 import { anyCasePattern } from '../../../lib/any-case-pattern.js'
 import {
+  compileKafkaFunctionResponseTypes,
+  kafkaFunctionResponseTypeSchema,
+} from './lib/kafka-function-response-types.js'
+import {
   KAFKA_CONSUMPTION_MODES,
   normalizeKafkaConsumptionMode,
   toCloudFormationConsumptionMode,
@@ -159,6 +163,7 @@ events:
           type: 'string',
           pattern: anyCasePattern(KAFKA_CONSUMPTION_MODES),
         },
+        functionResponseType: kafkaFunctionResponseTypeSchema,
         destinations: onFailureDestinationsSchema,
         filterPatterns: { $ref: '#/definitions/filterPatterns' },
         provisionedPollers: {
@@ -411,6 +416,16 @@ provisionedPollers:
 
         if (enabled != null) {
           kafkaResource.Properties.Enabled = enabled
+        }
+
+        const functionResponseTypes = compileKafkaFunctionResponseTypes({
+          eventType: 'kafka',
+          functionName,
+          functionResponseType: event.kafka.functionResponseType,
+          provisionedPollers: event.kafka.provisionedPollers,
+        })
+        if (functionResponseTypes) {
+          kafkaResource.Properties.FunctionResponseTypes = functionResponseTypes
         }
 
         // Only queue mode is emitted: stream is Lambda's default, so an explicit

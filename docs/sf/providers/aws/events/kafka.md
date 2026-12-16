@@ -68,21 +68,22 @@ Lambda must reach the brokers: either they have public endpoints, or you give th
 
 The `kafka` event accepts these keys:
 
-| Key                         | Type                                                                       | Default                      | Description                                                    |
-| --------------------------- | -------------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
-| `accessConfigurations`      | object                                                                     | Required                     | Authentication and VPC settings; at least one key              |
-| `bootstrapServers`          | list of `host:port` strings                                                | Required                     | The cluster's bootstrap brokers                                |
-| `topic`                     | string                                                                     | Required                     | The topic to consume                                           |
-| `consumptionMode`           | `stream` or `queue`                                                        | `stream`                     | How Lambda reads the topic; see [Queue mode](#queue-mode)      |
-| `consumerGroupId`           | string, up to 200 characters                                               | Not set                      | The Kafka consumer group to join (share group in queue mode)   |
-| `startingPosition`          | `TRIM_HORIZON`, `LATEST` or `AT_TIMESTAMP`                                 | `TRIM_HORIZON`               | Where Lambda starts reading                                    |
-| `startingPositionTimestamp` | number, Unix time in seconds                                               | Required with `AT_TIMESTAMP` | The time to start reading from                                 |
-| `batchSize`                 | number, `1`–`10000`                                                        | `100`                        | The largest number of records in one invocation                |
-| `maximumBatchingWindow`     | number, `0`–`300` seconds                                                  | 500 ms                       | How long Lambda gathers records before it invokes the function |
-| `filterPatterns`            | list of 1–10 patterns (5 in queue mode)                                    | No filter                    | Patterns a record must match to reach the function             |
-| `enabled`                   | boolean                                                                    | `true`                       | Whether Lambda polls the topic                                 |
-| `provisionedPollers`        | object, or `false`                                                         | Not set: on-demand mode      | Provisioned mode settings                                      |
-| `destinations.onFailure`    | SQS queue, SNS topic or S3 bucket ARN, `{arn, type}`, or `kafka://<topic>` | Not set                      | Where Lambda sends a record of each batch it stops retrying    |
+| Key                         | Type                                                                       | Default                      | Description                                                                         |
+| --------------------------- | -------------------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------- |
+| `accessConfigurations`      | object                                                                     | Required                     | Authentication and VPC settings; at least one key                                   |
+| `bootstrapServers`          | list of `host:port` strings                                                | Required                     | The cluster's bootstrap brokers                                                     |
+| `topic`                     | string                                                                     | Required                     | The topic to consume                                                                |
+| `consumptionMode`           | `stream` or `queue`                                                        | `stream`                     | How Lambda reads the topic; see [Queue mode](#queue-mode)                           |
+| `consumerGroupId`           | string, up to 200 characters                                               | Not set                      | The Kafka consumer group to join (share group in queue mode)                        |
+| `startingPosition`          | `TRIM_HORIZON`, `LATEST` or `AT_TIMESTAMP`                                 | `TRIM_HORIZON`               | Where Lambda starts reading                                                         |
+| `startingPositionTimestamp` | number, Unix time in seconds                                               | Required with `AT_TIMESTAMP` | The time to start reading from                                                      |
+| `batchSize`                 | number, `1`–`10000`                                                        | `100`                        | The largest number of records in one invocation                                     |
+| `maximumBatchingWindow`     | number, `0`–`300` seconds                                                  | 500 ms                       | How long Lambda gathers records before it invokes the function                      |
+| `filterPatterns`            | list of 1–10 patterns (5 in queue mode)                                    | No filter                    | Patterns a record must match to reach the function                                  |
+| `enabled`                   | boolean                                                                    | `true`                       | Whether Lambda polls the topic                                                      |
+| `provisionedPollers`        | object, or `false`                                                         | Not set: on-demand mode      | Provisioned mode settings                                                           |
+| `functionResponseType`      | `ReportBatchItemFailures`, or `false`                                      | Not set                      | Let the function report which records of a batch failed; needs `provisionedPollers` |
+| `destinations.onFailure`    | SQS queue, SNS topic or S3 bucket ARN, `{arn, type}`, or `kafka://<topic>` | Not set                      | Where Lambda sends a record of each batch it stops retrying                         |
 
 ## Authentication
 
@@ -203,7 +204,7 @@ What happens to a batch whose invocation fails depends on the scaling mode and o
 
 - On-demand mode, no destination: the cluster delivers the failing records again, up to its `group.share.delivery.count.limit` (5 by default), and then archives them. Nothing records which records were archived.
 - On-demand mode with `destinations.onFailure`: Lambda retries the whole batch, then sends a record of it to the destination: the topic, partition and offsets, and for an S3 bucket also the records. The batch's other records are processed again on each retry.
-- Provisioned mode: `destinations.onFailure` also takes a topic in the same cluster (see [Send failed records to a Kafka topic](#send-failed-records-to-a-kafka-topic)). Lambda also offers Kafka retry settings (maximum retry attempts, splitting a failing batch), which the `kafka` event has no keys for; see [Kafka retry configurations](https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html).
+- Provisioned mode: `destinations.onFailure` also takes a topic in the same cluster (see [Send failed records to a Kafka topic](#send-failed-records-to-a-kafka-topic)). Lambda also offers Kafka retry settings (maximum retry attempts, splitting a failing batch), which the `kafka` event has no keys for; see [Kafka retry configurations](https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html). To have Lambda deliver only the failed records of a batch again, see [Partial batch failures](#partial-batch-failures).
 
 ### Switch an existing event between stream and queue mode
 
@@ -323,9 +324,70 @@ functions:
 
 Provisioned mode adds a charge per event poller, and `min` pollers run all the time; see [AWS Lambda pricing](https://aws.amazon.com/lambda/pricing/).
 
-**Important:** Removing `provisionedPollers` from `serverless.yml`, or running `serverless rollback` to a deployment without it, leaves provisioned mode on for the deployed mapping, and its pollers keep running. To turn provisioned mode off, deploy once with `provisionedPollers: false`. Use `false` only for a mapping that already exists; for a new mapping, omit the key.
+**Important:** Removing `provisionedPollers` from `serverless.yml`, or running `serverless rollback` to a deployment without it, leaves provisioned mode on for the deployed mapping, and its pollers keep running. To turn provisioned mode off, deploy once with `provisionedPollers: false`. Use `false` only for a mapping that already exists; for a new mapping, omit the key. When the mapping has partial batch responses on, set `functionResponseType: false` in the same deploy (see [Partial batch failures](#partial-batch-failures)).
 
 See [Provisioned mode for Kafka event source mappings](https://docs.aws.amazon.com/lambda/latest/dg/kafka-scaling-modes.html#kafka-provisioned-mode).
+
+## Partial batch failures
+
+By default, when the function returns an error, Lambda treats the whole batch as failed and processes every record in it again. To let the function report which records failed, so that Lambda delivers only part of the batch again, set the `kafka` event's `functionResponseType` to `ReportBatchItemFailures`:
+
+```yaml
+functions:
+  compute:
+    handler: handler.compute
+    events:
+      - kafka:
+          accessConfigurations:
+            saslScram512Auth: arn:aws:secretsmanager:us-east-1:123456789012:secret:MyBrokerSecret
+          bootstrapServers:
+            - broker1.example.com:9092
+          topic: orders
+          functionResponseType: ReportBatchItemFailures
+          provisionedPollers:
+            min: 1
+```
+
+Lambda accepts partial batch responses only in provisioned mode, so the example sets `provisionedPollers`; a `provisionedPollers` with only `max` works too, because AWS then uses a `min` of `1`. The Framework stops before deploying when the `kafka` event sets `functionResponseType: ReportBatchItemFailures` and `provisionedPollers` is missing or `false`. Provisioned mode adds a charge per event poller (see [Provisioned mode](#provisioned-mode)).
+
+The handler then returns the topic-partition and offset of each failed record in `batchItemFailures`. The `partition` value has the form `<topic>-<partition number>`, and `offset` is an integer:
+
+```javascript
+// handler.mjs
+export const compute = async (event) => {
+  const batchItemFailures = []
+  for (const records of Object.values(event.records)) {
+    for (const record of records) {
+      try {
+        await processRecord(
+          JSON.parse(Buffer.from(record.value, 'base64').toString()),
+        )
+      } catch (error) {
+        batchItemFailures.push({
+          itemIdentifier: {
+            partition: `${record.topic}-${record.partition}`,
+            offset: record.offset,
+          },
+        })
+      }
+    }
+  }
+  return { batchItemFailures }
+}
+
+const processRecord = async (order) => {
+  console.log(order)
+}
+```
+
+Which records Lambda delivers again depends on the `kafka` event's `consumptionMode`:
+
+- Stream mode, the default: Lambda reads the partition again from the failed record's offset. The function receives that record and the records after it in the same partition again, including records it already processed, so make the handler idempotent. Records before the failed record are not delivered again.
+- Queue mode (`consumptionMode: queue`): Lambda delivers again only the records the function reported as failed. Queue mode needs `provisionedPollers` for partial batch responses, like stream mode.
+
+Returning `null` or an empty `batchItemFailures` list tells Lambda the whole batch succeeded, and a `partition` or `offset` that isn't in the invoked event counts as a failure of the whole batch. See [Configuring error handling controls for Kafka event sources](https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html).
+
+**Important:** Removing `functionResponseType` from `serverless.yml` leaves partial batch responses on for the deployed mapping. To turn them off, deploy with `functionResponseType: false`. To turn provisioned mode off as well, set `functionResponseType: false` and `provisionedPollers: false` in the same deploy: with `provisionedPollers: false` alone, Lambda refuses the update and CloudFormation rolls the stack back.
 
 ## On-failure destination
 
@@ -484,6 +546,10 @@ This happens when `startingPosition` is `AT_TIMESTAMP` without `startingPosition
 ### `The "kafka" event of function "..." has "provisionedPollers.min" (...) greater than "max" (...).`
 
 This happens when `provisionedPollers.min` is larger than `provisionedPollers.max`. Lower `min` or raise `max`.
+
+### `The "kafka" event of function "..." sets functionResponseType "ReportBatchItemFailures" without provisionedPollers. ...`
+
+This happens when the `kafka` event sets `functionResponseType: ReportBatchItemFailures` and `provisionedPollers` is missing or `false`. Lambda accepts partial batch responses only in provisioned mode. Add `provisionedPollers` (for example `min: 1`), or, to turn partial batch responses off on a mapping that has them, set `functionResponseType: false`.
 
 ### `The "kafka" event of function "..." sets consumptionMode "queue" with "startingPosition". ...`
 
