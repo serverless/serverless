@@ -83,7 +83,7 @@ export const buildMskStatements = ({
   functionObject,
   discoveryClusterArns = [],
 }) => {
-  const clusters = [...discoveryClusterArns]
+  const clusters = []
   const events = Array.isArray(functionObject.events)
     ? functionObject.events
     : []
@@ -129,13 +129,18 @@ export const buildMskStatements = ({
     }
   }
 
-  if (!clusters.length) return []
-
   // Two events on the same cluster, topic or secret need one entry each
   const unique = (list) => _.uniqWith(list, _.isEqual)
+  // Clusters of functions with their own role keep the two actions they
+  // have always had here, and gain nothing new
+  const discoveryOnlyClusters = unique(discoveryClusterArns).filter(
+    (arn) => !clusters.some((cluster) => _.isEqual(cluster, arn)),
+  )
+  if (!clusters.length && !discoveryOnlyClusters.length) return []
 
-  const statements = [
-    {
+  const statements = []
+  if (clusters.length) {
+    statements.push({
       Effect: 'Allow',
       Action: [
         'kafka:DescribeCluster',
@@ -143,8 +148,15 @@ export const buildMskStatements = ({
         'kafka:GetBootstrapBrokers',
       ],
       Resource: unique(clusters),
-    },
-  ]
+    })
+  }
+  if (discoveryOnlyClusters.length) {
+    statements.push({
+      Effect: 'Allow',
+      Action: ['kafka:DescribeCluster', 'kafka:GetBootstrapBrokers'],
+      Resource: discoveryOnlyClusters,
+    })
+  }
 
   if (scramSecrets.length) {
     statements.push(

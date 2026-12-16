@@ -4,6 +4,7 @@ import ServerlessError from '../../../../../../serverless-error.js'
 import usesDedicatedPerFunctionRole from '../../../lib/uses-dedicated-per-function-role.js'
 import { buildMskStatements } from './permissions.js'
 import _ from 'lodash'
+import { DEFAULT_EXECUTION_ROLE_LOGICAL_ID } from '../../../../lib/execution-role.js'
 import {
   compileKafkaFunctionResponseTypes,
   kafkaFunctionResponseTypeSchema,
@@ -16,6 +17,15 @@ import {
 
 // Destination types the msk event sends failed batches to.
 const MSK_DESTINATION_TYPES = ['sqs', 'sns', 's3', 'kafka']
+
+// A function `role` that names the generated role, by logical ID or
+// `Fn::GetAtt`, still uses the shared role
+const usesGeneratedRole = (role) =>
+  role === DEFAULT_EXECUTION_ROLE_LOGICAL_ID ||
+  _.isEqual(_.get(role, 'Fn::GetAtt'), [
+    DEFAULT_EXECUTION_ROLE_LOGICAL_ID,
+    'Arn',
+  ])
 
 class AwsCompileMSKEvents {
   constructor(serverless) {
@@ -309,7 +319,7 @@ provisionedPollers:
         const mskEvents = functionObj.events.filter(
           (event) => event && event.msk,
         )
-        if (functionObj.role) {
+        if (functionObj.role && !usesGeneratedRole(functionObj.role)) {
           // A function with its own role keeps only the discovery and EC2
           // grants it has always put on the shared role; its secret, topic
           // and destination grants belong on its own role

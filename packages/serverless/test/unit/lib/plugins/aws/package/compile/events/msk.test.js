@@ -253,11 +253,7 @@ describe('AwsCompileMSKEvents', () => {
       expect(statements).toEqual([
         {
           Effect: 'Allow',
-          Action: [
-            'kafka:DescribeCluster',
-            'kafka:DescribeClusterV2',
-            'kafka:GetBootstrapBrokers',
-          ],
+          Action: ['kafka:DescribeCluster', 'kafka:GetBootstrapBrokers'],
           Resource: [mskArn],
         },
         expect.objectContaining({
@@ -265,6 +261,35 @@ describe('AwsCompileMSKEvents', () => {
         }),
       ])
     })
+
+    it.each([
+      ['logical ID', 'IamRoleLambdaExecution'],
+      ['Fn::GetAtt', { 'Fn::GetAtt': ['IamRoleLambdaExecution', 'Arn'] }],
+    ])(
+      'gives a function whose role names the shared role by %s the full grants',
+      (_label, role) => {
+        awsCompileMSKEvents.serverless.service.functions = {
+          first: {
+            role,
+            events: [
+              { msk: { arn: mskArn, topic, saslScram512: saslScram512Arn } },
+            ],
+          },
+        }
+
+        awsCompileMSKEvents.compileMSKEvents()
+
+        expect(
+          awsCompileMSKEvents.serverless.service.provider
+            .compiledCloudFormationTemplate.Resources.IamRoleLambdaExecution
+            .Properties.Policies[0].PolicyDocument.Statement,
+        ).toContainEqual({
+          Effect: 'Allow',
+          Action: ['secretsmanager:GetSecretValue'],
+          Resource: [saslScram512Arn],
+        })
+      },
+    )
 
     it('should add EC2 IAM statement to default role', () => {
       awsCompileMSKEvents.serverless.service.functions = {

@@ -71,6 +71,24 @@ describe('buildMskStatements', () => {
     })
   })
 
+  it('gives discovery-only clusters the two legacy actions, skipping clusters already granted', () => {
+    const otherArn =
+      'arn:aws:kafka:us-east-1:111111111111:cluster/other/efgh-5678-s1'
+    const statements = buildMskStatements({
+      functionName: 'shared role',
+      functionObject: { events: [{ msk: { arn: clusterArn, topic: 'a' } }] },
+      discoveryClusterArns: [clusterArn, otherArn, otherArn],
+    })
+    expect(statements[1]).toEqual({
+      Effect: 'Allow',
+      Action: ['kafka:DescribeCluster', 'kafka:GetBootstrapBrokers'],
+      Resource: [otherArn],
+    })
+    expect(withAction(statements, 'kafka:DescribeClusterV2')).toEqual([
+      expect.objectContaining({ Resource: [clusterArn] }),
+    ])
+  })
+
   it('ends with the EC2 networking statement', () => {
     const statements = build({ arn: clusterArn, topic: 'orders' })
     expect(statements.at(-1)).toEqual({
