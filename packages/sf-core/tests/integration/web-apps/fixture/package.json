@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@aws-sdk/client-sts": "^3.1184.0",
+    "@aws-sdk/client-sts": "^3.1187.0",
     "express": "^5.1.0"
   }
 }
