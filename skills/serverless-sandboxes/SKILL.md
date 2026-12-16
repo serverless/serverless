@@ -11,7 +11,7 @@ description: >-
   Framework" nor "sandbox" but describes an isolated AWS execution environment.
 metadata:
   managed-by: serverless-framework
-  version: '7'
+  version: '8'
   author: Serverless Inc.
 ---
 
@@ -26,9 +26,11 @@ instances share one snapshot, anything generated at build time (installed
 packages, baked-in files, warmed caches) is common to every instance. Route
 per-instance needs accordingly: data (session IDs, tenant IDs) arrives via
 the `run` hook payload; secrets are fetched at runtime through the execution
-role, never baked into the image; randomness is freshly generated after
-launch (in the `run` hook, or per-call from a CSPRNG), not carried over from
-build time. Instances are not reached directly — they sit behind an authenticated,
+role, never baked into the image; IDs, tokens and keys are created after
+launch, in an image whose runtime gives different random values per instance
+— build `FROM public.ecr.aws/lambda/microvms:al2023-minimal` and install
+Node.js with `microdnf install -y nodejs24`, not from an official `node`
+image (`references/platform.md`, "Snapshot uniqueness"). Instances are not reached directly — they sit behind an authenticated,
 proxied HTTPS endpoint returned by `RunMicrovm` (the dev session prints it for
 local instances). Billing follows
 state: you pay compute while an instance is RUNNING, and only snapshot-storage

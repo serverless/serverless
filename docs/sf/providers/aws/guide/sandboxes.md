@@ -50,10 +50,11 @@ Prerequisites: Serverless Framework v4 and AWS credentials for a Region where La
        artifact: ./app # a directory that contains a Dockerfile
    ```
 
-2. Create `app/Dockerfile`:
+2. Create `app/Dockerfile`. It builds on the AWS base image for MicroVMs and installs Node.js from the image's packages, so that [random values differ per instance](#unique-values-and-randomness):
 
    ```dockerfile
-   FROM public.ecr.aws/docker/library/node:24-slim
+   FROM public.ecr.aws/lambda/microvms:al2023-minimal
+   RUN microdnf install -y nodejs24 && microdnf clean all
    WORKDIR /app
    COPY server.mjs .
    EXPOSE 8080
@@ -179,7 +180,7 @@ Base the `Dockerfile` on images that publish the architecture you choose, and in
 
 ## Pass configuration to instances
 
-Every instance starts from one snapshot, taken when the image is built. A value your code creates at build time, in a `ready` or `validate` hook or at startup before the snapshot, is the same in every instance, including UUIDs, random seeds and tokens. Create such values in the `run` hook, or per call from a cryptographically secure generator such as `crypto.randomUUID()` ([MicroVM images](https://docs.aws.amazon.com/lambda/latest/dg/microvms-images.html)).
+Every instance starts from one snapshot of your running application, taken when the image is built. A value your code creates at build time, in a `ready` or `validate` hook or at startup before the snapshot, is the same in every instance, including UUIDs, random seeds and tokens. To create IDs, tokens and keys that differ per instance, see [Unique values and randomness](#unique-values-and-randomness).
 
 `environment` sets variables that are baked into the image, so they are identical across its instances and persist across suspend and resume. A sandbox inherits `provider.environment`, and its own keys win; values are strings or CloudFormation references, resolved at deploy:
 
@@ -230,6 +231,7 @@ sandboxes:
 - Enabling any of `run`, `resume`, `suspend` or `terminate` also enables `ready`.
 - A hook is a notification: instances run, suspend, resume and terminate whether or not you declare the hook. Declare one only to act on that step, such as flushing state on `suspend`.
 - Lambda can retry `suspend` and `terminate`, so make those handlers safe to run twice.
+- The `run` hook is the place for per-instance setup from the `runHookPayload`, such as tenant setup. Whether an ID or token created in `run` differs per instance depends on the image: see [Unique values and randomness](#unique-values-and-randomness).
 - Lambda moves to the next step when the hook returns 200: a new instance receives traffic only after `run` returns, and an instance suspends after `suspend` returns. Finish the work that step depends on, such as tenant setup in `run` or required writes in `suspend`, before replying, and set a `timeout` that covers it.
 
 This hook server runs your `handleHook` code to completion before it replies:
@@ -256,6 +258,70 @@ http
   })
   .listen(9000, '0.0.0.0')
 ```
+
+## Unique values and randomness
+
+Every sandbox instance starts from a snapshot of your running application ([Working with snapshots](https://docs.aws.amazon.com/lambda/latest/dg/microvms-images-snapshots.html)). The snapshot includes the state of the random number generators inside the application process, while the kernel's generator is fresh in each instance. Whether a UUID, token or key differs between instances depends on which of the two the runtime draws from, and that depends on the base image.
+
+### Node.js on the AWS base image
+
+Build on `public.ecr.aws/lambda/microvms:al2023-minimal` and install Node.js from its packages, as the [quick start](#quick-start) does:
+
+```dockerfile
+FROM public.ecr.aws/lambda/microvms:al2023-minimal
+RUN microdnf install -y nodejs24 && microdnf clean all
+```
+
+With this Node.js 24, `crypto.randomUUID()`, `crypto.randomBytes()`, `crypto.getRandomValues()` and generated key pairs differ per instance from the first launch, also when the `run` hook creates them. The `nodejs24` package uses the image's OpenSSL library, which AWS provides for use with snapshots.
+
+### Node.js builds that bundle OpenSSL
+
+The official `node` images, such as `node:24-slim` and `node:24-alpine`, and the downloads from nodejs.org bundle their own OpenSSL. With these builds, `crypto.randomUUID()`, `crypto.randomBytes()`, `crypto.getRandomValues()` and generated key pairs return the same values in instances started from the same build of an image version, also when the `run` hook creates them. The values repeat while the image version is less than about an hour old, and every deploy that builds a new image version starts that period again, so build on the AWS base image instead.
+
+To see which OpenSSL a Node.js build uses, run this in the image:
+
+```bash
+node -p "process.config.variables.node_shared_openssl"
+```
+
+It prints `true` for a build that uses the image's OpenSSL library, as `nodejs24` on the AWS base image does, and `false` for a build that bundles its own.
+
+### Values that repeat on every image
+
+- **Values created before the snapshot**: a value created at startup or in a `ready` or `validate` hook is the same in every instance. Create per-instance values after the instance starts, in the `run` hook or while handling a request.
+- **`crypto.randomUUID()` after an earlier call**: `crypto.randomUUID()` keeps a cache of random data once it is called. When your code calls it before the snapshot, the next calls return the same UUIDs in every instance. Call it for the first time after the instance starts, or pass `{ disableEntropyCache: true }`.
+- **`Math.random()`**: its sequence is the same in instances started from the same build. Never use `Math.random()` for IDs, tokens or secrets.
+
+### Use another base image
+
+When the sandbox has to build on another base image, such as an official `node` image, choose one of these:
+
+- Read IDs from the kernel, which is fresh in every instance on every image. Libraries your code depends on, and key generation, still use the generator inside the process.
+
+  ```javascript
+  import { readFileSync } from 'node:fs'
+
+  // A version 4 UUID from the kernel generator, fresh in every instance
+  const id = readFileSync('/proc/sys/kernel/random/uuid', 'utf8').trim()
+  ```
+
+- Start the application process in the `run` hook, from a small hook server that the snapshot captures instead. The application's generators are then seeded in the instance, and every launch takes the application's start-up time.
+
+### Python and other runtimes
+
+In Python, `secrets`, `uuid.uuid4()` and `os.urandom()` differ per instance. The `random` module repeats its sequence in instances started from the same build, so don't use it for IDs, tokens or secrets. For other runtimes, follow [Working with snapshots](https://docs.aws.amazon.com/lambda/latest/dg/microvms-images-snapshots.html) in the AWS Lambda Developer Guide, and check the result as the next section describes.
+
+### Check that values differ per instance
+
+Run the check right after a deploy that built a new image version, on the deployed sandbox: values that repeat do so only while the image version is less than about an hour old, and [`serverless dev`](#what-the-local-api-emulates) starts a fresh container per launch. Launch three instances and compare a random value from each. Three, because an image version has two builds, each with its own snapshot, so at least two of three instances start from the same build.
+
+For a sandbox named `echo` whose response includes a value from `crypto.randomUUID()`:
+
+```bash
+for i in 1 2 3; do serverless invoke --sandbox echo; done
+```
+
+Three different values show that the value is created per instance.
 
 ## Connect a sandbox to your VPC
 
@@ -480,7 +546,7 @@ By default, containers run as the sandbox's deployed execution role, so AWS call
 - The proxy contract: the endpoint requires the `X-aws-proxy-auth` token (`403` otherwise), routes by `X-aws-proxy-port` (default `8080`), and adds `x-amzn-requestid`.
 - The hooks your sandbox enables, with the same timeouts as on AWS.
 
-The local `endpoint` is a full `http://127.0.0.1:<port>` URL, where AWS returns a bare hostname you prefix with `https://`; use the value as returned. The emulator doesn't check signatures, network isolation or quotas, and doesn't reproduce the production proxy's authentication path, so check those on a deployed sandbox. It answers only requests to `127.0.0.1`, `localhost`, `[::1]` or `host.docker.internal`, and refuses requests with an `Origin` header with `403`, so web pages can't drive it. Pass `--endpoint-url` per command, or `endpoint` per client, rather than exporting `AWS_ENDPOINT_URL_LAMBDA_MICROVMS`, which `serverless deploy` would also pick up.
+The local `endpoint` is a full `http://127.0.0.1:<port>` URL, where AWS returns a bare hostname you prefix with `https://`; use the value as returned. The emulator doesn't check signatures, network isolation or quotas, and doesn't reproduce the production proxy's authentication path, so check those on a deployed sandbox. Each `RunMicrovm` call starts a fresh container instead of restoring a snapshot, so random values that repeat across instances on AWS differ locally: run the check in [Unique values and randomness](#check-that-values-differ-per-instance) on a deployed sandbox. The local API answers only requests to `127.0.0.1`, `localhost`, `[::1]` or `host.docker.internal`, and refuses requests with an `Origin` header with `403`, so web pages can't drive it. Pass `--endpoint-url` per command, or `endpoint` per client, rather than exporting `AWS_ENDPOINT_URL_LAMBDA_MICROVMS`, which `serverless deploy` would also pick up.
 
 ## Run instances from your own code
 
@@ -641,6 +707,10 @@ sandboxes.agent.vpc.elasticIp needs an internet gateway attached to vpc-01234567
 ```
 
 The VPC of the listed subnets has no attached internet gateway (code `ELASTIC_IP_NO_INTERNET_GATEWAY`), so Lambda can't create the connector's Elastic IPs. Attach an internet gateway and add a `0.0.0.0/0` route to it in the subnets' route tables, or use other subnets. When the deploy couldn't run the check (no `ec2:DescribeInternetGateways`, or subnets given as references), it fails when the connector does, with Lambda's reason after `Lambda reports:` and the same advice.
+
+### Instances return the same UUID, token or random value
+
+Every instance starts from a snapshot of the running application, including the state of its random number generators. The value was created before the snapshot, comes from `Math.random()` or Python's `random`, or comes from a Node.js build that bundles OpenSSL, such as the official `node` images. Build on `public.ecr.aws/lambda/microvms:al2023-minimal` with `microdnf install -y nodejs24`, and create the value after the instance starts: see [Unique values and randomness](#unique-values-and-randomness). In `serverless dev`, each launch starts a fresh container, so the repeated values show only on a deployed sandbox.
 
 ### `Port 9100 is already in use for the local MicroVMs API...`
 

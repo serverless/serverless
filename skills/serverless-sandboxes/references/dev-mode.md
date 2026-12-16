@@ -140,10 +140,12 @@ behaves _approximately_ like production, and resume latency is near-zero
 locally where production pays a snapshot restore. Local emulation also
 doesn't reproduce snapshot semantics on the network and entropy side:
 outbound TCP connections are **not** killed on run/resume the way a real
-snapshot restore would sever them, and there's no entropy-reseed behavior to
-exercise. Validate any snapshot-sensitive behavior — connection handling
-across suspend/resume, fresh randomness after resume — against a deployed
-sandbox, not just `dev`.
+snapshot restore would sever them, and each `RunMicrovm` starts a fresh
+container, so random values that repeat across instances of a deployed
+sandbox always differ locally. Validate any snapshot-sensitive behavior —
+connection handling across suspend/resume, and that IDs, tokens and keys
+differ per instance (`references/platform.md`, "Snapshot uniqueness") —
+against a deployed sandbox, not just `dev`.
 
 ## Stopping the dev process
 

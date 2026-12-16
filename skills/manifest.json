@@ -12,8 +12,8 @@
     "hash": "e1bbbdffcbdeed7e661228bf480f03b12d482f2b986e7a6e00dbeba90ffe3458"
   },
   "serverless-sandboxes": {
-    "version": 7,
-    "hash": "8a1894f89e76e16d6b90a94f0715ce0543cf4b66e52b532da3e3a18f723c7b69"
+    "version": 8,
+    "hash": "8960a1cf9d45310f0faaf36a8da9c08177808fcd18f8356ba8af97920857fc79"
   },
   "serverless-upgrade": {
     "version": 1,
