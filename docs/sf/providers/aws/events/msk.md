@@ -386,8 +386,8 @@ With `saslScram512` (SASL/SCRAM):
 Without `saslScram512` (IAM authentication, which MSK Serverless clusters always use):
 
 - `kafka-cluster:Connect` on the cluster ARN.
-- `kafka-cluster:DescribeTopic` and `kafka-cluster:ReadData` on the topic ARN, `arn:aws:kafka:<region>:<account>:topic/<cluster-name>/<cluster-uuid>/<topic>`.
-- `kafka-cluster:DescribeGroup` and `kafka-cluster:AlterGroup` on the consumer group ARN: `arn:aws:kafka:<region>:<account>:group/<cluster-name>/<cluster-uuid>/<consumerGroupId>` when the event sets `consumerGroupId`, otherwise `group/<cluster-name>/<cluster-uuid>/*`, because Lambda then names the group after the event source mapping's ID.
+- `kafka-cluster:DescribeTopic` and `kafka-cluster:ReadData` on the topic ARN, `arn:<partition>:kafka:<region>:<account>:topic/<cluster-name>/<cluster-uuid>/<topic>`.
+- `kafka-cluster:DescribeGroup` and `kafka-cluster:AlterGroup` on the consumer group ARN: `arn:<partition>:kafka:<region>:<account>:group/<cluster-name>/<cluster-uuid>/<consumerGroupId>` when the event sets `consumerGroupId`, otherwise `group/<cluster-name>/<cluster-uuid>/*`, because Lambda then names the group after the event source mapping's ID.
 
 With `destinations.onFailure`:
 
