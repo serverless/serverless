@@ -2031,7 +2031,7 @@ ignoreEnvironment:
             },
             disableRollback: {
               description: `Disable automatic CloudFormation rollback on failure.
-@default false`,
+@default false (true with \`deploymentMode: express\`)`,
               type: 'boolean',
             },
             endpointType: {
@@ -2695,6 +2695,14 @@ logs:
 @default 'direct'
 @see https://www.serverless.com/framework/docs/providers/aws/guide/deploying#deployment-method`,
               enum: ['changesets', 'direct'],
+            },
+            deploymentMode: {
+              description: `CloudFormation deployment mode. \`express\` ends each deploy, remove and rollback once CloudFormation has applied each resource's configuration, while resources may still be settling, and leaves rollback off unless \`disableRollback: false\` is set.
+@default 'standard'
+@see https://www.serverless.com/framework/docs/providers/aws/guide/deploying#express-mode`,
+              type: 'string',
+              // Any case; the error message lists the values (normalize-ajv-errors)
+              pattern: anyCasePattern(['standard', 'express']),
             },
             enableLegacyDeploymentBucket: {
               description: `Use legacy stack-managed deployment bucket behavior.
@@ -3784,6 +3792,33 @@ destinations:
     const { provider } = this.serverless.service
 
     return _.get(provider, 'iam.deploymentRole', provider.cfnRole)
+  }
+
+  isExpressDeployment() {
+    const mode = this.serverless.service.provider.deploymentMode
+    return typeof mode === 'string' && mode.toLowerCase() === 'express'
+  }
+
+  /**
+   * The DeploymentConfig sent with every stack operation in Express mode.
+   * Rollback follows AWS's Express default (off) unless the service sets
+   * `disableRollback: false`.
+   */
+  getExpressDeploymentConfig() {
+    return {
+      Mode: 'EXPRESS',
+      DisableRollback:
+        this.serverless.service.provider.disableRollback !== false,
+    }
+  }
+
+  /**
+   * Request options for a stack call that carries DeploymentConfig. The field
+   * is not in the AWS SDK v2 CloudFormation model, so in Express mode those
+   * calls go through SDK v3.
+   */
+  getStackRequestOptions() {
+    return this.isExpressDeployment() ? { sdkVersion: 3 } : undefined
   }
 
   // Check if role is provided as a string or a CF function reference to existing role

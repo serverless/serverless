@@ -8,7 +8,12 @@ export default {
       ChangeSetName: changeSetName,
     }
 
-    if (this.serverless.service.provider.disableRollback) {
+    // In Express mode the change set carries the rollback setting, and
+    // CloudFormation rejects an execute call that repeats it with another value
+    if (
+      this.serverless.service.provider.disableRollback &&
+      !this.provider.isExpressDeployment()
+    ) {
       executeChangeSetParams.DisableRollback =
         this.serverless.service.provider.disableRollback
     }

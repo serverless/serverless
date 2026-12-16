@@ -150,6 +150,7 @@ export default {
           'CloudFormation',
           'updateStack',
           params,
+          this.provider.getStackRequestOptions(),
         )
       } else {
         // If stack does not exist, we need to create it
@@ -159,6 +160,7 @@ export default {
           'CloudFormation',
           'createStack',
           params,
+          this.provider.getStackRequestOptions(),
         )
       }
     } else {
@@ -188,6 +190,7 @@ export default {
         'CloudFormation',
         'createChangeSet',
         createChangeSetParams,
+        this.provider.getStackRequestOptions(),
       )
 
       // Wait for changeset to be created

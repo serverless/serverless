@@ -42,7 +42,7 @@ It uses the AWS credentials described in [which credentials a deploy uses](./cre
 
 ## Deploy the service
 
-`serverless deploy` turns `serverless.yml` into a CloudFormation template and creates or updates the service's stack, named `<service>-<stage>` unless `provider.stackName` is set. When an update fails, CloudFormation rolls the stack back to its previous state, unless `provider.disableRollback` is set.
+`serverless deploy` turns `serverless.yml` into a CloudFormation template and creates or updates the service's stack, named `<service>-<stage>` unless `provider.stackName` is set. When an update fails, CloudFormation rolls the stack back to its previous state, unless `provider.disableRollback` is set or the service deploys in [express mode](#express-mode), where rollback is off by default.
 
 ### How a deploy works
 
@@ -67,6 +67,44 @@ provider:
   name: aws
   deploymentMethod: changesets
 ```
+
+### Express mode
+
+[CloudFormation express mode](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-express-mode.html) ends a stack operation once CloudFormation has applied each resource's configuration, without waiting for the resources to finish stabilizing. Use it for development stages, where faster feedback matters more than resources being ready the moment the deploy ends. To deploy a service in express mode, set `provider.deploymentMode` to `express` (allowed values: `standard`, `express`; default `standard`):
+
+```yaml
+provider:
+  name: aws
+  deploymentMode: express
+```
+
+`provider.deploymentMode: express` applies to every operation on the service's stack: `serverless deploy`, `serverless remove` and `serverless rollback`. It works with both deployment methods, direct updates and change sets. `serverless deploy function` doesn't use CloudFormation, so the setting doesn't change it.
+
+When an express-mode command ends, some resources can still be settling. A CloudFront distribution can still be deploying to edge locations, and a removed function can still be cleaning up. CloudFormation still waits for custom resources, so a service that uses features backed by a Framework custom resource (for example, an `s3` event with `existing: true`) waits for them as in standard mode. `provider.rollbackConfiguration` monitoring time also applies in express mode. What else express mode changes, per resource type, is on the [AWS express mode page](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-express-mode.html#express-mode-resource-readiness).
+
+For production stages, keep the default `standard` mode, so that a deploy ends only once the service's resources are ready.
+
+#### Rollback in express mode
+
+In express mode, rollback is off by default, as in CloudFormation: when a deploy fails, the stack keeps the changes made before the failure instead of returning to its previous state. To turn rollback on, set `provider.disableRollback` to `false`:
+
+```yaml
+provider:
+  name: aws
+  deploymentMode: express
+  disableRollback: false
+```
+
+A failed express-mode deploy with rollback off leaves the stack in `UPDATE_FAILED` (or `CREATE_FAILED` on the first deploy). Fix the cause and run `serverless deploy` again: the next deploy continues from that state. Until a deploy completes, CloudFormation accepts only a deploy in express mode with rollback off onto that stack. A deploy with `disableRollback: false` stops with:
+
+```text
+This stack is currently in a non-terminal [UPDATE_FAILED] state. To update the stack from this state, please use the disable-rollback parameter with update-stack API. To rollback to the last known good state, use the rollback-stack API
+The previous deployment failed with rollback disabled, so the stack accepts only a deployment with the same settings until one completes. Deploy again with "provider.deploymentMode: express" and without "provider.disableRollback: false", or run "serverless remove" and deploy again.
+```
+
+A deploy in `standard` mode stops with the same advice, after the CloudFormation message for its settings. To switch a stack in that state back to `standard` mode, first complete one express-mode deploy with rollback off.
+
+When the first deploy of a stack fails with rollback on, CloudFormation rolls the stack back to `ROLLBACK_COMPLETE`, a state that accepts no updates. In express mode, the next `serverless deploy` deletes that stack and creates it again, also while the rollback is still in progress.
 
 ### Deployment bucket settings
 

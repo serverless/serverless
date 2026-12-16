@@ -65,6 +65,10 @@ export default {
       params.Parameters = this.serverless.service.provider.stackParameters
     }
 
+    if (this.provider.isExpressDeployment()) {
+      params.DeploymentConfig = this.provider.getExpressDeploymentConfig()
+    }
+
     return params
   },
 }

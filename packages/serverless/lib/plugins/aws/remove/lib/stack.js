@@ -10,12 +10,21 @@ export default {
       params.RoleARN = customDeploymentRole
     }
 
+    if (this.provider.isExpressDeployment()) {
+      params.DeploymentConfig = { Mode: 'EXPRESS' }
+    }
+
     const cfData = {
       StackId: stackName,
     }
 
     return this.provider
-      .request('CloudFormation', 'deleteStack', params)
+      .request(
+        'CloudFormation',
+        'deleteStack',
+        params,
+        this.provider.getStackRequestOptions(),
+      )
       .then(() => cfData)
   },
 

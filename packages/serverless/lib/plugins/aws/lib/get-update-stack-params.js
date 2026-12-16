@@ -17,7 +17,11 @@ export default {
         this.serverless.service.provider.rollbackConfiguration
     }
 
-    if (this.serverless.service.provider.disableRollback) {
+    // In Express mode the rollback setting travels in DeploymentConfig
+    if (
+      this.serverless.service.provider.disableRollback &&
+      !this.provider.isExpressDeployment()
+    ) {
       params.DisableRollback = this.serverless.service.provider.disableRollback
     }
     return params
