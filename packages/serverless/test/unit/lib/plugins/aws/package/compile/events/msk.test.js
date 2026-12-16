@@ -39,6 +39,8 @@ jest.unstable_mockModule('@serverless/util', () => ({
 // Import after mocking
 const { default: AwsCompileMSKEvents } =
   await import('../../../../../../../../lib/plugins/aws/package/compile/events/msk/index.js')
+const { buildMskStatements } =
+  await import('../../../../../../../../lib/plugins/aws/package/compile/events/msk/permissions.js')
 const { default: AwsProvider } =
   await import('../../../../../../../../lib/plugins/aws/provider.js')
 const { default: Serverless } =
@@ -200,6 +202,32 @@ describe('AwsCompileMSKEvents', () => {
       )
       expect(mskStatement).toBeDefined()
       expect(mskStatement.Resource).toContain(mskArn)
+    })
+
+    it('merges the msk statements of all functions on the shared role', () => {
+      awsCompileMSKEvents.serverless.service.functions = {
+        first: { events: [{ msk: { arn: mskArn, topic: 'a' } }] },
+        second: { events: [{ msk: { arn: mskArn, topic: 'b' } }] },
+      }
+
+      awsCompileMSKEvents.compileMSKEvents()
+
+      const statements =
+        awsCompileMSKEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources.IamRoleLambdaExecution
+          .Properties.Policies[0].PolicyDocument.Statement
+      const describe = statements.filter((s) =>
+        s.Action.includes('kafka:DescribeCluster'),
+      )
+      expect(describe).toHaveLength(1)
+      expect(describe[0].Resource).toEqual([mskArn])
+      const read = statements.find((s) =>
+        s.Action.includes('kafka-cluster:ReadData'),
+      )
+      expect(read.Resource).toHaveLength(2)
+      expect(
+        statements.filter((s) => s.Action.includes('ec2:DescribeVpcs')),
+      ).toHaveLength(1)
     })
 
     it('should add EC2 IAM statement to default role', () => {
@@ -696,6 +724,24 @@ describe('AwsCompileMSKEvents', () => {
     it('emits nothing when the key is absent', () => {
       const { esm } = compileWithMskEvent({})
       expect(esm.Properties.DestinationConfig).toBeUndefined()
+    })
+
+    it.each([
+      ['SASL/SCRAM', { saslScram512: saslScram512Arn }],
+      ['IAM authentication', {}],
+    ])('adds the %s statements to the shared role', (_name, extra) => {
+      const event = {
+        arn: 'arn:aws:kafka:us-east-1:111111111111:cluster/my-cluster/abc-123',
+        topic: 'my-topic',
+        ...extra,
+      }
+      const { statements } = compileWithMskEvent(extra)
+      expect(statements).toEqual(
+        buildMskStatements({
+          functionName: 'first',
+          functionObject: { events: [{ msk: event }] },
+        }),
+      )
     })
   })
 })

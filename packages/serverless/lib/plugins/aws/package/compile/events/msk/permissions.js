@@ -17,7 +17,7 @@ import {
  * rest when it polls (the `kafka-cluster` actions for IAM authentication).
  */
 
-const EC2_STATEMENT = {
+const createEc2Statement = () => ({
   Effect: 'Allow',
   Action: [
     'ec2:CreateNetworkInterface',
@@ -28,7 +28,7 @@ const EC2_STATEMENT = {
     'ec2:DescribeSecurityGroups',
   ],
   Resource: '*',
-}
+})
 
 /**
  * The ARN of a topic or group in the cluster: `:cluster/<name>/<uuid>`
@@ -186,7 +186,10 @@ export const buildMskStatements = ({ functionName, functionObject }) => {
     )
   }
 
+  for (const statement of Object.values(onFailureStatements)) {
+    statement.Resource = unique(statement.Resource)
+  }
   pushOnFailureStatements(onFailureStatements, statements)
-  statements.push(EC2_STATEMENT)
+  statements.push(createEc2Statement())
   return statements
 }

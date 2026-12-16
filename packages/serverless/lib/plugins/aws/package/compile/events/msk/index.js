@@ -135,6 +135,9 @@ provisionedPollers:
   }
 
   compileMSKEvents() {
+    // The shared role gets one set of statements for the msk events of every
+    // function that uses it, which keeps its policy small
+    const sharedRoleEvents = []
     this.serverless.service.getAllFunctions().forEach((functionName) => {
       const functionObj = this.serverless.service.getFunction(functionName)
       const cfTemplate =
@@ -301,18 +304,26 @@ provisionedPollers:
         }
       })
 
-      if (
-        !skipGlobalRolePermissions &&
-        cfTemplate.Resources.IamRoleLambdaExecution
-      ) {
-        const statement =
-          cfTemplate.Resources.IamRoleLambdaExecution.Properties.Policies[0]
-            .PolicyDocument.Statement
-        statement.push(
-          ...buildMskStatements({ functionName, functionObject: functionObj }),
+      if (!skipGlobalRolePermissions) {
+        sharedRoleEvents.push(
+          ...functionObj.events.filter((event) => event.msk),
         )
       }
     })
+
+    const cfTemplate =
+      this.serverless.service.provider.compiledCloudFormationTemplate
+    if (
+      sharedRoleEvents.length &&
+      cfTemplate.Resources.IamRoleLambdaExecution
+    ) {
+      cfTemplate.Resources.IamRoleLambdaExecution.Properties.Policies[0].PolicyDocument.Statement.push(
+        ...buildMskStatements({
+          functionName: 'shared role',
+          functionObject: { events: sharedRoleEvents },
+        }),
+      )
+    }
   }
 }
 

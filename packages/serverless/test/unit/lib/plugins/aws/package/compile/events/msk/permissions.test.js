@@ -316,5 +316,17 @@ describe('buildMskStatements', () => {
         },
       ])
     })
+
+    it('lists a destination once when two events share it', () => {
+      const onFailure = 'arn:aws:sqs:us-east-1:111111111111:orders-failed'
+      const [statement] = withAction(
+        build(
+          { arn: clusterArn, topic: 'orders', destinations: { onFailure } },
+          { arn: clusterArn, topic: 'refunds', destinations: { onFailure } },
+        ),
+        'sqs:SendMessage',
+      )
+      expect(statement.Resource).toEqual([onFailure])
+    })
   })
 })
