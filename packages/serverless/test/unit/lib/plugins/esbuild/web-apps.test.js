@@ -687,7 +687,10 @@ describe('esbuild web apps', () => {
         expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
       })
 
-      test('installs the client when an external entry names its subpath', async () => {
+      test.each([
+        ['names its subpath', '@aws-sdk/client-sts/index.js'],
+        ['is a wildcard that matches its subpath', '*/index.js'],
+      ])('installs the client when an external entry %s', async (_, entry) => {
         // The subpath resolves inside the installed client, so the package
         // that serves it has to be installed.
         const { serviceDir } = await packageService({
@@ -697,11 +700,9 @@ describe('esbuild web apps', () => {
             'src/server.ts':
               'import { marker } from "@aws-sdk/client-sts/index.js"\nconsole.log(marker)\n',
           },
-          build: {
-            esbuild: { external: ['@aws-sdk/client-sts/index.js'] },
-          },
+          build: { esbuild: { external: [entry] } },
         })
-        const entry = await zipFile(
+        const server = await zipFile(
           webAppZipPath(serviceDir, 'api'),
           'src/server.js',
         )
@@ -711,8 +712,18 @@ describe('esbuild web apps', () => {
             'utf8',
           ),
         )
-        expect(entry.includes('fake-sdk-marker')).toBe(false)
+        expect(server.includes('fake-sdk-marker')).toBe(false)
         expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('leaves the client out when the only external entry is a file path', async () => {
+        // A path entry names no package, so the web app still bundles the
+        // client and none is installed.
+        const { bundled, dependencies } = await build({
+          external: [path.join(os.tmpdir(), 'not-a-package.js')],
+        })
+        expect(bundled).toBe(true)
+        expect(dependencies).not.toHaveProperty('@aws-sdk/client-sts')
       })
 
       test('leaves the client out when the web app bundles it', async () => {

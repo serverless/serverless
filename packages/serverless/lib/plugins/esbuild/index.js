@@ -4394,23 +4394,24 @@ class Esbuild {
         ...Object.keys(packageJson.dependencies ?? {}),
         ...Object.keys(composePackageJson.dependencies ?? {}),
       ]
-      // An entry can name a subpath (`pkg/sub`) or a pattern (`@scope/*`),
-      // so compare package roots: the package that serves the subpath is
-      // installed and loaded at runtime too.
-      const externalRoots = webAppExternals.external
-        .filter((entry) => !entry.startsWith('!'))
-        .map((entry) =>
-          entry
-            .split('/')
-            .slice(0, entry.startsWith('@') ? 2 : 1)
-            .join('/'),
-        )
+      // An entry can name a subpath (`pkg/sub`) or use esbuild's single `*`
+      // wildcard, which matches across `/` (`@aws-sdk/*`, `*/index.js`). A
+      // declared package counts when an import of it or one of its subpaths
+      // can match the entry. Negations and file paths name no package.
+      const leavesExternal = (name) =>
+        webAppExternals.external.some((entry) => {
+          if (!entry || /^[!./\\]|^[a-zA-Z]:/.test(entry)) return false
+          const star = entry.indexOf('*')
+          if (star === -1) {
+            return entry === name || entry.startsWith(`${name}/`)
+          }
+          const prefix = entry.slice(0, star)
+          return name.startsWith(prefix) || prefix.startsWith(`${name}/`)
+        })
       const webAppLoadsInstalledPackages =
         buildProperties.packages === 'external' ||
         buildProperties.bundle === false ||
-        declared.some((name) =>
-          externalRoots.some((root) => micromatch.isMatch(name, root)),
-        )
+        declared.some(leavesExternal)
       if (webAppLoadsInstalledPackages) exclude = webAppExternals.exclude
     }
 
