@@ -181,10 +181,14 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
   const waitForStableStack = (stackName) =>
     pollUntil(
       async () => {
-        const { Stacks } = await cfnClient.send(
-          new DescribeStacksCommand({ StackName: stackName }),
-        )
-        return !Stacks[0].StackStatus.endsWith('_IN_PROGRESS')
+        // A stack deleted while waiting is stable too
+        const { Stacks } = await cfnClient
+          .send(new DescribeStacksCommand({ StackName: stackName }))
+          .catch((error) => {
+            if (/does not exist/.test(error?.message ?? '')) return {}
+            throw error
+          })
+        return !Stacks?.[0]?.StackStatus.endsWith('_IN_PROGRESS')
       },
       {
         timeoutMs: 240000,
@@ -344,8 +348,10 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
       // By now the mappings are gone: empty the bucket again and retry once.
       if (FailedBatchesBucketName && (await stackExists(serviceStackName))) {
         await waitForStableStack(serviceStackName)
-        await emptyBucket(FailedBatchesBucketName)
-        await run(['remove'], {}, { expectError: true })
+        if (await stackExists(serviceStackName)) {
+          await emptyBucket(FailedBatchesBucketName)
+          await run(['remove'], {}, { expectError: true })
+        }
       }
       if (await stackExists(serviceStackName)) {
         throw new Error('the stack still exists')
