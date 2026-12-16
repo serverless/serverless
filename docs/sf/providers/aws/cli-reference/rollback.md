@@ -45,7 +45,7 @@ Take the timestamp from [`serverless deploy list`](./deploy-list.md). Without `-
 
 ## What serverless rollback changes in AWS
 
-`serverless rollback --timestamp <timestamp>` finds the deployment folder for that timestamp under `<deploymentPrefix>/<service>/<stage>/` in the deployment bucket, then updates the stack with the template stored there, directly or through a change set as `provider.deploymentMethod` sets. CloudFormation then changes every resource that differs, including function code, which the stored template points to in the same folder. The command waits for the update to finish.
+`serverless rollback --timestamp <timestamp>` finds the deployment folder for that timestamp under `<deploymentPrefix>/<service>/<stage>/` in the deployment bucket, then updates the stack with the template stored there, directly or through a change set as `provider.deploymentMethod` sets. CloudFormation then changes every resource that differs, including function code, which the stored template points to in the same folder. The command waits for the update to finish. In [express mode](../guide/deploying.md#express-mode) (`provider.deploymentMode: express`), CloudFormation finishes once it has applied each resource's configuration, while resources can still be settling.
 
 Run the command from the service directory: it reads the service name, stage and deployment prefix from `serverless.yml`. It uploads nothing and creates no deployment folder.
 

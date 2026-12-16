@@ -79,6 +79,10 @@
       "shard": 3,
       "seconds": 285
     },
+    "tests/integration/express-mode/express-mode.test.js": {
+      "shard": 3,
+      "seconds": 90
+    },
     "tests/integration/license-key/license-key.test.js": {
       "shard": 1,
       "seconds": 10,

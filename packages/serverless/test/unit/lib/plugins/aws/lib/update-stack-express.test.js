@@ -39,6 +39,7 @@ const buildCtx = ({
       },
     },
     getUpdateStackParams: () => ({ StackName: 'shop-dev' }),
+    getCreateStackParams: () => ({ StackName: 'shop-dev' }),
     getCreateChangeSetParams: () => ({ StackName: 'shop-dev' }),
     getExecuteChangeSetParams: () => ({ StackName: 'shop-dev' }),
     waitForChangeSetCreation: async () => ({ Changes: [{}] }),
@@ -60,7 +61,9 @@ const buildCtx = ({
       }),
       request: jest.fn(async (...args) => {
         requests.push(args)
-        if (fail && fail.method === args[1]) throw new Error(fail.message)
+        if (fail && fail.method === args[1]) {
+          throw Object.assign(new Error(fail.message), fail.details)
+        }
         if (args[1] === 'describeStacks') {
           if (describeFails) throw new Error('Access denied')
           return {
@@ -101,6 +104,21 @@ describe('update in Express mode', () => {
     })
   })
 
+  it.each([
+    ['createStack', undefined],
+    ['createChangeSet', 'changesets'],
+  ])(
+    'sends %s of a first deployment through AWS SDK v3',
+    async (method, deploymentMethod) => {
+      const ctx = buildCtx({ express: true, deploymentMethod })
+      await ctx.createFallback()
+      expect(ctx.requests.find(([, m]) => m === method)[3]).toEqual({
+        sdkVersion: 3,
+        ignoreConfiguredEndpointUrls: true,
+      })
+    },
+  )
+
   it('treats "No updates are to be performed" from SDK v3 as no change', async () => {
     const ctx = buildCtx({
       express: true,
@@ -117,6 +135,7 @@ describe('update onto a stack left failed with rollback disabled', () => {
   it.each([
     ['updateStack', undefined],
     ['createChangeSet', 'changesets'],
+    ['executeChangeSet', 'changesets'],
   ])(
     'adds how to deploy again when %s is refused after a standard-mode failure',
     async (method, deploymentMethod) => {
@@ -138,6 +157,22 @@ describe('update onto a stack left failed with rollback disabled', () => {
       ])
     },
   )
+
+  it('keeps the AWS details of the refused call', async () => {
+    const providerError = { code: 'ValidationError', statusCode: 400 }
+    const ctx = buildCtx({
+      stackMode: 'STANDARD',
+      fail: {
+        method: 'updateStack',
+        message: FAILED_STATE_MESSAGE,
+        details: { providerError, statusCode: 400, requestId: 'req-1' },
+      },
+    })
+    const error = await ctx.update().catch((e) => e)
+    expect(error.providerError).toBe(providerError)
+    expect(error.statusCode).toBe(400)
+    expect(error.requestId).toBe('req-1')
+  })
 
   it('names express mode when the failed deployment used it', async () => {
     const ctx = buildCtx({

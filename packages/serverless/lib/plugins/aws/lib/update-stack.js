@@ -44,10 +44,15 @@ export default {
     const settings = failedInExpressMode
       ? '"provider.deploymentMode: express" and without "provider.disableRollback: false"'
       : '"provider.disableRollback: true"'
-    return new ServerlessError(
+    const hinted = new ServerlessError(
       `${message}\nThe previous deployment failed with rollback disabled, so the stack accepts only a deployment with the same settings until one completes. Deploy again with ${settings}, or run "serverless remove" and deploy again.`,
       'AWS_CLOUDFORMATION_STACK_FAILED_WITH_ROLLBACK_DISABLED',
     )
+    // Keep the AWS details of the original error for error reporting
+    for (const key of ['providerError', 'statusCode', 'requestId']) {
+      if (error?.[key] !== undefined) hinted[key] = error[key]
+    }
+    return hinted
   },
 
   async createFallback() {
@@ -207,11 +212,17 @@ export default {
       }
 
       log.info('Executing created change set')
-      await this.provider.request(
-        'CloudFormation',
-        'executeChangeSet',
-        executeChangeSetParams,
-      )
+      try {
+        await this.provider.request(
+          'CloudFormation',
+          'executeChangeSet',
+          executeChangeSetParams,
+        )
+      } catch (e) {
+        // In standard mode CloudFormation accepts the change set and refuses
+        // to execute it on a stack left failed with rollback disabled
+        throw await this.withRollbackDisabledHint(e, stackName)
+      }
       monitorCfData = changeSetDescription
     }
 

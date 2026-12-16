@@ -4,9 +4,9 @@ import { log, progress } from '@serverless/util'
 
 const inactiveStateNames = new Set(['REVIEW_IN_PROGRESS'])
 // States of a stack whose first deployment failed with rollback on.
-// CloudFormation accepts no update there. Standard mode avoids them with
-// OnFailure: DELETE, which Express mode does not accept, so in Express mode the
-// deploy stops and points to `serverless remove`
+// CloudFormation accepts no update there. A standard-mode CreateStack avoids
+// them with OnFailure: DELETE, which Express mode does not accept, so in Express
+// mode the deploy stops and points to `serverless remove`
 const rolledBackFirstDeploymentStates = new Set([
   'ROLLBACK_IN_PROGRESS',
   'ROLLBACK_COMPLETE',
