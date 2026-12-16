@@ -184,7 +184,7 @@ describe('addProxyToAwsClient', () => {
   })
 
   describe("AWS_CLIENT_TIMEOUT on the client's own handler", () => {
-    const handlerConfigWith = (env) => {
+    const handlerConfigWith = (env, options) => {
       Object.assign(process.env, env)
       const updates = {}
       const requestHandler = {
@@ -192,7 +192,7 @@ describe('addProxyToAwsClient', () => {
           updates[key] = value
         }),
       }
-      addProxyToAwsClient({ config: { requestHandler } })
+      addProxyToAwsClient({ config: { requestHandler } }, options)
       return updates
     }
 
@@ -206,13 +206,22 @@ describe('addProxyToAwsClient', () => {
         'with a proxy, for requests that go direct',
         { HTTPS_PROXY: 'http://s:2' },
       ],
-    ])('sets the connection and request timeouts %s', (_, env) => {
+    ])('sets the connection and socket timeouts %s', (_, env) => {
       expect(handlerConfigWith({ ...env, AWS_CLIENT_TIMEOUT: '5000' })).toEqual(
         {
           connectionTimeout: 5000,
-          requestTimeout: 5000,
+          socketTimeout: 5000,
         },
       )
+    })
+
+    test('keeps a timeout the caller passes', () => {
+      expect(
+        handlerConfigWith(
+          { AWS_CLIENT_TIMEOUT: '120000' },
+          { connectionTimeout: 4000 },
+        ),
+      ).toEqual({ socketTimeout: 120000 })
     })
 
     test('leaves the handler as it is when the variable is unset or not a number', () => {

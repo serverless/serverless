@@ -200,8 +200,9 @@ export function addProxyToAwsClient(client, options = {}) {
 
   // A proxied handler gets AWS_CLIENT_TIMEOUT from the proxy options below; the
   // client's own handler, which sends every request when no proxy applies,
-  // gets it here
-  applyClientTimeoutFromEnv(client.config.requestHandler)
+  // gets it here. A timeout the caller passes in `options` wins, as it does
+  // for the proxy options.
+  applyClientTimeoutFromEnv(client.config.requestHandler, options)
 
   // Check if AWS endpoints should bypass the proxy based on NO_PROXY
   // Note: shouldBypassProxy only returns true when NO_PROXY patterns actually match,
@@ -224,17 +225,21 @@ export function addProxyToAwsClient(client, options = {}) {
 }
 
 /**
- * Applies AWS_CLIENT_TIMEOUT (milliseconds) as the connection and request
- * timeout of an AWS SDK v3 HTTP handler, as the SDK v2 requests do.
+ * Applies AWS_CLIENT_TIMEOUT (milliseconds) as the connection and socket
+ * timeout of an AWS SDK v3 HTTP handler, as the proxy options below and the
+ * SDK v2 requests do, unless `overrides` sets that timeout.
  */
-function applyClientTimeoutFromEnv(handler) {
+function applyClientTimeoutFromEnv(handler, overrides = {}) {
   const timeoutEnv =
     process.env.AWS_CLIENT_TIMEOUT || process.env.aws_client_timeout
   const timeoutMs = timeoutEnv ? parseInt(timeoutEnv, 10) : undefined
   if (!Number.isFinite(timeoutMs)) return
   if (typeof handler?.updateHttpClientConfig !== 'function') return
-  handler.updateHttpClientConfig('connectionTimeout', timeoutMs)
-  handler.updateHttpClientConfig('requestTimeout', timeoutMs)
+  for (const key of ['connectionTimeout', 'socketTimeout']) {
+    if (overrides?.[key] === undefined) {
+      handler.updateHttpClientConfig(key, timeoutMs)
+    }
+  }
 }
 
 /**
