@@ -124,7 +124,7 @@ webApps:
     entry: src/server.ts
 ```
 
-With the default esbuild settings, the AWS SDK clients (`@aws-sdk/*`) a web app imports are bundled into it. The Lambda Web Functions runtimes don't include the AWS SDK, so a client that is not bundled is installed into the artifact's `node_modules` from `dependencies` in your `package.json`, like any other dependency. That is the case with `packages: external`, and when a `build.esbuild.external` entry such as `'@aws-sdk/*'` matches the client:
+With the default esbuild settings, the AWS SDK clients (`@aws-sdk/*`) a web app imports are bundled into it. The Lambda Web Functions runtimes don't include the AWS SDK, so a service with a web app has no default `build.esbuild.exclude` entry for it: every `@aws-sdk/*` package that `dependencies` in your `package.json` lists is installed into the artifact's `node_modules`, like any other dependency, whether or not the bundle already contains it. A web app loads the installed copy only when the client is left out of its bundle. That is the case with `packages: external`, and when a `build.esbuild.external` entry such as `'@aws-sdk/*'` matches the client:
 
 ```yaml
 build:
@@ -134,9 +134,20 @@ build:
 
 To have a client bundled instead, remove or narrow the `external` entry so that it no longer matches the client. With `bundle: false`, dependencies are installed only when `packages: external` or an `external` list is set ([Dependencies without bundling](./building.md#dependencies-without-bundling)).
 
-Functions and web apps share the generated `package.json` and `node_modules`, so the `@aws-sdk/*` packages installed for a web app are also in the function artifacts of the service. Functions keep the SDK external in their own bundles, and a function loads the installed copy when one is present.
+Functions and web apps share the generated `package.json` and `node_modules`, so the installed `@aws-sdk/*` packages are also in the function artifacts of the service. Functions keep the SDK external in their own bundles, and a function loads the installed copy when one is present.
 
 A `build.esbuild.exclude` entry decides what is installed into `node_modules`, not what esbuild bundles. `exclude: ['@aws-sdk/*']` removes the SDK clients from `node_modules`; to keep one, negate it after that entry (`'!@aws-sdk/client-dynamodb'`). A negation on its own matches every other package, so always write it after `'@aws-sdk/*'`.
+
+When every web app in the service bundles its SDK clients, as with the default esbuild settings, no web app loads the installed copies, and they add to the size of each artifact. To leave them out, exclude them:
+
+```yaml
+build:
+  esbuild:
+    exclude:
+      - '@aws-sdk/*'
+```
+
+Don't set this entry when a web app leaves a client out of its bundle (`packages: external`, or an `external` entry that matches the client): that web app needs the installed copy, and without it every request gets HTTP `502` with `Runtime.ImportCodeError` ([Requests return `502` after a successful deploy](#requests-return-502-after-a-successful-deploy)). The entry also applies to the functions of the service, which then load the AWS SDK that their Node.js runtime provides.
 
 ### JavaScript without bundling
 
