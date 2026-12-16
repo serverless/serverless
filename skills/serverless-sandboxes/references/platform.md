@@ -253,9 +253,10 @@ version (later, `crypto` values differ on any base image, while values
 created before the snapshot and `Math.random()` still repeat; `dev` starts a
 fresh container per launch, so run-time values never repeat there, though a
 value written into the image during the build does). Launch three instances and
-compare a random value from each — three, because an image version has two
-builds, each with its own snapshot, so at least two of three instances share
-a build:
+compare a random value from each. Lambda builds each image version once per
+Graviton chip generation, and each build has its own snapshot, so two
+instances can differ only because they started from different builds. With
+three, at least two start from the same build:
 
 ```bash
 for i in 1 2 3; do serverless invoke --sandbox <name>; done

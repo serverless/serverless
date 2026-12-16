@@ -313,7 +313,7 @@ In Python, `secrets`, `uuid.uuid4()` and `os.urandom()` differ per instance. The
 
 ### Check that values differ per instance
 
-Run the check right after a deploy that built a new image version, on the deployed sandbox: on a Node.js build that bundles OpenSSL, `crypto` values repeat only while the image version is less than about an hour old, and [`serverless dev`](#what-the-local-api-emulates) starts a fresh container per launch. Values created before the snapshot and `Math.random()` repeat at any age. Launch three instances and compare a random value from each. Three, because an image version has two builds, each with its own snapshot, so at least two of three instances start from the same build.
+Run the check right after a deploy that built a new image version, on the deployed sandbox: on a Node.js build that bundles OpenSSL, `crypto` values repeat only while the image version is less than about an hour old, and [`serverless dev`](#what-the-local-api-emulates) starts a fresh container per launch. Values created before the snapshot and `Math.random()` repeat at any age. Launch three instances and compare a random value from each. Lambda builds each image version once per Graviton chip generation, and each build has its own snapshot, so two instances can differ only because they started from different builds. With three, at least two start from the same build.
 
 For a sandbox named `echo` whose response includes a value from `crypto.randomUUID()`:
 
