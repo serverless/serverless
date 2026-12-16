@@ -17,6 +17,8 @@ jest.unstable_mockModule('@aws-sdk/client-cloudwatch-logs', () => ({
 const { default: AwsLogsSandbox } =
   await import('../../../../../lib/plugins/aws/logs-sandbox.js')
 
+const result = jest.fn()
+
 function makeInstance(options, sandboxes) {
   const serverless = {
     service: { service: 'svc', sandboxes },
@@ -27,7 +29,7 @@ function makeInstance(options, sandboxes) {
     }),
   }
   return new AwsLogsSandbox(serverless, options, {
-    log: { notice() {}, error() {} },
+    log: { notice() {}, error() {}, result },
   })
 }
 
@@ -51,6 +53,8 @@ test('filters + prints events for the resolved sandbox', async () => {
   expect(send.mock.calls[0][0].input.logGroupName).toBe(
     '/aws/lambda-microvms/svc-echo-dev',
   )
+  // Log lines are the command's result: on stdout, through the logger
+  expect(result).toHaveBeenCalledWith('hello')
 })
 
 // M1 — resolveTarget must require a non-empty string sandbox name

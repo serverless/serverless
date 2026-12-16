@@ -39,6 +39,8 @@ serverless deploy list
 
 Both commands also accept the options every command takes: `--param="key=value"` (repeatable), `--org`, `--app`, `--verbose`, `--debug` and `--help` (`-h`).
 
+Both commands print their listing on [standard output](./README.md#standard-output-and-standard-error), and progress lines and other messages on standard error.
+
 ## Deployments that serverless deploy list shows
 
 `serverless deploy list` reads the folders under `<deploymentPrefix>/<service>/<stage>/` in the deployment bucket. Each [`serverless deploy`](./deploy.md) that uploads creates one folder, and keeps the newest `provider.deploymentBucket.maxPreviousDeploymentArtifacts` (default `5`); with `codeStorageMode: reference` it keeps all of them until [`serverless prune --includeArtifacts`](./prune.md) removes them.

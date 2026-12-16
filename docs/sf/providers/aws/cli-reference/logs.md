@@ -39,6 +39,8 @@ REPORT - 8f2c1c55-0f1e-4f1a-9d47-3d1f3e6a2b10
 Duration: 2.31 ms	Billed Duration: 3 ms	Memory Size: 1024 MB	Max Memory Used: 68 MB
 ```
 
+The log events go to [standard output](./README.md#standard-output-and-standard-error); the `Logs Start Time` line, the `No logs found` line and every other message go to standard error, so `serverless logs --function hello | grep ERROR` searches the events alone.
+
 Log events reach CloudWatch Logs a few seconds after an invocation, so run the command again when the latest invocation is missing.
 
 ## Options

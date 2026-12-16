@@ -28,6 +28,7 @@ import {
 } from './utils.js'
 import { Api } from './resources/Api.js'
 import { Naming } from './resources/Naming.js'
+import waitWhileStdoutOpen from '../../../utils/wait-while-stdout-open.js'
 
 const CONSOLE_BASE_URL = 'https://console.aws.amazon.com'
 
@@ -456,11 +457,13 @@ class ServerlessAppsyncPlugin {
       ? DateTime.fromMillis(lastTs + 1).toISO()
       : this.options.startTime
 
-    if (this.options.tail) {
+    // Stop tailing once the reader of stdout has gone (`appsync logs --tail | head -n 5`)
+    if (this.options.tail && !process.stdout.closedByReader) {
       const interval = this.options.interval
         ? parseInt(this.options.interval, 10)
         : 1000
-      await wait(interval)
+      await waitWhileStdoutOpen(interval)
+      if (process.stdout.closedByReader) return
       await this.showLogs(logGroupName, newNextToken)
     }
   }

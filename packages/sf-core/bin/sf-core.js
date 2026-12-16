@@ -2,6 +2,7 @@
 import fs from 'fs'
 import gracefulFs from 'graceful-fs'
 import { startsWithBlankLine } from './blankLine.js'
+import { endQuietlyOnClosedStdout } from './closedStdout.js'
 import { hideBin } from 'yargs/helpers'
 import {
   noteStartupBlankLine,
@@ -19,13 +20,10 @@ import { failOnStall } from '../src/utils/cli/fail-on-stall.js'
 
 gracefulFs.gracefulify(fs)
 
-// The blank line the CLI starts with (on stdout) is above the first line of stderr only when both
-// show on one terminal; in a pipe or a file the two may be read apart.
-noteStartupBlankLine(
-  startsWithBlankLine(process.argv) &&
-    process.stdout.isTTY &&
-    process.stderr.isTTY,
-)
+// The blank line the CLI starts with is on stderr, right above its first line.
+noteStartupBlankLine(startsWithBlankLine(process.argv))
+
+endQuietlyOnClosedStdout()
 
 /**
  * CLI Entry Point

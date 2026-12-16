@@ -169,7 +169,7 @@ const commandUsage = async ({ auth, versionFramework }) => {
 
   progressMain.remove()
 
-  logger.notice(
+  logger.result(
     `The ${style.bold.underline(auth.orgName)} org used ${style.bold.underline(`${instances.length} Instance Credits`)} this month.`,
   )
   logger.blankLine()

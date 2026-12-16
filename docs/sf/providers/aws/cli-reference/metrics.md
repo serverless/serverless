@@ -37,6 +37,8 @@ Errors: 3
 Average Duration: 118.42ms
 ```
 
+The report goes to [standard output](./README.md#standard-output-and-standard-error), and progress lines and other messages to standard error.
+
 ## Options
 
 `serverless metrics` accepts these options:

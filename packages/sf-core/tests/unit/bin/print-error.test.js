@@ -193,7 +193,7 @@ describe('one blank line before the error', () => {
 
   test('in a terminal, as the first output: the CLI started with a blank line, or not (--json)', () => {
     const started = screenOf({ terminal: true }, () => {
-      process.stdout.write('\n')
+      process.stderr.write('\n')
       logging.noteStartupBlankLine(true)
       progress.get('main').notice('Initializing')
       printError(failure())

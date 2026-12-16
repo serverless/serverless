@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc.js'
-import wait from 'timers-ext/promise/sleep.js'
+import waitWhileStdoutOpen from '../../utils/wait-while-stdout-open.js'
 import { style } from '@serverless/util'
 import ServerlessError from '../../serverless-error.js'
 import { getLogicalId } from './bedrock-agentcore/utils/naming.js'
@@ -181,7 +181,7 @@ class AwsLogsAgent {
    */
   async showLogs(logStreamNames) {
     if (!logStreamNames || !logStreamNames.length) {
-      if (this.options.tail) {
+      if (this.options.tail && !process.stdout.closedByReader) {
         const newLogStreamNames = await this.getLogStreams()
         return this.showLogs(newLogStreamNames)
       }
@@ -247,7 +247,7 @@ class AwsLogsAgent {
       results.events.forEach((e) => {
         const msg = e.message.trimEnd()
         if (msg) {
-          this.logger.notice(msg)
+          this.logger.result(msg)
         }
       })
     }
@@ -258,14 +258,16 @@ class AwsLogsAgent {
       delete this.options.nextToken
     }
 
-    if (this.options.tail) {
+    // Stop tailing once the reader of stdout has gone (`logs --tail | head -n 5`)
+    if (this.options.tail && !process.stdout.closedByReader) {
       this.progress.notice(`Listening ${style.aside(startTimeHumanReadable)}`)
 
       if (results.events && results.events.length) {
         this.options.startTime = results.events.at(-1).timestamp + 1
       }
 
-      await wait(this.options.interval)
+      await waitWhileStdoutOpen(this.options.interval)
+      if (process.stdout.closedByReader) return
       const newLogStreamNames = await this.getLogStreams()
       await this.showLogs(newLogStreamNames)
     }

@@ -53,7 +53,10 @@ export default async function ({
     )
   }
 
-  log.write(`${style.aside('service:')} ${service}
+  // Results go to stdout; the spinner, on stderr, would add a blank line after each
+  mainProgress.remove()
+
+  log.result(`${style.aside('service:')} ${service}
 ${style.aside('stage:')} ${stage}
 ${style.aside('region:')} ${region}
 ${style.aside('stack:')} ${stack.name}`)
@@ -61,11 +64,11 @@ ${style.aside('stack:')} ${stack.name}`)
   const hasOutputs = stack.outputs && Object.keys(stack.outputs).length > 0
 
   if (hasOutputs) {
-    log.write(style.aside(`outputs:`))
+    log.result(style.aside(`outputs:`))
     for (const key in stack.outputs) {
-      log.write(`   ${style.aside(key)}: ${stack.outputs[key]}`)
+      log.result(`   ${style.aside(key)}: ${stack.outputs[key]}`)
     }
-    log.write(' ')
+    log.result('')
   }
 
   const state = {
