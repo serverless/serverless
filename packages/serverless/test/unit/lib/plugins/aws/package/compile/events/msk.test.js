@@ -230,6 +230,42 @@ describe('AwsCompileMSKEvents', () => {
       ).toHaveLength(1)
     })
 
+    it('keeps only discovery grants on the shared role for a function with its own role', () => {
+      awsCompileMSKEvents.serverless.service.functions = {
+        first: {
+          role: 'arn:aws:iam::111111111111:role/custom',
+          events: [
+            { msk: { arn: mskArn, topic, saslScram512: saslScram512Arn } },
+          ],
+        },
+        second: {
+          role: 'arn:aws:iam::111111111111:role/custom',
+          events: [{ msk: { arn: mskArn, topic } }],
+        },
+      }
+
+      awsCompileMSKEvents.compileMSKEvents()
+
+      const statements =
+        awsCompileMSKEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources.IamRoleLambdaExecution
+          .Properties.Policies[0].PolicyDocument.Statement
+      expect(statements).toEqual([
+        {
+          Effect: 'Allow',
+          Action: [
+            'kafka:DescribeCluster',
+            'kafka:DescribeClusterV2',
+            'kafka:GetBootstrapBrokers',
+          ],
+          Resource: [mskArn],
+        },
+        expect.objectContaining({
+          Action: expect.arrayContaining(['ec2:CreateNetworkInterface']),
+        }),
+      ])
+    })
+
     it('should add EC2 IAM statement to default role', () => {
       awsCompileMSKEvents.serverless.service.functions = {
         first: {

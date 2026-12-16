@@ -71,13 +71,22 @@ export const getMskClusterChildArn = (clusterArn, kind, suffix) => {
  * - `destinations.onFailure`: send to the queue, topic or bucket; for a
  *   `kafka://` topic with IAM authentication, write to it.
  *
- * @param {{functionName: string, functionObject: {events?: unknown[]}}} params
+ * `discoveryClusterArns` adds clusters that get only the discovery and EC2
+ * statements: the clusters of functions with a role of their own, whose
+ * authentication and destination grants belong on that role.
+ *
+ * @param {{functionName: string, functionObject: {events?: unknown[]}, discoveryClusterArns?: unknown[]}} params
  * @returns {object[]}
  */
-export const buildMskStatements = ({ functionName, functionObject }) => {
-  if (!Array.isArray(functionObject.events)) return []
-
-  const clusters = []
+export const buildMskStatements = ({
+  functionName,
+  functionObject,
+  discoveryClusterArns = [],
+}) => {
+  const clusters = [...discoveryClusterArns]
+  const events = Array.isArray(functionObject.events)
+    ? functionObject.events
+    : []
   const scramSecrets = []
   const scramClusters = []
   const connectClusters = []
@@ -85,7 +94,7 @@ export const buildMskStatements = ({ functionName, functionObject }) => {
   const groupArns = []
   const onFailureStatements = createOnFailureStatements()
 
-  for (const event of functionObject.events) {
+  for (const event of events) {
     if (!event || !event.msk) continue
     const { arn, topic, saslScram512, consumerGroupId, destinations } =
       event.msk

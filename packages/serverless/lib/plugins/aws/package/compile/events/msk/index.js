@@ -138,6 +138,7 @@ provisionedPollers:
     // The shared role gets one set of statements for the msk events of every
     // function that uses it, which keeps its policy small
     const sharedRoleEvents = []
+    const sharedRoleDiscoveryClusters = []
     this.serverless.service.getAllFunctions().forEach((functionName) => {
       const functionObj = this.serverless.service.getFunction(functionName)
       const cfTemplate =
@@ -305,22 +306,33 @@ provisionedPollers:
       })
 
       if (!skipGlobalRolePermissions) {
-        sharedRoleEvents.push(
-          ...functionObj.events.filter((event) => event.msk),
+        const mskEvents = functionObj.events.filter(
+          (event) => event && event.msk,
         )
+        if (functionObj.role) {
+          // A function with its own role keeps only the discovery and EC2
+          // grants it has always put on the shared role; its secret, topic
+          // and destination grants belong on its own role
+          sharedRoleDiscoveryClusters.push(
+            ...mskEvents.map((event) => event.msk.arn).filter(Boolean),
+          )
+        } else {
+          sharedRoleEvents.push(...mskEvents)
+        }
       }
     })
 
     const cfTemplate =
       this.serverless.service.provider.compiledCloudFormationTemplate
     if (
-      sharedRoleEvents.length &&
+      (sharedRoleEvents.length || sharedRoleDiscoveryClusters.length) &&
       cfTemplate.Resources.IamRoleLambdaExecution
     ) {
       cfTemplate.Resources.IamRoleLambdaExecution.Properties.Policies[0].PolicyDocument.Statement.push(
         ...buildMskStatements({
           functionName: 'shared role',
           functionObject: { events: sharedRoleEvents },
+          discoveryClusterArns: sharedRoleDiscoveryClusters,
         }),
       )
     }
