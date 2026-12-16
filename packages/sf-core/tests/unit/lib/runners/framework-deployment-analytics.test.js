@@ -14,12 +14,12 @@ const detailsFor = (config) =>
     command: ['deploy'],
   })
 
-test('attaches the deploymentMode block in express mode', () => {
+test('attaches the deployment block in express mode', () => {
   const details = detailsFor({
     service: 'svc',
     provider: { name: 'aws', deploymentMode: 'Express' },
   })
-  expect(details.deploymentMode).toEqual({ mode: 'express', rollback: 'off' })
+  expect(details.deployment).toEqual({ mode: 'express', rollback: 'off' })
 })
 
 test('reports rollback on when disableRollback is false', () => {
@@ -31,7 +31,7 @@ test('reports rollback on when disableRollback is false', () => {
       disableRollback: false,
     },
   })
-  expect(details.deploymentMode).toEqual({ mode: 'express', rollback: 'on' })
+  expect(details.deployment).toEqual({ mode: 'express', rollback: 'on' })
 })
 
 test('omits the field in standard mode', () => {
@@ -39,7 +39,7 @@ test('omits the field in standard mode', () => {
     service: 'svc',
     provider: { name: 'aws', deploymentMode: 'standard' },
   })
-  expect(details).not.toHaveProperty('deploymentMode')
+  expect(details).not.toHaveProperty('deployment')
 })
 
 test('a throwing config getter does not break the event', () => {
@@ -51,5 +51,5 @@ test('a throwing config getter does not break the event', () => {
     },
   })
   const details = detailsFor({ service: 'svc', provider })
-  expect(details).not.toHaveProperty('deploymentMode')
+  expect(details).not.toHaveProperty('deployment')
 })

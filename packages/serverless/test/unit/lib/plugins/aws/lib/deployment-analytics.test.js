@@ -1,16 +1,16 @@
 import { describe, it, expect } from '@jest/globals'
 
-const { buildDeploymentModeAnalytics } =
-  await import('../../../../../../lib/plugins/aws/lib/deployment-mode-analytics.js')
+const { buildDeploymentAnalytics } =
+  await import('../../../../../../lib/plugins/aws/lib/deployment-analytics.js')
 
-describe('buildDeploymentModeAnalytics', () => {
+describe('buildDeploymentAnalytics', () => {
   it.each([
     [{ deploymentMode: 'express' }, 'off'],
     [{ deploymentMode: 'EXPRESS', disableRollback: true }, 'off'],
     [{ deploymentMode: 'express', disableRollback: false }, 'on'],
   ])('reports Express mode for %j', (provider, rollback) => {
-    expect(buildDeploymentModeAnalytics({ provider })).toEqual({
-      deploymentMode: { mode: 'express', rollback },
+    expect(buildDeploymentAnalytics({ provider })).toEqual({
+      deployment: { mode: 'express', rollback },
     })
   })
 
@@ -22,7 +22,7 @@ describe('buildDeploymentModeAnalytics', () => {
     [undefined],
     [null],
   ])('reports nothing for %j', (config) => {
-    expect(buildDeploymentModeAnalytics(config)).toEqual({})
+    expect(buildDeploymentAnalytics(config)).toEqual({})
   })
 
   it('never throws', () => {
@@ -31,6 +31,6 @@ describe('buildDeploymentModeAnalytics', () => {
         throw new Error('boom')
       },
     }
-    expect(buildDeploymentModeAnalytics(config)).toEqual({})
+    expect(buildDeploymentAnalytics(config)).toEqual({})
   })
 })

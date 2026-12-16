@@ -1,6 +1,7 @@
 /**
- * Pure builder for the `deploymentMode` block of the
- * sfcore.analysis.generated.v1 analytics event. Consumed by the sf-core
+ * Pure builder for the `deployment` block of the
+ * sfcore.analysis.generated.v1 analytics event, which reports how the service
+ * deploys its stack (today the `provider.deploymentMode` settings). Consumed by the sf-core
  * framework runner's getAnalysisEventDetails().
  *
  * Contract (mirrors the changeDetection analytics builder):
@@ -10,7 +11,7 @@
  *  - HARD REQUIREMENT: total function, never throws; malformed input
  *    degrades to {} so analytics can never break a user command.
  */
-export const buildDeploymentModeAnalytics = (config) => {
+export const buildDeploymentAnalytics = (config) => {
   try {
     const { deploymentMode, disableRollback } = config?.provider ?? {}
     if (
@@ -20,7 +21,7 @@ export const buildDeploymentModeAnalytics = (config) => {
       return {}
     }
     return {
-      deploymentMode: {
+      deployment: {
         mode: 'express',
         rollback: disableRollback === false ? 'on' : 'off',
       },
