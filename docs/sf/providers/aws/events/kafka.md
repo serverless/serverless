@@ -68,21 +68,21 @@ Lambda must reach the brokers: either they have public endpoints, or you give th
 
 The `kafka` event accepts these keys:
 
-| Key                         | Type                                         | Default                      | Description                                                    |
-| --------------------------- | -------------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
-| `accessConfigurations`      | object                                       | Required                     | Authentication and VPC settings; at least one key              |
-| `bootstrapServers`          | list of `host:port` strings                  | Required                     | The cluster's bootstrap brokers                                |
-| `topic`                     | string                                       | Required                     | The topic to consume                                           |
-| `consumptionMode`           | `stream` or `queue`                          | `stream`                     | How Lambda reads the topic; see [Queue mode](#queue-mode)      |
-| `consumerGroupId`           | string, up to 200 characters                 | Not set                      | The Kafka consumer group to join (share group in queue mode)   |
-| `startingPosition`          | `TRIM_HORIZON`, `LATEST` or `AT_TIMESTAMP`   | `TRIM_HORIZON`               | Where Lambda starts reading                                    |
-| `startingPositionTimestamp` | number, Unix time in seconds                 | Required with `AT_TIMESTAMP` | The time to start reading from                                 |
-| `batchSize`                 | number, `1`–`10000`                          | `100`                        | The largest number of records in one invocation                |
-| `maximumBatchingWindow`     | number, `0`–`300` seconds                    | 500 ms                       | How long Lambda gathers records before it invokes the function |
-| `filterPatterns`            | list of 1–10 patterns (5 in queue mode)      | No filter                    | Patterns a record must match to reach the function             |
-| `enabled`                   | boolean                                      | `true`                       | Whether Lambda polls the topic                                 |
-| `provisionedPollers`        | object, or `false`                           | Not set: on-demand mode      | Provisioned mode settings                                      |
-| `destinations.onFailure`    | SQS queue or SNS topic ARN, or `{arn, type}` | Not set                      | Where Lambda sends a record of each batch it stops retrying    |
+| Key                         | Type                                                                       | Default                      | Description                                                    |
+| --------------------------- | -------------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
+| `accessConfigurations`      | object                                                                     | Required                     | Authentication and VPC settings; at least one key              |
+| `bootstrapServers`          | list of `host:port` strings                                                | Required                     | The cluster's bootstrap brokers                                |
+| `topic`                     | string                                                                     | Required                     | The topic to consume                                           |
+| `consumptionMode`           | `stream` or `queue`                                                        | `stream`                     | How Lambda reads the topic; see [Queue mode](#queue-mode)      |
+| `consumerGroupId`           | string, up to 200 characters                                               | Not set                      | The Kafka consumer group to join (share group in queue mode)   |
+| `startingPosition`          | `TRIM_HORIZON`, `LATEST` or `AT_TIMESTAMP`                                 | `TRIM_HORIZON`               | Where Lambda starts reading                                    |
+| `startingPositionTimestamp` | number, Unix time in seconds                                               | Required with `AT_TIMESTAMP` | The time to start reading from                                 |
+| `batchSize`                 | number, `1`–`10000`                                                        | `100`                        | The largest number of records in one invocation                |
+| `maximumBatchingWindow`     | number, `0`–`300` seconds                                                  | 500 ms                       | How long Lambda gathers records before it invokes the function |
+| `filterPatterns`            | list of 1–10 patterns (5 in queue mode)                                    | No filter                    | Patterns a record must match to reach the function             |
+| `enabled`                   | boolean                                                                    | `true`                       | Whether Lambda polls the topic                                 |
+| `provisionedPollers`        | object, or `false`                                                         | Not set: on-demand mode      | Provisioned mode settings                                      |
+| `destinations.onFailure`    | SQS queue, SNS topic or S3 bucket ARN, `{arn, type}`, or `kafka://<topic>` | Not set                      | Where Lambda sends a record of each batch it stops retrying    |
 
 ## Authentication
 
@@ -202,8 +202,8 @@ Without `consumerGroupId`, Lambda names the share group after the mapping's ID, 
 What happens to a batch whose invocation fails depends on the scaling mode and on `destinations.onFailure`:
 
 - On-demand mode, no destination: the cluster delivers the failing records again, up to its `group.share.delivery.count.limit` (5 by default), and then archives them. Nothing records which records were archived.
-- On-demand mode with `destinations.onFailure`: Lambda retries the whole batch, then sends a record of it (topic, partition and offsets, not the record values) to the destination. The batch's other records are processed again on each retry.
-- Provisioned mode: Lambda also offers Kafka retry settings (maximum retry attempts, splitting a failing batch), which the `kafka` event has no keys for; see [Kafka retry configurations](https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html).
+- On-demand mode with `destinations.onFailure`: Lambda retries the whole batch, then sends a record of it to the destination: the topic, partition and offsets, and for an S3 bucket also the records. The batch's other records are processed again on each retry.
+- Provisioned mode: `destinations.onFailure` also takes a topic in the same cluster (see [Send failed records to a Kafka topic](#send-failed-records-to-a-kafka-topic)). Lambda also offers Kafka retry settings (maximum retry attempts, splitting a failing batch), which the `kafka` event has no keys for; see [Kafka retry configurations](https://docs.aws.amazon.com/lambda/latest/dg/kafka-retry-configurations.html).
 
 ### Switch an existing event between stream and queue mode
 
@@ -329,7 +329,7 @@ See [Provisioned mode for Kafka event source mappings](https://docs.aws.amazon.c
 
 ## On-failure destination
 
-The `kafka` event's `destinations.onFailure` names an SQS queue or SNS topic that receives a record of each batch Lambda stops retrying: the topic, partition and offsets of the batch, not the record values. Set it to the queue's or topic's ARN:
+The `kafka` event's `destinations.onFailure` names where Lambda sends a record of each batch it stops retrying: an SQS queue, an SNS topic, an S3 bucket, or a topic in the same cluster. A queue or topic in SQS or SNS receives the topic, partition and offsets of the batch, not the record values; an S3 bucket or a Kafka topic also receives the records. The Framework doesn't create the destination. For a queue, an SNS topic or a bucket, set `onFailure` to its ARN:
 
 ```yaml
 functions:
@@ -346,7 +346,7 @@ functions:
             onFailure: arn:aws:sqs:us-east-1:123456789012:orders-failed
 ```
 
-When the ARN is a CloudFormation reference, `onFailure` takes an object with the reference in `arn` and the destination's `type`, `sqs` or `sns`:
+When the ARN is a CloudFormation reference, `onFailure` takes an object with the reference in `arn` and the destination's `type`: `sqs`, `sns` or `s3`:
 
 ```yaml
 destinations:
@@ -356,7 +356,78 @@ destinations:
     type: sqs
 ```
 
-The `kafka` event takes SQS queues and SNS topics as destinations. The Framework adds `sqs:ListQueues` and `sqs:SendMessage`, or `sns:Publish`, on the destination to the execution role it generates. See [Retaining records of Kafka invocations](https://docs.aws.amazon.com/lambda/latest/dg/kafka-on-failure.html).
+The Framework adds `sqs:ListQueues` and `sqs:SendMessage` on a queue, or `sns:Publish` on an SNS topic, to the execution role it generates. See [Retaining records of Kafka invocations](https://docs.aws.amazon.com/lambda/latest/dg/kafka-on-failure.html).
+
+### Send failed records to an S3 bucket
+
+To keep the failed records themselves, set the `kafka` event's `destinations.onFailure` to an S3 bucket ARN, or to an object with `arn` and `type: s3` for a bucket in the same `serverless.yml`:
+
+```yaml
+functions:
+  compute:
+    handler: handler.compute
+    events:
+      - kafka:
+          accessConfigurations:
+            saslScram512Auth: arn:aws:secretsmanager:us-east-1:123456789012:secret:MyBrokerSecret
+          bootstrapServers:
+            - broker1.example.com:9092
+          topic: orders
+          destinations:
+            onFailure:
+              arn:
+                Fn::GetAtt: [FailedRecordsBucket, Arn]
+              type: s3
+```
+
+Lambda writes one JSON object to the bucket for each failed batch. The object holds `requestContext` (with the `condition`, such as `RetryAttemptsExhausted`, and `approximateInvokeCount`), `responseContext`, the batch's topic, partition and offsets, and, under `payload`, the invocation event with the batch's records.
+
+The Framework adds `s3:PutObject` and `s3:ListBucket` on the bucket and on `<bucket ARN>/*` to the execution role it generates. When the bucket is encrypted with a customer managed AWS KMS key (SSE-KMS), the role also needs `kms:GenerateDataKey` on that key. The Framework doesn't add this permission; add it in `provider.iam.role.statements`:
+
+```yaml
+provider:
+  name: aws
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action: kms:GenerateDataKey
+          Resource: arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab
+```
+
+Lambda checks that the role can list the bucket and write to it, including the use of the key, when it creates the event source mapping. Without `kms:GenerateDataKey`, the deploy stops with a Lambda error that names `s3:PutObject`. If the permission is removed after the deploy, Lambda drops the record of each failed batch, and only the function's `DestinationDeliveryFailures` CloudWatch metric shows it.
+
+### Send failed records to a Kafka topic
+
+To send failed records to a topic in the same cluster, set the `kafka` event's `destinations.onFailure` to `kafka://` followed by the topic name. The event must use [provisioned mode](#provisioned-mode):
+
+```yaml
+functions:
+  compute:
+    handler: handler.compute
+    events:
+      - kafka:
+          accessConfigurations:
+            saslScram512Auth: arn:aws:secretsmanager:us-east-1:123456789012:secret:MyBrokerSecret
+          bootstrapServers:
+            - broker1.example.com:9092
+          topic: orders
+          provisionedPollers:
+            min: 1
+          destinations:
+            onFailure: kafka://orders-failed
+```
+
+The Framework checks these rules before the deploy:
+
+- The event sets `provisionedPollers` with `min` or `max`.
+- The destination topic differs from the event's `topic`.
+- The topic name is 4 to 249 characters of letters, digits, `.`, `_` and `-`, and doesn't start with `.`.
+- The destination is the plain string `kafka://<topic>`; the object form with `arn` and `type` takes ARNs only.
+
+Lambda writes to the topic with the event's own authentication, the credentials in `accessConfigurations`, so the Framework adds no IAM statement for it; the Kafka user needs write access to the topic. Each record's value is the same JSON as the S3 object, and its key is a path such as `aws/lambda/<mapping ID>/<date>/...`.
+
+To go back to on-demand mode, remove the `kafka://` destination in the same deploy that sets `provisionedPollers: false`: Lambda refuses a mapping that keeps a Kafka topic destination without provisioned mode.
 
 ## Disable the event source mapping
 
@@ -382,9 +453,9 @@ For `kafka` events, the Framework adds these permissions to the execution role i
 
 - `secretsmanager:GetSecretValue` on each secret in `accessConfigurations`.
 - With `vpcSubnet` and `vpcSecurityGroup`: `ec2:CreateNetworkInterface`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeVpcs`, `ec2:DeleteNetworkInterface`, `ec2:DescribeSubnets` and `ec2:DescribeSecurityGroups`.
-- With `destinations.onFailure`: `sqs:ListQueues` and `sqs:SendMessage` on an SQS queue, or `sns:Publish` on an SNS topic.
+- With `destinations.onFailure`: `sqs:ListQueues` and `sqs:SendMessage` on an SQS queue, `sns:Publish` on an SNS topic, or `s3:PutObject` and `s3:ListBucket` on an S3 bucket and on `<bucket ARN>/*`. A `kafka://` destination adds no statement.
 
-When a secret is encrypted with a customer managed KMS key, add `kms:Decrypt` on that key yourself:
+For an S3 destination bucket encrypted with a customer managed KMS key, add `kms:GenerateDataKey` on that key yourself (see [Send failed records to an S3 bucket](#send-failed-records-to-an-s3-bucket)). When a secret is encrypted with a customer managed KMS key, add `kms:Decrypt` on that key yourself:
 
 ```yaml
 provider:
@@ -426,9 +497,25 @@ This happens when `consumptionMode` is a value other than `stream` or `queue`. S
 
 This happens when queue-mode and stream-mode events in the service use the same `provisionedPollers.group`. Lambda keeps each poller group to one mode: give each mode its own group name. An event without `consumptionMode` counts as stream mode.
 
-### `The "kafka" event of function "..." sends failed batches to "...", which is not an SQS queue or SNS topic. ...`
+### `The "kafka" event of function "..." sends failed batches to "...", which is not an SQS queue, SNS topic, S3 bucket or Kafka topic. ...`
 
-This happens when `destinations.onFailure` is an ARN of another service, such as an S3 bucket. Set it to an SQS queue or SNS topic ARN, or, for a CloudFormation reference, to an object with `arn` and `type: sqs` or `type: sns`.
+This happens when `destinations.onFailure` is an ARN of another service, such as a Lambda function. Set it to an SQS queue, SNS topic or S3 bucket ARN, to an object with `arn` and `type` (`sqs`, `sns` or `s3`) for a CloudFormation reference, or to `kafka://<topic>`.
+
+### `The "kafka" event of function "..." sends failed batches to "kafka://..." without provisioned pollers. Lambda writes to a Kafka topic only in provisioned mode: add provisionedPollers with min or max.`
+
+This happens when `destinations.onFailure` is a `kafka://` topic and the event has no `provisionedPollers` with `min` or `max` (error code `EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS`). Add `provisionedPollers` with `min` or `max`, or use an SQS queue, SNS topic or S3 bucket ARN.
+
+### `The "kafka" event of function "..." sends failed batches to "kafka://...", the topic it reads. Set a different topic in the same cluster.`
+
+This happens when the `kafka://` destination names the event's own `topic` (error code `EVENT_ON_FAILURE_KAFKA_DESTINATION_IS_SOURCE`). Set a different topic in the same cluster.
+
+### `The "kafka" event of function "..." sets destinations.onFailure to "kafka://...". A Kafka topic destination is "kafka://" followed by a topic name of 4 to 249 letters, digits, ".", "_" or "-" that doesn't start with ".".`
+
+This happens when the topic name after `kafka://` is shorter than 4 characters, longer than 249, starts with `.` or contains another character (error code `EVENT_ON_FAILURE_DESTINATION_INVALID`). Correct the topic name.
+
+### The deploy stops with a Lambda error that names `s3:PutObject` although the role allows it
+
+This happens when the S3 destination bucket is encrypted with a customer managed KMS key and the execution role lacks `kms:GenerateDataKey` on that key. Add the permission in `provider.iam.role.statements` (see [Send failed records to an S3 bucket](#send-failed-records-to-an-s3-bucket)).
 
 ### `An event source mapping with event source (...), function (...), topics (...) already exists. ...`
 

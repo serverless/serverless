@@ -1693,11 +1693,12 @@ functions:
           tumblingWindowInSeconds: 30
           # Kinesis only: read through an enhanced fan-out consumer; true creates one, or the ARN of an existing consumer
           consumer: true
-          # Where to send records of failed batches: an SNS topic or SQS queue
+          # Where to send records of failed batches: an SNS topic, SQS queue or S3 bucket
+          # (an S3 bucket also receives the batch's records)
           destinations:
             onFailure:
               arn: arn:aws:sqs:us-east-1:123456789012:failed-records
-              # sns or sqs; required when arn is a CloudFormation reference
+              # sns, sqs or s3; required when arn is a CloudFormation reference
               type: sqs
           # (default: true)
           enabled: false
@@ -1822,7 +1823,9 @@ functions:
           enabled: false
           # Optional, the consumer group ID, up to 200 characters. It can't be changed after the mapping is created
           consumerGroupId: MyConsumerGroupId
-          # Optional, SQS queue or SNS topic that receives a record of each batch Lambda stops retrying
+          # Optional, receives a record of each batch Lambda stops retrying: an SQS queue, SNS topic or S3 bucket ARN,
+          # an object with arn and type (sqs, sns or s3; type is required when arn is a CloudFormation reference),
+          # or kafka://<topic> for a topic in the same cluster (requires provisionedPollers with min or max)
           destinations:
             onFailure: arn:aws:sqs:us-east-1:123456789012:MyFailedRecords
           # Optional, 1-10 patterns; Kafka filters on the record value

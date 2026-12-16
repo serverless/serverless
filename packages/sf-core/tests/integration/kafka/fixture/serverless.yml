@@ -7,15 +7,18 @@ provider:
   name: aws
   runtime: nodejs24.x
 
+custom:
+  kafkaAccess:
+    saslScram512Auth: ${env:KAFKA_SCRAM_SECRET_ARN}
+    serverRootCaCertificate: ${env:KAFKA_CA_SECRET_ARN}
+
 functions:
   worker:
     handler: handler.worker
     timeout: 30
     events:
       - kafka:
-          accessConfigurations:
-            saslScram512Auth: ${env:KAFKA_SCRAM_SECRET_ARN}
-            serverRootCaCertificate: ${env:KAFKA_CA_SECRET_ARN}
+          accessConfigurations: ${self:custom.kafkaAccess}
           bootstrapServers:
             - ${env:KAFKA_BOOTSTRAP_SERVER}
           topic: ${env:KAFKA_TOPIC}
@@ -29,12 +32,51 @@ functions:
               arn:
                 Fn::GetAtt: [FailedBatchesQueue, Arn]
               type: sqs
+  # Read the same topic in stream mode with their own consumer groups, so a
+  # failing record reaches each on-failure destination kind
+  toTopic:
+    handler: handler.worker
+    timeout: 30
+    events:
+      - kafka:
+          accessConfigurations: ${self:custom.kafkaAccess}
+          bootstrapServers:
+            - ${env:KAFKA_BOOTSTRAP_SERVER}
+          topic: ${env:KAFKA_TOPIC}
+          consumerGroupId: ${env:KAFKA_SHARE_GROUP_ID}-topic
+          batchSize: 1
+          # A Kafka topic destination needs provisioned mode
+          provisionedPollers:
+            min: 1
+          destinations:
+            onFailure: kafka://${env:KAFKA_FAILED_TOPIC}
+  toBucket:
+    handler: handler.worker
+    timeout: 30
+    events:
+      - kafka:
+          accessConfigurations: ${self:custom.kafkaAccess}
+          bootstrapServers:
+            - ${env:KAFKA_BOOTSTRAP_SERVER}
+          topic: ${env:KAFKA_TOPIC}
+          consumerGroupId: ${env:KAFKA_SHARE_GROUP_ID}-bucket
+          batchSize: 1
+          destinations:
+            onFailure:
+              arn:
+                Fn::GetAtt: [FailedBatchesBucket, Arn]
+              type: s3
 
 resources:
   Resources:
     FailedBatchesQueue:
       Type: AWS::SQS::Queue
+    FailedBatchesBucket:
+      Type: AWS::S3::Bucket
   Outputs:
     FailedBatchesQueueUrl:
       Value:
         Ref: FailedBatchesQueue
+    FailedBatchesBucketName:
+      Value:
+        Ref: FailedBatchesBucket

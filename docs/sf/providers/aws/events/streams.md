@@ -169,9 +169,9 @@ functions:
 - `maximumRetryAttempts`: integer, `-1` to `10000`. When it isn't set, AWS uses `-1`, which retries until the record expires.
 - `maximumRecordAgeInSeconds`: `-1`, or an integer from `60` to `604800`. When it isn't set, AWS uses `-1`, which doesn't discard records by age.
 - `bisectBatchOnFunctionError`: boolean. `true` splits a failing batch in two and retries each half, to isolate the failing record.
-- `destinations.onFailure`: an SQS queue or SNS topic that receives a record describing each batch Lambda discards. The Framework doesn't create the queue or topic.
+- `destinations.onFailure`: an SQS queue, SNS topic or S3 bucket that receives a record describing each batch Lambda discards. The Framework doesn't create the queue, topic or bucket.
 
-The Framework sets each of these keys only when it is present. `destinations.onFailure` takes an ARN string, or an object with `arn` and `type` (`sqs` or `sns`). With a CloudFormation intrinsic function as `arn`, `type` is required:
+The Framework sets each of these keys only when it is present. `destinations.onFailure` takes an ARN string, or an object with `arn` and `type` (`sqs`, `sns` or `s3`). With a CloudFormation intrinsic function as `arn`, `type` is required:
 
 ```yaml
 functions:
@@ -186,6 +186,51 @@ functions:
               arn: !GetAtt FailedRecordsQueue.Arn
               type: sqs
 ```
+
+The `stream` event's `destinations.onFailure` takes ARNs only. A `kafka://<topic>` destination belongs to the [`kafka` event](./kafka.md#send-failed-records-to-a-kafka-topic), and on a `stream` event the Framework stops before the deploy with the error code `EVENT_ON_FAILURE_DESTINATION_UNSUPPORTED`.
+
+### Send failed records to an S3 bucket
+
+An SQS queue or SNS topic receives the batch's metadata: the shard, the sequence numbers and why Lambda discarded the batch. To keep the records themselves, set the `stream` event's `destinations.onFailure` to an S3 bucket ARN:
+
+```yaml
+functions:
+  preprocess:
+    handler: handler.preprocess
+    events:
+      - stream:
+          arn: arn:aws:kinesis:us-east-1:123456789012:stream/foo
+          maximumRetryAttempts: 10
+          destinations:
+            onFailure: arn:aws:s3:::my-failed-records
+```
+
+For a bucket in the same `serverless.yml`, use the object form with `type: s3`:
+
+```yaml
+destinations:
+  onFailure:
+    arn:
+      Fn::GetAtt: [FailedRecordsBucket, Arn]
+    type: s3
+```
+
+Lambda writes one JSON object to the bucket for each discarded batch. The object holds the metadata an SQS queue or SNS topic receives (`requestContext` with the `condition`, such as `RetryAttemptsExhausted`, and `approximateInvokeCount`; `responseContext`; and the batch's position in the stream) and, under `payload`, the invocation event with the batch's records.
+
+When the bucket is encrypted with a customer managed AWS KMS key (SSE-KMS), the execution role also needs `kms:GenerateDataKey` on that key. The Framework doesn't add this permission; add it in `provider.iam.role.statements`:
+
+```yaml
+provider:
+  name: aws
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action: kms:GenerateDataKey
+          Resource: arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab
+```
+
+Lambda checks that the role can list the bucket and write to it, including the use of the key, when it creates the event source mapping. Without `kms:GenerateDataKey`, the deploy stops with a Lambda error that names `s3:PutObject`. If the permission is removed after the deploy, Lambda drops the record of each discarded batch, and only the `DestinationDeliveryFailures` CloudWatch metric of the function shows it.
 
 See [Retaining discarded batches for a Kinesis event source](https://docs.aws.amazon.com/lambda/latest/dg/kinesis-on-failure-destination.html) and [Error handling for DynamoDB event sources](https://docs.aws.amazon.com/lambda/latest/dg/services-dynamodb-errors.html).
 
@@ -343,7 +388,7 @@ The object form of the `stream` event accepts these keys:
 | `maximumRetryAttempts`       | Integer                         | Not set (AWS uses `-1`)    | `-1` to `10000`                                                                             |
 | `maximumRecordAgeInSeconds`  | Integer                         | Not set (AWS uses `-1`)    | `-1`, or `60` to `604800`                                                                   |
 | `bisectBatchOnFunctionError` | Boolean                         | Not set (AWS uses `false`) | `true`, `false`                                                                             |
-| `destinations.onFailure`     | ARN string, or `arn` and `type` | Not set                    | An SQS queue or SNS topic ARN; `type` is `sqs` or `sns`                                     |
+| `destinations.onFailure`     | ARN string, or `arn` and `type` | Not set                    | An SQS queue, SNS topic or S3 bucket ARN; `type` is `sqs`, `sns` or `s3`                    |
 | `functionResponseType`       | String                          | Not set                    | `ReportBatchItemFailures`                                                                   |
 | `filterPatterns`             | List of objects                 | Not set                    | 1 to 10 patterns                                                                            |
 | `tumblingWindowInSeconds`    | Integer (seconds)               | Not set                    | `0` to `900`                                                                                |
@@ -356,9 +401,9 @@ The Framework adds these permissions on each stream to the execution role it gen
 - DynamoDB stream: `dynamodb:GetRecords`, `dynamodb:GetShardIterator`, `dynamodb:DescribeStream` and `dynamodb:ListStreams`.
 - Kinesis stream: `kinesis:GetRecords`, `kinesis:GetShardIterator`, `kinesis:DescribeStream` and `kinesis:ListStreams`.
 - Kinesis stream with `consumer`: `kinesis:GetRecords`, `kinesis:GetShardIterator`, `kinesis:DescribeStreamSummary` and `kinesis:ListShards` on the stream, and `kinesis:SubscribeToShard` on the consumer.
-- `destinations.onFailure`: `sqs:ListQueues` and `sqs:SendMessage` on a queue, or `sns:Publish` on a topic.
+- `destinations.onFailure`: `sqs:ListQueues` and `sqs:SendMessage` on a queue, `sns:Publish` on a topic, or `s3:PutObject` and `s3:ListBucket` on a bucket and on `<bucket ARN>/*`.
 
-For a stream encrypted with a customer managed AWS KMS key, add `kms:Decrypt` on that key to `provider.iam.role.statements`. See [IAM permissions](../guide/iam.md).
+For a stream encrypted with a customer managed AWS KMS key, add `kms:Decrypt` on that key to `provider.iam.role.statements`. For an S3 destination bucket encrypted with a customer managed key, add `kms:GenerateDataKey` on that key (see [Send failed records to an S3 bucket](#send-failed-records-to-an-s3-bucket)). See [IAM permissions](../guide/iam.md).
 
 ## Related
 
