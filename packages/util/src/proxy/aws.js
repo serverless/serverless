@@ -198,6 +198,11 @@ export function addProxyToAwsClient(client, options = {}) {
     client.config.customUserAgent = customUserAgent
   }
 
+  // A proxied handler gets AWS_CLIENT_TIMEOUT from the proxy options below; the
+  // client's own handler, which sends every request when no proxy applies,
+  // gets it here
+  applyClientTimeoutFromEnv(client.config.requestHandler)
+
   // Check if AWS endpoints should bypass the proxy based on NO_PROXY
   // Note: shouldBypassProxy only returns true when NO_PROXY patterns actually match,
   // not when there's simply no proxy configured
@@ -216,6 +221,20 @@ export function addProxyToAwsClient(client, options = {}) {
     routeConfiguredEndpointDirect({ client, proxiedHandler, directHandler })
   }
   return client
+}
+
+/**
+ * Applies AWS_CLIENT_TIMEOUT (milliseconds) as the connection and request
+ * timeout of an AWS SDK v3 HTTP handler, as the SDK v2 requests do.
+ */
+function applyClientTimeoutFromEnv(handler) {
+  const timeoutEnv =
+    process.env.AWS_CLIENT_TIMEOUT || process.env.aws_client_timeout
+  const timeoutMs = timeoutEnv ? parseInt(timeoutEnv, 10) : undefined
+  if (!Number.isFinite(timeoutMs)) return
+  if (typeof handler?.updateHttpClientConfig !== 'function') return
+  handler.updateHttpClientConfig('connectionTimeout', timeoutMs)
+  handler.updateHttpClientConfig('requestTimeout', timeoutMs)
 }
 
 /**
