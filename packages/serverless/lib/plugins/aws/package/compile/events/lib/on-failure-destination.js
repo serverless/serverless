@@ -73,14 +73,20 @@ export const resolveOnFailureDestination = (onFailure, context = {}) => {
   const isObject = onFailure !== null && typeof onFailure === 'object'
   const arn = isObject ? onFailure.arn : onFailure
   if (typeof arn === 'string' && arn.startsWith(KAFKA_DESTINATION_PREFIX)) {
-    const topic = arn.slice(KAFKA_DESTINATION_PREFIX.length)
-    if (!KAFKA_TOPIC_PATTERN.test(topic)) {
+    // The object form takes ARNs only, so its `type` never contradicts a topic
+    if (isObject) {
       throw new ServerlessError(
-        `${where(context)} sets destinations.onFailure to "${arn}". A Kafka topic destination is "kafka://" followed by a topic name of 4 to 249 letters, digits, ".", "_" or "-" that doesn't start with ".".`,
+        `${where(context)} sets destinations.onFailure.arn to "${arn}". Write a Kafka topic destination as the string "kafka://<topic>"; the object form with arn and type takes ARNs only.`,
         'EVENT_ON_FAILURE_DESTINATION_INVALID',
       )
     }
-    return { arn, type: 'kafka', topic }
+    // The topic name is checked in assertOnFailureDestinationFits, after
+    // the event type, so a stream event hears that it takes no Kafka topic
+    return {
+      arn,
+      type: 'kafka',
+      topic: arn.slice(KAFKA_DESTINATION_PREFIX.length),
+    }
   }
   const type =
     isObject && typeof onFailure.type === 'string'
@@ -115,8 +121,9 @@ export const resolveOnFailureDestination = (onFailure, context = {}) => {
 
 /**
  * Throws when the event can't send failed batches to this destination: a
- * Kafka topic outside a kafka event, a Kafka topic without provisioned
- * pollers, or a Kafka topic the event reads from.
+ * Kafka topic outside a kafka or msk event, a topic name Lambda refuses, a
+ * Kafka topic without provisioned pollers, or a Kafka topic the event reads
+ * from.
  *
  * @param {{arn: unknown, type: string, topic?: string}} destination
  * @param {{eventType?: string, functionName?: string, provisioned?: boolean, topics?: string[]}} context
@@ -128,6 +135,12 @@ export const assertOnFailureDestinationFits = (destination, context) => {
     throw new ServerlessError(
       `${where(context)} sends failed batches to "${destination.arn}". A Kafka topic destination works only with kafka and msk events; use an SQS queue, SNS topic or S3 bucket ARN.`,
       'EVENT_ON_FAILURE_DESTINATION_UNSUPPORTED',
+    )
+  }
+  if (!KAFKA_TOPIC_PATTERN.test(destination.topic)) {
+    throw new ServerlessError(
+      `${where(context)} sets destinations.onFailure to "${destination.arn}". A Kafka topic destination is "kafka://" followed by a topic name of 4 to 249 letters, digits, ".", "_" or "-" that doesn't start with ".".`,
+      'EVENT_ON_FAILURE_DESTINATION_INVALID',
     )
   }
   if (!provisioned) {
