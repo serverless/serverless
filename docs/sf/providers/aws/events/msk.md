@@ -370,7 +370,7 @@ functions:
 
 ## IAM permissions for MSK events
 
-For `msk` events, the Framework adds the permissions below to the execution role it generates (the service's shared role, or each function's role with `provider.iam.role.mode: perFunction`). When the function uses a role of your own, set in `provider.iam.role` as an ARN, in `provider.role` or in the function's `role`, add them to that role.
+For `msk` events, the Framework adds the permissions below to the execution role it generates (the service's shared role, or each function's role with `provider.iam.role.mode: perFunction`). When the function uses a role of your own, set in `provider.iam.role` as an ARN, in `provider.role` or in the function's `role`, add them to that role, as [Add other permissions to a function](../guide/iam.md#add-other-permissions-to-a-function) describes.
 
 For every `msk` event:
 
