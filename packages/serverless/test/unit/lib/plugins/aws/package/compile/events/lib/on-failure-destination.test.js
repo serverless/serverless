@@ -47,6 +47,14 @@ describe('resolveOnFailureDestination', () => {
     [undefined, 'without an onFailure destination'],
     [{ type: 'sqs' }, 'without an onFailure destination'],
     [{ arn: { Ref: 'Failed' } }, 'a CloudFormation reference without a type'],
+    [
+      'arn:aws:kafka:us-east-1:123456789012:cluster/orders/11111111-2222-3333-4444-555555555555-1',
+      'a Kafka cluster rather than a topic',
+    ],
+    [
+      { arn: { Ref: 'Cluster' }, type: 'kafka' },
+      'a Kafka cluster rather than a topic',
+    ],
   ])('refuses %j', (onFailure, text) => {
     expect(() => resolveOnFailureDestination(onFailure, context)).toThrow(
       expect.objectContaining({

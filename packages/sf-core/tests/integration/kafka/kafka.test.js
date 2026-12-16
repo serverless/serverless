@@ -255,12 +255,16 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
   const emptyBucket = async (bucket) => {
     const keys = await bucketKeys(bucket)
     for (let i = 0; i < keys.length; i += 1000) {
-      await s3Client.send(
+      const { Errors } = await s3Client.send(
         new DeleteObjectsCommand({
           Bucket: bucket,
           Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) },
         }),
       )
+      if (Errors?.length) {
+        const failed = Errors.map(({ Key, Code }) => `${Key} (${Code})`)
+        throw new Error(`Could not empty ${bucket}: ${failed.join(', ')}`)
+      }
     }
   }
 

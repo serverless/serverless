@@ -444,7 +444,7 @@ functions:
 
 Lambda writes one JSON object to the bucket for each failed batch. The object holds `requestContext` (with the `condition`, such as `RetryAttemptsExhausted`, and `approximateInvokeCount`), `responseContext`, the batch's topic, partition and offsets, and, under `payload`, the invocation event with the batch's records.
 
-The Framework adds `s3:PutObject` and `s3:ListBucket` on the bucket and on `<bucket ARN>/*` to the execution role it generates. When the bucket is encrypted with a customer managed AWS KMS key (SSE-KMS), the role also needs `kms:GenerateDataKey` on that key. The Framework doesn't add this permission; add it in `provider.iam.role.statements`:
+The Framework adds `s3:PutObject` and `s3:ListBucket` on the bucket and on `<bucket ARN>/*` to the execution role it generates. When the bucket is encrypted with a customer managed AWS KMS key (SSE-KMS), the role also needs `kms:GenerateDataKey` on that key. The Framework doesn't add this permission. Add it in `provider.iam.role.statements`; for a function with `iam.inheritStatements: false`, add it in that function's `iam.role.statements`, and for an existing role set in `iam.role`, add it to that role:
 
 ```yaml
 provider:
@@ -457,7 +457,7 @@ provider:
           Resource: arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab
 ```
 
-Lambda checks that the role can list the bucket and write to it, including the use of the key, when it creates the event source mapping. Without `kms:GenerateDataKey`, the deploy stops with a Lambda error that names `s3:PutObject`. If the permission is removed after the deploy, Lambda drops the record of each failed batch, and only the function's `DestinationDeliveryFailures` CloudWatch metric shows it.
+Lambda checks that the role can list the bucket and write to it, including the use of the key, when it creates the event source mapping. Without `kms:GenerateDataKey`, the deploy stops with a Lambda error that names `s3:PutObject`. If the permission is removed after the deploy, Lambda drops the record of each failed batch; see [Event source mapping metrics](https://docs.aws.amazon.com/lambda/latest/dg/monitoring-metrics-types.html#event-source-mapping-metrics) for the error metrics that count failed deliveries.
 
 ### Send failed records to a Kafka topic
 

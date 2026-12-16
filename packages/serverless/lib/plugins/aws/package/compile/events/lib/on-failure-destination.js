@@ -86,8 +86,21 @@ export const resolveOnFailureDestination = (onFailure, context = {}) => {
     isObject && typeof onFailure.type === 'string'
       ? onFailure.type.toLowerCase()
       : undefined
-  if (arn != null && type) return { arn, type }
-  if (typeof arn === 'string') return { arn, type: arn.split(':')[2] }
+  const resolvedType =
+    arn != null && type
+      ? type
+      : typeof arn === 'string'
+        ? arn.split(':')[2]
+        : undefined
+  // A Kafka topic is only ever `kafka://<topic>`: an MSK cluster ARN or an
+  // object with `type: kafka` names no topic
+  if (resolvedType === 'kafka') {
+    throw new ServerlessError(
+      `${where(context)} sets destinations.onFailure to a Kafka cluster rather than a topic. Write a Kafka topic destination as "kafka://<topic>".`,
+      'EVENT_ON_FAILURE_DESTINATION_INVALID',
+    )
+  }
+  if (resolvedType) return { arn, type: resolvedType }
   if (isObject && arn != null) {
     throw new ServerlessError(
       `${where(context)} sets destinations.onFailure.arn to a CloudFormation reference without a type. Add "type: sqs", "type: sns" or "type: s3".`,
