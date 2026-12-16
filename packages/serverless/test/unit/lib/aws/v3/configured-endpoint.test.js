@@ -183,6 +183,59 @@ describe('AWS SDK v3 clients of the v3 request path', () => {
     )
   })
 
+  // The host a DescribeStacks request of the client would go to, read before it is sent
+  const requestHostOf = async (client) => {
+    const { DescribeStacksCommand } =
+      await import('@aws-sdk/client-cloudformation')
+    let host
+    client.middlewareStack.add(
+      () => async (args) => {
+        host = args.request.hostname
+        throw new Error('not sent')
+      },
+      { step: 'finalizeRequest', priority: 'low' },
+    )
+    await client.send(new DescribeStacksCommand({})).catch(() => {})
+    return host
+  }
+
+  test('a client asked to ignore the settings uses AWS endpoints', async () => {
+    process.env.AWS_ENDPOINT_URL = endpointUrl()
+    const { getV3Client } = createV3ClientFactory()
+    const service = serviceFor('CloudFormation')
+    service.params.ignoreConfiguredEndpointUrls = true
+    const client = getV3Client(service, 'createStack')
+    try {
+      await expect(requestHostOf(client)).resolves.toBe(
+        'cloudformation.us-east-1.amazonaws.com',
+      )
+    } finally {
+      client.destroy()
+    }
+    expect(requests).toEqual([])
+  })
+
+  test('a client asked to ignore the settings is not shared with one that uses them', async () => {
+    process.env.AWS_ENDPOINT_URL = endpointUrl()
+    const { getV3Client } = createV3ClientFactory()
+    const service = serviceFor('CloudFormation')
+    const configured = getV3Client(service, 'describeStacks')
+    const ignoring = getV3Client(
+      {
+        ...service,
+        params: { ...service.params, ignoreConfiguredEndpointUrls: true },
+      },
+      'createStack',
+    )
+    try {
+      expect(ignoring).not.toBe(configured)
+      await expect(requestHostOf(configured)).resolves.toBe('127.0.0.1')
+    } finally {
+      configured.destroy()
+      ignoring.destroy()
+    }
+  })
+
   test('a request reaches the configured endpoint', async () => {
     process.env.AWS_ENDPOINT_URL = endpointUrl()
     const result = await v3Request(

@@ -3584,6 +3584,9 @@ destinations:
    * @param {Object} [options] - Options to modify the request behavior
    * @prop [options.useCache] - Utilize cache to retrieve results
    * @prop [options.region] - Specify when to request to different region
+   * @prop [options.sdkVersion] - 3 sends the request through AWS SDK v3
+   * @prop [options.ignoreConfiguredEndpointUrls] - With sdkVersion 3, send the
+   *   request to AWS's own endpoint even when an AWS endpoint setting is present
    */
   async request(service, method, params, options) {
     // TODO: Determine calling module and log that
@@ -3600,6 +3603,9 @@ destinations:
       },
     }
     const useV3 = _.get(requestOptions, 'sdkVersion') === 3
+    if (useV3 && requestOptions.ignoreConfiguredEndpointUrls === true) {
+      serviceOptions.params.ignoreConfiguredEndpointUrls = true
+    }
     const requestFn = useV3 ? v3Request : awsRequest
     return (shouldCache ? requestFn.memoized : requestFn)(
       serviceOptions,
@@ -3813,12 +3819,27 @@ destinations:
   }
 
   /**
-   * Request options for a stack call that carries DeploymentConfig. The field
-   * is not in the AWS SDK v2 CloudFormation model, so in Express mode those
-   * calls go through SDK v3.
+   * Request options for a CloudFormation call that reads or sends
+   * DeploymentConfig. The field is not in the AWS SDK v2 CloudFormation model,
+   * so the call goes through SDK v3. Unless SLS_AWS_SDK=3 sends every call
+   * through SDK v3, it ignores the AWS endpoint settings, as the deployment's
+   * SDK v2 calls do, so all of the deployment's CloudFormation and S3 calls
+   * reach the same endpoints.
+   */
+  getDeploymentConfigRequestOptions() {
+    return String(process.env.SLS_AWS_SDK || '').toLowerCase() === '3'
+      ? { sdkVersion: 3 }
+      : { sdkVersion: 3, ignoreConfiguredEndpointUrls: true }
+  }
+
+  /**
+   * Request options for a stack call: in Express mode every stack operation
+   * carries DeploymentConfig.
    */
   getStackRequestOptions() {
-    return this.isExpressDeployment() ? { sdkVersion: 3 } : undefined
+    return this.isExpressDeployment()
+      ? this.getDeploymentConfigRequestOptions()
+      : undefined
   }
 
   // Check if role is provided as a string or a CF function reference to existing role

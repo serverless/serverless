@@ -195,6 +195,31 @@ describe('AwsProvider', () => {
       expect(mockV3Request).toHaveBeenCalledTimes(1)
       expect(mockAwsRequest).not.toHaveBeenCalled()
     })
+
+    it('passes ignoreConfiguredEndpointUrls to the AWS SDK v3 client', async () => {
+      await awsProvider.request(
+        'CloudFormation',
+        'createStack',
+        { StackName: 'shop-dev' },
+        { sdkVersion: 3, ignoreConfiguredEndpointUrls: true },
+      )
+      expect(mockV3Request).toHaveBeenCalledTimes(1)
+      expect(mockV3Request.mock.calls[0][0].params).toMatchObject({
+        ignoreConfiguredEndpointUrls: true,
+      })
+    })
+
+    it('leaves ignoreConfiguredEndpointUrls off without the option', async () => {
+      await awsProvider.request(
+        'CloudFormation',
+        'createStack',
+        { StackName: 'shop-dev' },
+        { sdkVersion: 3 },
+      )
+      expect(mockV3Request.mock.calls[0][0].params).not.toHaveProperty(
+        'ignoreConfiguredEndpointUrls',
+      )
+    })
   })
 
   describe('#getCredentials()', () => {

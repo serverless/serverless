@@ -110,7 +110,7 @@ When the first deploy of a stack fails with rollback on, CloudFormation rolls th
 The AWS CloudFormation stack "my-service-dev" is in the 'ROLLBACK_COMPLETE' state: its first deployment failed with rollback on, so CloudFormation accepts no updates to it. Run "serverless remove", then deploy again.
 ```
 
-Run `serverless remove`, which CloudFormation accepts also while the rollback is still in progress (`ROLLBACK_IN_PROGRESS`), then deploy again.
+Run `serverless remove`, which CloudFormation accepts also while the rollback is still in progress (`ROLLBACK_IN_PROGRESS`), then deploy again. In express mode, `serverless remove` can end while resources are still being deleted, so a deploy right after it can fail on a resource whose name is still in use; run `serverless deploy` again once the deletion has finished.
 
 ### Deployment bucket settings
 

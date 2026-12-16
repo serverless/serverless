@@ -62,6 +62,12 @@ export const createV3ClientFactory = () => {
       const common = {
         region: params.region,
         credentials,
+        // Set by provider.request for a call that goes through SDK v3 only for
+        // a field the SDK v2 model lacks, so it reaches AWS's own endpoint as
+        // the SDK v2 calls next to it do
+        ...(params.ignoreConfiguredEndpointUrls === true && {
+          ignoreConfiguredEndpointUrls: true,
+        }),
       }
       const canonical = canonicalizeServiceName(service.name)
       const ns = getNamespaceForService(service.name)
@@ -95,6 +101,8 @@ export const createV3ClientFactory = () => {
           name: service.name,
           region: service.params?.region,
           accessKeyId: service.params?.accessKeyId,
+          ignoreConfiguredEndpointUrls:
+            service.params?.ignoreConfiguredEndpointUrls === true,
           accelerate:
             service.name === 'S3' &&
             shouldS3Accelerate(method, service.params || {}),

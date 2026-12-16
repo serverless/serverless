@@ -34,7 +34,7 @@ export default {
           'CloudFormation',
           'describeStacks',
           { StackName: stackName },
-          { sdkVersion: 3 },
+          this.provider.getDeploymentConfigRequestOptions(),
         )
         failedInExpressMode = Stacks?.[0]?.DeploymentConfig?.Mode === 'EXPRESS'
       } catch {

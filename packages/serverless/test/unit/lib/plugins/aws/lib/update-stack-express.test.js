@@ -50,7 +50,14 @@ const buildCtx = ({
         getStackChangeSetName: () => 'shop-dev-change-set',
       },
       getRegion: () => 'us-east-1',
-      getStackRequestOptions: () => (express ? { sdkVersion: 3 } : undefined),
+      getStackRequestOptions: () =>
+        express
+          ? { sdkVersion: 3, ignoreConfiguredEndpointUrls: true }
+          : undefined,
+      getDeploymentConfigRequestOptions: () => ({
+        sdkVersion: 3,
+        ignoreConfiguredEndpointUrls: true,
+      }),
       request: jest.fn(async (...args) => {
         requests.push(args)
         if (fail && fail.method === args[1]) throw new Error(fail.message)
@@ -78,7 +85,7 @@ describe('update in Express mode', () => {
     expect(ctx.requests[0].slice(1)).toEqual([
       'updateStack',
       { StackName: 'shop-dev' },
-      { sdkVersion: 3 },
+      { sdkVersion: 3, ignoreConfiguredEndpointUrls: true },
     ])
   })
 
@@ -88,7 +95,10 @@ describe('update in Express mode', () => {
     const createChangeSet = ctx.requests.find(
       ([, method]) => method === 'createChangeSet',
     )
-    expect(createChangeSet[3]).toEqual({ sdkVersion: 3 })
+    expect(createChangeSet[3]).toEqual({
+      sdkVersion: 3,
+      ignoreConfiguredEndpointUrls: true,
+    })
   })
 
   it('treats "No updates are to be performed" from SDK v3 as no change', async () => {
@@ -122,7 +132,10 @@ describe('update onto a stack left failed with rollback disabled', () => {
       expect(error.message).toBe(`${FAILED_STATE_MESSAGE}\n${STANDARD_HINT}`)
       expect(
         ctx.requests.find(([, m]) => m === 'describeStacks').slice(2),
-      ).toEqual([{ StackName: 'shop-dev' }, { sdkVersion: 3 }])
+      ).toEqual([
+        { StackName: 'shop-dev' },
+        { sdkVersion: 3, ignoreConfiguredEndpointUrls: true },
+      ])
     },
   )
 

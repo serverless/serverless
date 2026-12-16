@@ -2,7 +2,7 @@
  * Express mode (`provider.deploymentMode: express`): what each stack operation sends.
  */
 
-import { describe, it, expect } from '@jest/globals'
+import { afterAll, afterEach, describe, it, expect } from '@jest/globals'
 
 const { default: AwsProvider } =
   await import('../../../../../../lib/plugins/aws/provider.js')
@@ -45,6 +45,23 @@ const buildProvider = (providerConfig) =>
     },
     { stage: 'dev', region: 'us-east-1' },
   )
+
+// SLS_AWS_SDK=3 moves every call to AWS SDK v3 and the configured endpoint;
+// each test starts without it
+const savedSdkSetting = process.env.SLS_AWS_SDK
+delete process.env.SLS_AWS_SDK
+afterEach(() => {
+  delete process.env.SLS_AWS_SDK
+})
+afterAll(() => {
+  if (savedSdkSetting !== undefined) process.env.SLS_AWS_SDK = savedSdkSetting
+})
+
+// Express stack calls without SLS_AWS_SDK=3
+const EXPRESS_REQUEST_OPTIONS = {
+  sdkVersion: 3,
+  ignoreConfiguredEndpointUrls: true,
+}
 
 const buildPlugin = (providerConfig = {}) => {
   const provider = buildProvider(providerConfig)
@@ -158,9 +175,22 @@ describe('stack parameters in Express mode', () => {
     expect(update.RollbackConfiguration).toEqual({ MonitoringTimeInMinutes: 1 })
   })
 
-  it('route the stack calls through AWS SDK v3', () => {
+  it('route the stack calls through AWS SDK v3, to the endpoints of the SDK v2 calls', () => {
+    const plugin = buildPlugin({ deploymentMode: 'express' })
+    expect(plugin.provider.getStackRequestOptions()).toEqual(
+      EXPRESS_REQUEST_OPTIONS,
+    )
+  })
+
+  it('send the stack calls to the configured endpoint with SLS_AWS_SDK=3', () => {
+    process.env.SLS_AWS_SDK = '3'
     const plugin = buildPlugin({ deploymentMode: 'express' })
     expect(plugin.provider.getStackRequestOptions()).toEqual({ sdkVersion: 3 })
+  })
+
+  it('leave the stack calls on the default path in standard mode', () => {
+    const plugin = buildPlugin()
+    expect(plugin.provider.getStackRequestOptions()).toBeUndefined()
   })
 })
 
@@ -173,7 +203,7 @@ describe('remove', () => {
         'CloudFormation',
         'deleteStack',
         { StackName: 'shop-dev', DeploymentConfig: { Mode: 'EXPRESS' } },
-        { sdkVersion: 3 },
+        EXPRESS_REQUEST_OPTIONS,
       ],
     ])
   })
