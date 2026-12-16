@@ -3,24 +3,34 @@ import ServerlessError from '../../../../../../serverless-error.js'
 /**
  * The `destinations.onFailure` setting shared by the event source mapping
  * events that accept one (`stream`, `kafka`): its schema, how it resolves to
- * an ARN and a destination type, and the execution-role statements that let
- * Lambda send failed records there.
+ * a destination and a destination type, which events take which types, and
+ * the execution-role statements that let Lambda send failed records there.
+ *
+ * Types: `sqs`, `sns` and `s3` take an ARN; `kafka` takes `kafka://<topic>`,
+ * a topic in the event's own cluster.
  */
+
+// Kafka topic names: letters, digits, `.`, `_` and `-`, up to 249 characters,
+// not starting with a dot (Lambda's pattern). CloudFormation also requires
+// the whole destination to be at least 12 characters, so at least 4 here.
+const KAFKA_DESTINATION_PREFIX = 'kafka://'
+const KAFKA_TOPIC_PATTERN = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{3,248}$/
 
 export const onFailureDestinationsSchema = {
   description: `Destination configuration for failed batches.`,
   type: 'object',
   properties: {
     onFailure: {
-      description: `Destination target for failed batch records.`,
+      description: `Destination target for failed batch records: an SQS queue, SNS topic or S3 bucket ARN, or, for kafka events in provisioned mode, kafka://<topic> in the same cluster.`,
       anyOf: [
         { $ref: '#/definitions/awsArnString' },
+        { type: 'string', pattern: '^kafka://' },
         {
           type: 'object',
           properties: {
             // arn constraints are listed in oneOf property of this schema
             arn: {},
-            type: { enum: ['sns', 'sqs'] },
+            type: { enum: ['sns', 'sqs', 's3'] },
           },
           additionalProperties: false,
           anyOf: [
@@ -45,23 +55,33 @@ export const onFailureDestinationsSchema = {
   required: ['onFailure'],
 }
 
+const where = ({ eventType = 'stream', functionName = '' }) =>
+  `The "${eventType}" event of function "${functionName}"`
+
 /**
- * The destination's ARN (a string or a CloudFormation intrinsic) and its
- * type: the `type` the user set (in lowercase), otherwise the ARN's service
- * segment. Throws for shapes the schema rejects, which a
- * `configValidationMode: warn` service can still reach.
+ * The destination (an ARN string, a CloudFormation intrinsic, or
+ * `kafka://<topic>`) and its type: `kafka` for a Kafka topic, the `type` the
+ * user set (in lowercase), otherwise the ARN's service segment. Throws for
+ * shapes the schema rejects, which a `configValidationMode: warn` service can
+ * still reach.
  *
  * @param {string|{arn: unknown, type?: string}} onFailure
  * @param {{eventType?: string, functionName?: string}} [context]
- * @returns {{arn: unknown, type: string}}
+ * @returns {{arn: unknown, type: string, topic?: string}}
  */
-export const resolveOnFailureDestination = (
-  onFailure,
-  { eventType = 'stream', functionName = '' } = {},
-) => {
-  const where = `The "${eventType}" event of function "${functionName}"`
+export const resolveOnFailureDestination = (onFailure, context = {}) => {
   const isObject = onFailure !== null && typeof onFailure === 'object'
   const arn = isObject ? onFailure.arn : onFailure
+  if (typeof arn === 'string' && arn.startsWith(KAFKA_DESTINATION_PREFIX)) {
+    const topic = arn.slice(KAFKA_DESTINATION_PREFIX.length)
+    if (!KAFKA_TOPIC_PATTERN.test(topic)) {
+      throw new ServerlessError(
+        `${where(context)} sets destinations.onFailure to "${arn}". A Kafka topic destination is "kafka://" followed by a topic name of 4 to 249 letters, digits, ".", "_" or "-" that doesn't start with ".".`,
+        'EVENT_ON_FAILURE_DESTINATION_INVALID',
+      )
+    }
+    return { arn, type: 'kafka', topic }
+  }
   const type =
     isObject && typeof onFailure.type === 'string'
       ? onFailure.type.toLowerCase()
@@ -70,18 +90,49 @@ export const resolveOnFailureDestination = (
   if (typeof arn === 'string') return { arn, type: arn.split(':')[2] }
   if (isObject && arn != null) {
     throw new ServerlessError(
-      `${where} sets destinations.onFailure.arn to a CloudFormation reference without a type. Add "type: sqs" or "type: sns".`,
+      `${where(context)} sets destinations.onFailure.arn to a CloudFormation reference without a type. Add "type: sqs", "type: sns" or "type: s3".`,
       'EVENT_ON_FAILURE_DESTINATION_INVALID',
     )
   }
   throw new ServerlessError(
-    `${where} sets destinations without an onFailure ARN. Set destinations.onFailure to an SQS queue or SNS topic ARN.`,
+    `${where(context)} sets destinations without an onFailure destination. Set destinations.onFailure to an SQS queue, SNS topic or S3 bucket ARN.`,
     'EVENT_ON_FAILURE_DESTINATION_INVALID',
   )
 }
 
 /**
- * Empty execution-role statements to collect on-failure destination ARNs in.
+ * Throws when the event can't send failed batches to this destination: a
+ * Kafka topic outside a kafka event, a Kafka topic without provisioned
+ * pollers, or a Kafka topic the event reads from.
+ *
+ * @param {{arn: unknown, type: string, topic?: string}} destination
+ * @param {{eventType?: string, functionName?: string, provisioned?: boolean, topics?: string[]}} context
+ */
+export const assertOnFailureDestinationFits = (destination, context) => {
+  if (destination.type !== 'kafka') return
+  const { eventType, provisioned, topics = [] } = context
+  if (eventType !== 'kafka' && eventType !== 'msk') {
+    throw new ServerlessError(
+      `${where(context)} sends failed batches to "${destination.arn}". A Kafka topic destination works only with kafka and msk events; use an SQS queue, SNS topic or S3 bucket ARN.`,
+      'EVENT_ON_FAILURE_DESTINATION_UNSUPPORTED',
+    )
+  }
+  if (!provisioned) {
+    throw new ServerlessError(
+      `${where(context)} sends failed batches to "${destination.arn}" without provisioned pollers. Lambda writes to a Kafka topic only in provisioned mode: add provisionedPollers with min or max.`,
+      'EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS',
+    )
+  }
+  if (topics.includes(destination.topic)) {
+    throw new ServerlessError(
+      `${where(context)} sends failed batches to "${destination.arn}", the topic it reads. Set a different topic in the same cluster.`,
+      'EVENT_ON_FAILURE_KAFKA_DESTINATION_IS_SOURCE',
+    )
+  }
+}
+
+/**
+ * Empty execution-role statements to collect on-failure destinations in.
  * Push each destination with `addOnFailureDestination`, then add the
  * statements that hold a resource with `pushOnFailureStatements`.
  */
@@ -92,14 +143,53 @@ export const createOnFailureStatements = () => ({
     Action: ['sqs:ListQueues', 'sqs:SendMessage'],
     Resource: [],
   },
+  s3: {
+    Effect: 'Allow',
+    Action: ['s3:PutObject', 's3:ListBucket'],
+    Resource: [],
+  },
+  kafkaTopic: {
+    Effect: 'Allow',
+    Action: ['kafka-cluster:WriteData', 'kafka-cluster:DescribeTopic'],
+    Resource: [],
+  },
 })
 
-export const addOnFailureDestination = (statements, { arn, type }) => {
+/**
+ * Adds the destination's resources to the statements. A Kafka topic needs a
+ * statement only when the caller passes `kafkaTopicArnPrefix` (the cluster's
+ * topic ARN prefix, as for an msk event with IAM authentication); otherwise
+ * Lambda writes to it with the event's own cluster authentication.
+ * `kafkaTopicArnPrefix` is a string or a CloudFormation intrinsic.
+ */
+export const addOnFailureDestination = (
+  statements,
+  { arn, type, topic },
+  { kafkaTopicArnPrefix } = {},
+) => {
+  if (type === 'kafka') {
+    if (!kafkaTopicArnPrefix) return
+    statements.kafkaTopic.Resource.push(
+      typeof kafkaTopicArnPrefix === 'string'
+        ? `${kafkaTopicArnPrefix}/${topic}`
+        : { 'Fn::Join': ['', [kafkaTopicArnPrefix, `/${topic}`]] },
+    )
+    return
+  }
   if (type === 'sns') statements.sns.Resource.push(arn)
-  else statements.sqs.Resource.push(arn)
+  else if (type === 's3') {
+    statements.s3.Resource.push(
+      arn,
+      typeof arn === 'string' ? `${arn}/*` : { 'Fn::Join': ['', [arn, '/*']] },
+    )
+  } else statements.sqs.Resource.push(arn)
 }
 
 export const pushOnFailureStatements = (statements, policyStatements) => {
   if (statements.sns.Resource.length) policyStatements.push(statements.sns)
   if (statements.sqs.Resource.length) policyStatements.push(statements.sqs)
+  if (statements.s3.Resource.length) policyStatements.push(statements.s3)
+  if (statements.kafkaTopic.Resource.length) {
+    policyStatements.push(statements.kafkaTopic)
+  }
 }

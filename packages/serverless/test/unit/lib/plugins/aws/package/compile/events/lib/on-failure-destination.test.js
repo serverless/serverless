@@ -1,4 +1,9 @@
-import { resolveOnFailureDestination } from '../../../../../../../../../lib/plugins/aws/package/compile/events/lib/on-failure-destination.js'
+import {
+  addOnFailureDestination,
+  createOnFailureStatements,
+  pushOnFailureStatements,
+  resolveOnFailureDestination,
+} from '../../../../../../../../../lib/plugins/aws/package/compile/events/lib/on-failure-destination.js'
 
 const context = { eventType: 'kafka', functionName: 'worker' }
 
@@ -24,13 +29,23 @@ describe('resolveOnFailureDestination', () => {
       { arn: { 'Fn::GetAtt': ['Failed', 'Arn'] }, type: 'SQS' },
       { arn: { 'Fn::GetAtt': ['Failed', 'Arn'] }, type: 'sqs' },
     ],
+    [
+      'an S3 bucket ARN',
+      'arn:aws:s3:::failed',
+      { arn: 'arn:aws:s3:::failed', type: 's3' },
+    ],
+    [
+      'a Kafka topic',
+      'kafka://orders-dlt',
+      { arn: 'kafka://orders-dlt', type: 'kafka', topic: 'orders-dlt' },
+    ],
   ])('resolves %s', (_label, onFailure, expected) => {
     expect(resolveOnFailureDestination(onFailure, context)).toEqual(expected)
   })
 
   it.each([
-    [undefined, 'without an onFailure ARN'],
-    [{ type: 'sqs' }, 'without an onFailure ARN'],
+    [undefined, 'without an onFailure destination'],
+    [{ type: 'sqs' }, 'without an onFailure destination'],
     [{ arn: { Ref: 'Failed' } }, 'a CloudFormation reference without a type'],
   ])('refuses %j', (onFailure, text) => {
     expect(() => resolveOnFailureDestination(onFailure, context)).toThrow(
@@ -39,5 +54,43 @@ describe('resolveOnFailureDestination', () => {
         message: expect.stringContaining(text),
       }),
     )
+  })
+})
+
+describe('addOnFailureDestination', () => {
+  const kafkaDestination = {
+    arn: 'kafka://failed-records',
+    type: 'kafka',
+    topic: 'failed-records',
+  }
+  const build = (destination, options) => {
+    const statements = createOnFailureStatements()
+    addOnFailureDestination(statements, destination, options)
+    const policyStatements = []
+    pushOnFailureStatements(statements, policyStatements)
+    return policyStatements
+  }
+
+  it('adds no statement for a Kafka topic without a topic ARN prefix', () => {
+    expect(build(kafkaDestination)).toEqual([])
+  })
+
+  it('grants the Kafka topic under a string topic ARN prefix', () => {
+    const prefix =
+      'arn:aws:kafka:us-east-1:123456789012:topic/cluster/11111111-2222-3333-4444-555555555555'
+    expect(build(kafkaDestination, { kafkaTopicArnPrefix: prefix })).toEqual([
+      {
+        Effect: 'Allow',
+        Action: ['kafka-cluster:WriteData', 'kafka-cluster:DescribeTopic'],
+        Resource: [`${prefix}/failed-records`],
+      },
+    ])
+  })
+
+  it('joins the Kafka topic onto an intrinsic topic ARN prefix', () => {
+    const prefix = { 'Fn::Sub': 'prefix' }
+    expect(
+      build(kafkaDestination, { kafkaTopicArnPrefix: prefix })[0].Resource,
+    ).toEqual([{ 'Fn::Join': ['', [prefix, '/failed-records']] }])
   })
 })
