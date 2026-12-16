@@ -687,6 +687,91 @@ describe('esbuild web apps', () => {
         expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
       })
 
+      test.each([
+        ['names its subpath', '@aws-sdk/client-sts/index.js'],
+        ['is a wildcard that matches its subpath', '*/index.js'],
+      ])('installs the client when an external entry %s', async (_, entry) => {
+        // The subpath resolves inside the installed client, so the package
+        // that serves it has to be installed.
+        const { serviceDir } = await packageService({
+          provider: { runtime: 'nodejs24.x' },
+          files: {
+            ...files,
+            'src/server.ts':
+              'import { marker } from "@aws-sdk/client-sts/index.js"\nconsole.log(marker)\n',
+          },
+          build: { esbuild: { external: [entry] } },
+        })
+        const server = await zipFile(
+          webAppZipPath(serviceDir, 'api'),
+          'src/server.js',
+        )
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        expect(server.includes('fake-sdk-marker')).toBe(false)
+        expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('leaves the client out when the only external entry is a file path', async () => {
+        // A path entry names no package, so the web app still bundles the
+        // client and none is installed.
+        const { bundled, dependencies } = await build({
+          external: [path.join(os.tmpdir(), 'not-a-package.js')],
+        })
+        expect(bundled).toBe(true)
+        expect(dependencies).not.toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('leaves the client out when the web app bundles it', async () => {
+        // Default settings bundle the client into the web app, which then
+        // never loads an installed copy, so none is installed.
+        const { bundled, dependencies } = await build({})
+        expect(bundled).toBe(true)
+        expect(dependencies).not.toHaveProperty('@aws-sdk/client-sts')
+      })
+
+      test('installs the client when the web app leaves another dependency unbundled', async () => {
+        // An unbundled package may load a declared SDK client at runtime
+        // (an optional peer dependency), so the client stays installed.
+        const { serviceDir } = await packageService({
+          provider: { runtime: 'nodejs24.x' },
+          files: {
+            ...files,
+            'package.json': JSON.stringify({
+              name: 'svc',
+              dependencies: {
+                '@aws-sdk/client-sts': '^3.0.0',
+                'sdk-wrapper': '^1.0.0',
+              },
+            }),
+            'node_modules/sdk-wrapper/package.json': JSON.stringify({
+              name: 'sdk-wrapper',
+              version: '1.0.0',
+              main: 'index.js',
+            }),
+            'node_modules/sdk-wrapper/index.js':
+              "module.exports = require('@aws-sdk/client-sts')\n",
+            'src/server.ts':
+              'import { marker } from "sdk-wrapper"\nconsole.log(marker)\n',
+          },
+          build: { esbuild: { external: ['sdk-wrapper'] } },
+        })
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        expect(dependencies).toEqual({
+          '@aws-sdk/client-sts': '^3.0.0',
+          'sdk-wrapper': '^1.0.0',
+        })
+      })
+
       test('leaves the client out with a negation in external', async () => {
         const { bundled, dependencies } = await build({
           external: ['@aws-sdk/*', '!@aws-sdk/client-sts'],

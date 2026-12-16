@@ -4349,23 +4349,21 @@ class Esbuild {
   async _writeArtifactPackageJson() {
     // The AWS SDK is excluded because Lambda's Node.js runtimes include it. A
     // customer-managed runtime in the build may not, so it keeps the SDK. Nor
-    // do the Web Functions runtimes: with a web app in the build, the SDK
-    // packages `dependencies` lists are installed like any other, for a web
-    // app that leaves them unbundled (`packages: external`, `bundle: false`
-    // or an `external` entry). Functions keep the SDK external in their own
-    // builds either way, so the packages they leave external are installed
-    // too, and only the user's own `exclude` entries leave packages out.
+    // do the Web Functions runtimes: when a web app leaves any declared
+    // dependency unbundled (`packages: external`, `bundle: false` or an
+    // `external` entry that matches it), that package may load an SDK client
+    // at runtime, so the SDK packages `dependencies` lists are installed like
+    // any other, and only the user's own `exclude` entries leave packages out.
+    // A web app that bundles every dependency, as the default settings do,
+    // never loads an installed copy, so the default exclude stays and the
+    // artifacts hold the bundle alone.
     const runtime = (await this._buildsCustomerManagedRuntimeFunction())
       ? CUSTOMER_MANAGED_RUNTIME
       : this.serverless.service.provider.runtime || 'nodejs18.x'
     let { external, exclude } = await this._externals(runtime)
-    if (Object.keys(await this.webApps()).length > 0) {
-      const webAppExternals = await this._externals(runtime, { webApp: true })
-      external = [...new Set([...external, ...webAppExternals.external])]
-      exclude = webAppExternals.exclude
-    }
 
     const packageJson = await this._readPackageJson()
+    const buildProperties = await this._buildProperties()
 
     let composePackageJson = {}
 
@@ -4387,13 +4385,41 @@ class Esbuild {
       }
     }
 
+    if (Object.keys(await this.webApps()).length > 0) {
+      const webAppExternals = await this._externals(runtime, { webApp: true })
+      external = [...new Set([...external, ...webAppExternals.external])]
+      // A Compose-root dependency the build leaves external is installed
+      // too, so it counts as well.
+      const declared = [
+        ...Object.keys(packageJson.dependencies ?? {}),
+        ...Object.keys(composePackageJson.dependencies ?? {}),
+      ]
+      // An entry can name a subpath (`pkg/sub`) or use esbuild's single `*`
+      // wildcard, which matches across `/` (`@aws-sdk/*`, `*/index.js`). A
+      // declared package counts when an import of it or one of its subpaths
+      // can match the entry. Negations and file paths name no package.
+      const leavesExternal = (name) =>
+        webAppExternals.external.some((entry) => {
+          if (!entry || /^[!./\\]|^[a-zA-Z]:/.test(entry)) return false
+          const star = entry.indexOf('*')
+          if (star === -1) {
+            return entry === name || entry.startsWith(`${name}/`)
+          }
+          const prefix = entry.slice(0, star)
+          return name.startsWith(prefix) || prefix.startsWith(`${name}/`)
+        })
+      const webAppLoadsInstalledPackages =
+        buildProperties.packages === 'external' ||
+        buildProperties.bundle === false ||
+        declared.some(leavesExternal)
+      if (webAppLoadsInstalledPackages) exclude = webAppExternals.exclude
+    }
+
     const packageJsonNoDevDeps = {
       ...packageJson,
     }
 
     delete packageJsonNoDevDeps.devDependencies
-
-    const buildProperties = await this._buildProperties()
 
     if (packageJson.dependencies || composePackageJson.dependencies) {
       if (buildProperties.packages !== 'external') {
