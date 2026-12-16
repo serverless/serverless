@@ -249,8 +249,10 @@ server, so its generators are seeded in the instance; every launch then takes
 the application's start-up time.
 
 **Check on a deployed sandbox**, right after a deploy that built a new image
-version (later, the values differ on any base image; `dev` starts a fresh
-container per launch and never shows repeats). Launch three instances and
+version (later, `crypto` values differ on any base image, while values
+created before the snapshot and `Math.random()` still repeat; `dev` starts a
+fresh container per launch, so run-time values never repeat there, though a
+value written into the image during the build does). Launch three instances and
 compare a random value from each — three, because an image version has two
 builds, each with its own snapshot, so at least two of three instances share
 a build:
