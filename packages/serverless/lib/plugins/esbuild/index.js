@@ -4394,10 +4394,23 @@ class Esbuild {
         ...Object.keys(packageJson.dependencies ?? {}),
         ...Object.keys(composePackageJson.dependencies ?? {}),
       ]
+      // An entry can name a subpath (`pkg/sub`) or a pattern (`@scope/*`),
+      // so compare package roots: the package that serves the subpath is
+      // installed and loaded at runtime too.
+      const externalRoots = webAppExternals.external
+        .filter((entry) => !entry.startsWith('!'))
+        .map((entry) =>
+          entry
+            .split('/')
+            .slice(0, entry.startsWith('@') ? 2 : 1)
+            .join('/'),
+        )
       const webAppLoadsInstalledPackages =
         buildProperties.packages === 'external' ||
         buildProperties.bundle === false ||
-        declared.some((name) => webAppExternals.external.includes(name))
+        declared.some((name) =>
+          externalRoots.some((root) => micromatch.isMatch(name, root)),
+        )
       if (webAppLoadsInstalledPackages) exclude = webAppExternals.exclude
     }
 

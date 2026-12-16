@@ -687,6 +687,34 @@ describe('esbuild web apps', () => {
         expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
       })
 
+      test('installs the client when an external entry names its subpath', async () => {
+        // The subpath resolves inside the installed client, so the package
+        // that serves it has to be installed.
+        const { serviceDir } = await packageService({
+          provider: { runtime: 'nodejs24.x' },
+          files: {
+            ...files,
+            'src/server.ts':
+              'import { marker } from "@aws-sdk/client-sts/index.js"\nconsole.log(marker)\n',
+          },
+          build: {
+            esbuild: { external: ['@aws-sdk/client-sts/index.js'] },
+          },
+        })
+        const entry = await zipFile(
+          webAppZipPath(serviceDir, 'api'),
+          'src/server.js',
+        )
+        const { dependencies } = JSON.parse(
+          fs.readFileSync(
+            path.join(serviceDir, '.serverless', 'build', 'package.json'),
+            'utf8',
+          ),
+        )
+        expect(entry.includes('fake-sdk-marker')).toBe(false)
+        expect(dependencies).toHaveProperty('@aws-sdk/client-sts')
+      })
+
       test('leaves the client out when the web app bundles it', async () => {
         // Default settings bundle the client into the web app, which then
         // never loads an installed copy, so none is installed.
