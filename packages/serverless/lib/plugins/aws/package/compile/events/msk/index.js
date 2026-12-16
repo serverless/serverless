@@ -18,14 +18,27 @@ import {
 // Destination types the msk event sends failed batches to.
 const MSK_DESTINATION_TYPES = ['sqs', 'sns', 's3', 'kafka']
 
-// A function `role` that names the generated role, by logical ID or
-// `Fn::GetAtt`, still uses the shared role
-const usesGeneratedRole = (role) =>
-  role === DEFAULT_EXECUTION_ROLE_LOGICAL_ID ||
-  _.isEqual(_.get(role, 'Fn::GetAtt'), [
-    DEFAULT_EXECUTION_ROLE_LOGICAL_ID,
-    'Arn',
-  ])
+// A function `role` that names the generated role, by logical ID,
+// `Fn::GetAtt` or a `Fn::Sub` of its ARN, still uses the shared role
+const usesGeneratedRole = (role) => {
+  if (role === DEFAULT_EXECUTION_ROLE_LOGICAL_ID) return true
+  if (!_.isPlainObject(role)) return false
+  if ('Fn::GetAtt' in role) {
+    return _.isEqual(role['Fn::GetAtt'], [
+      DEFAULT_EXECUTION_ROLE_LOGICAL_ID,
+      'Arn',
+    ])
+  }
+  if ('Fn::Sub' in role) {
+    const sub = role['Fn::Sub']
+    const [template, variables] = Array.isArray(sub) ? sub : [sub]
+    return (
+      template === `\${${DEFAULT_EXECUTION_ROLE_LOGICAL_ID}.Arn}` &&
+      _.isEmpty(variables)
+    )
+  }
+  return false
+}
 
 class AwsCompileMSKEvents {
   constructor(serverless) {

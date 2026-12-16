@@ -265,6 +265,8 @@ describe('AwsCompileMSKEvents', () => {
     it.each([
       ['logical ID', 'IamRoleLambdaExecution'],
       ['Fn::GetAtt', { 'Fn::GetAtt': ['IamRoleLambdaExecution', 'Arn'] }],
+      ['Fn::Sub', { 'Fn::Sub': '${IamRoleLambdaExecution.Arn}' }],
+      ['Fn::Sub list', { 'Fn::Sub': ['${IamRoleLambdaExecution.Arn}', {}] }],
     ])(
       'gives a function whose role names the shared role by %s the full grants',
       (_label, role) => {
