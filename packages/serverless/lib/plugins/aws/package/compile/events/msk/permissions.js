@@ -30,6 +30,11 @@ const createEc2Statement = () => ({
   Resource: '*',
 })
 
+// IAM reads * and ? in a resource as wildcards, but a consumer group name is
+// a literal: ${*} and ${?} keep a group such as `orders*` from matching others.
+const escapeIamWildcards = (value) =>
+  value.replace(/[*?]/g, (char) => `\${${char}}`)
+
 /**
  * The ARN of a topic or group in the cluster: `:cluster/<name>/<uuid>`
  * becomes `:<kind>/<name>/<uuid><suffix>`. A CloudFormation intrinsic is
@@ -106,7 +111,11 @@ export const buildMskStatements = ({
       connectClusters.push(arn)
       topicArns.push(getMskClusterChildArn(arn, 'topic', `/${topic}`))
       groupArns.push(
-        getMskClusterChildArn(arn, 'group', `/${consumerGroupId || '*'}`),
+        getMskClusterChildArn(
+          arn,
+          'group',
+          `/${consumerGroupId ? escapeIamWildcards(consumerGroupId) : '*'}`,
+        ),
       )
     } else {
       scramClusters.push(arn)

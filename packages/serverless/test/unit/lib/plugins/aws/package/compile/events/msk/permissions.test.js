@@ -202,6 +202,19 @@ describe('buildMskStatements', () => {
       ])
     })
 
+    it('matches a consumerGroupId with an asterisk literally', () => {
+      const statements = build({
+        arn: clusterArn,
+        topic: 'orders',
+        consumerGroupId: 'orders-*',
+      })
+      expect(
+        withAction(statements, 'kafka-cluster:AlterGroup')[0].Resource,
+      ).toEqual([
+        'arn:aws:kafka:us-east-1:111111111111:group/orders/abcd-1234-s1/orders-${*}',
+      ])
+    })
+
     it('grants no secret or key access', () => {
       const statements = build({ arn: clusterArn, topic: 'orders' })
       expect(withAction(statements, 'secretsmanager:GetSecretValue')).toEqual(
