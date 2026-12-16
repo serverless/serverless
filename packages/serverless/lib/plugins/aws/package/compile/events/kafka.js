@@ -15,13 +15,14 @@ import {
 import {
   onFailureDestinationsSchema,
   resolveOnFailureDestination,
+  assertOnFailureDestinationFits,
   createOnFailureStatements,
   addOnFailureDestination,
   pushOnFailureStatements,
 } from './lib/on-failure-destination.js'
 
-// Destination types the kafka event grants permissions for.
-const KAFKA_DESTINATION_TYPES = ['sqs', 'sns']
+// Destination types the kafka event sends failed batches to.
+const KAFKA_DESTINATION_TYPES = ['sqs', 'sns', 's3', 'kafka']
 
 // Lambda rejects these with ConsumptionMode Queue: a share group reads from its
 // own position and acknowledges every record before the next fetch.
@@ -447,10 +448,21 @@ provisionedPollers:
           )
           if (!KAFKA_DESTINATION_TYPES.includes(destination.type)) {
             throw new ServerlessError(
-              `The "kafka" event of function "${functionName}" sends failed batches to ${JSON.stringify(destination.arn)}, which is not an SQS queue or SNS topic. The kafka event's destinations.onFailure takes an SQS queue or SNS topic ARN.`,
+              `The "kafka" event of function "${functionName}" sends failed batches to ${JSON.stringify(destination.arn)}, which is not an SQS queue, SNS topic, S3 bucket or Kafka topic. The kafka event's destinations.onFailure takes an SQS queue, SNS topic or S3 bucket ARN, or kafka://<topic>.`,
               'FUNCTION_KAFKA_DESTINATION_TYPE_UNSUPPORTED',
             )
           }
+          const { provisionedPollers } = event.kafka
+          assertOnFailureDestinationFits(destination, {
+            eventType: 'kafka',
+            functionName,
+            topics: [topic],
+            provisioned:
+              provisionedPollers != null &&
+              typeof provisionedPollers === 'object' &&
+              (provisionedPollers.min != null ||
+                provisionedPollers.max != null),
+          })
           addOnFailureDestination(onFailureStatements, destination)
           kafkaResource.Properties.DestinationConfig = {
             OnFailure: { Destination: destination.arn },

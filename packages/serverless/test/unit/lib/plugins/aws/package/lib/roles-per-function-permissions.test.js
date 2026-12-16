@@ -1250,6 +1250,26 @@ describe('applyPerFunctionPermissions - Kafka on-failure destinations', () => {
     })
   })
 
+  it('grants the dedicated role s3:PutObject and s3:ListBucket on an S3 destination', () => {
+    const arn = { 'Fn::GetAtt': ['FailureBucket', 'Arn'] }
+    expect(
+      statementsFor([kafkaEvent({ onFailure: { arn, type: 's3' } })]),
+    ).toContainEqual({
+      Effect: 'Allow',
+      Action: ['s3:PutObject', 's3:ListBucket'],
+      Resource: [arn, { 'Fn::Join': ['', [arn, '/*']] }],
+    })
+  })
+
+  it('adds no statement for a Kafka topic destination', () => {
+    const statements = statementsFor([
+      kafkaEvent({ onFailure: 'kafka://orders-dlt' }),
+    ])
+    expect(JSON.stringify(statements)).not.toMatch(
+      /sqs:|sns:|s3:|kafka-cluster/,
+    )
+  })
+
   it('adds no destination statement for an event without one', () => {
     const statements = statementsFor([kafkaEvent(undefined)])
     expect(JSON.stringify(statements)).not.toMatch(

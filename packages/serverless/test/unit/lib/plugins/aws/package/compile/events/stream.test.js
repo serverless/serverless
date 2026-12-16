@@ -924,6 +924,57 @@ describe('AwsCompileStreamEvents', () => {
       expect(sqsStatement).toBeDefined()
     })
 
+    it('should add S3 permissions for an onFailure S3 destination', () => {
+      awsCompileStreamEvents.serverless.service.functions = {
+        first: {
+          events: [
+            {
+              stream: {
+                arn: 'arn:aws:dynamodb:region:account:table/foo/stream/1',
+                destinations: { onFailure: 'arn:aws:s3:::failed-batches' },
+              },
+            },
+          ],
+        },
+      }
+
+      awsCompileStreamEvents.compileStreamEvents()
+
+      const statements =
+        awsCompileStreamEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources.IamRoleLambdaExecution
+          .Properties.Policies[0].PolicyDocument.Statement
+      expect(statements).toContainEqual({
+        Effect: 'Allow',
+        Action: ['s3:PutObject', 's3:ListBucket'],
+        Resource: [
+          'arn:aws:s3:::failed-batches',
+          'arn:aws:s3:::failed-batches/*',
+        ],
+      })
+    })
+
+    it('should refuse a Kafka topic onFailure destination', () => {
+      awsCompileStreamEvents.serverless.service.functions = {
+        first: {
+          events: [
+            {
+              stream: {
+                arn: 'arn:aws:kinesis:region:account:stream/foo',
+                destinations: { onFailure: 'kafka://failed-batches' },
+              },
+            },
+          ],
+        },
+      }
+
+      expect(() => awsCompileStreamEvents.compileStreamEvents()).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_DESTINATION_UNSUPPORTED',
+        }),
+      )
+    })
+
     it('should support filterPatterns property', () => {
       awsCompileStreamEvents.serverless.service.functions = {
         first: {

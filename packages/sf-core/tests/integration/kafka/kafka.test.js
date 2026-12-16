@@ -18,6 +18,12 @@ import {
   LambdaClient,
   ListEventSourceMappingsCommand,
 } from '@aws-sdk/client-lambda'
+import {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  S3Client,
+} from '@aws-sdk/client-s3'
 import { ReceiveMessageCommand, SQSClient } from '@aws-sdk/client-sqs'
 import {
   DescribeInstanceInformationCommand,
@@ -34,6 +40,7 @@ const __dirname = url.fileURLToPath(new URL('.', import.meta.url))
 const SERVICE = 'sfc-kafka'
 const TOPIC = 'orders'
 const SHARE_GROUP_ID = 'sfc-kafka-queue'
+const FAILED_TOPIC = 'orders-failed'
 const KAFKA_BIN = '/opt/kafka_2.13-4.2.2/bin'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -53,11 +60,11 @@ const pollUntil = async (fn, { timeoutMs, intervalMs = 10000, what }) => {
   }
 }
 
-// Budgets: setup (17 min), the tests (1 + 5 + 5 + 7 min) and teardown
-// (10 min) add up to 45 minutes. The job's 55-minute timeout also covers
-// checkout and npm ci, and a job killed by it skips this teardown, so the
-// budgets keep about ten minutes in hand. The CI role's one-hour session
-// starts after npm ci.
+// Budgets: setup (17 min), the tests (1 + 1 + 5 + 5 + 5 + 7 min) and
+// teardown (10 min) add up to 51 minutes. The job's 60-minute timeout also
+// covers checkout and npm ci, and a job killed by it skips this teardown, so
+// the budgets keep minutes in hand. The CI role's one-hour session starts
+// after npm ci.
 describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
   const fixtureDir = path.join(__dirname, 'fixture')
   const configFilePath = path.join(fixtureDir, 'serverless.yml')
@@ -65,12 +72,15 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
   const serviceStackName = `${SERVICE}-${stage}`
   const brokerStackName = `${SERVICE}-broker-${stage}`
   const functionName = `${SERVICE}-${stage}-worker`
+  const toTopicFunctionName = `${SERVICE}-${stage}-toTopic`
+  const toBucketFunctionName = `${SERVICE}-${stage}-toBucket`
   const runId = `${Date.now()}`
   const originalEnv = process.env
 
   const cfnClient = new CloudFormationClient({ region: TEST_REGION })
   const lambdaClient = new LambdaClient({ region: TEST_REGION })
   const logsClient = new CloudWatchLogsClient({ region: TEST_REGION })
+  const s3Client = new S3Client({ region: TEST_REGION })
   const sqsClient = new SQSClient({ region: TEST_REGION })
   const ssmClient = new SSMClient({ region: TEST_REGION })
 
@@ -215,11 +225,47 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
     return values
   }
 
-  const eventSourceMapping = async () => {
+  const eventSourceMapping = async (name = functionName) => {
     const { EventSourceMappings } = await lambdaClient.send(
-      new ListEventSourceMappingsCommand({ FunctionName: functionName }),
+      new ListEventSourceMappingsCommand({ FunctionName: name }),
     )
     return EventSourceMappings[0]
+  }
+
+  /** The keys of the objects in the bucket, or none when it is gone. */
+  const bucketKeys = async (bucket) => {
+    const keys = []
+    let ContinuationToken
+    do {
+      try {
+        const page = await s3Client.send(
+          new ListObjectsV2Command({ Bucket: bucket, ContinuationToken }),
+        )
+        keys.push(...(page.Contents ?? []).map(({ Key }) => Key))
+        ContinuationToken = page.NextContinuationToken
+      } catch (error) {
+        if (error?.name === 'NoSuchBucket') return keys
+        throw error
+      }
+    } while (ContinuationToken)
+    return keys
+  }
+
+  /** Deletes the bucket's objects, so the stack can remove the bucket. */
+  const emptyBucket = async (bucket) => {
+    const keys = await bucketKeys(bucket)
+    for (let i = 0; i < keys.length; i += 1000) {
+      const { Errors } = await s3Client.send(
+        new DeleteObjectsCommand({
+          Bucket: bucket,
+          Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) },
+        }),
+      )
+      if (Errors?.length) {
+        const failed = Errors.map(({ Key, Code }) => `${Key} (${Code})`)
+        throw new Error(`Could not empty ${bucket}: ${failed.join(', ')}`)
+      }
+    }
   }
 
   beforeAll(async () => {
@@ -256,8 +302,12 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
       KAFKA_CA_SECRET_ARN: broker.CaSecretArn,
       KAFKA_TOPIC: TOPIC,
       KAFKA_SHARE_GROUP_ID: SHARE_GROUP_ID,
+      KAFKA_FAILED_TOPIC: FAILED_TOPIC,
     }
 
+    await onBroker(
+      `${KAFKA_BIN}/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic ${FAILED_TOPIC} --partitions 1`,
+    )
     await run(['deploy'])
   }, 1020000)
 
@@ -285,6 +335,8 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
       if (!(await stackExists(serviceStackName))) return
       // A failed deploy returns while CloudFormation still rolls back
       await waitForStableStack(serviceStackName)
+      const { FailedBatchesBucketName } = await stackOutputs(serviceStackName)
+      if (FailedBatchesBucketName) await emptyBucket(FailedBatchesBucketName)
       await run(['remove'], {}, { expectError: true })
       if (await stackExists(serviceStackName)) {
         throw new Error('the stack still exists')
@@ -317,6 +369,18 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
     expect(mapping.StartingPosition).toBeUndefined()
     expect(mapping.DestinationConfig.OnFailure.Destination).toMatch(
       /^arn:aws:sqs:/,
+    )
+  }, 60000)
+
+  test('creates mappings with a Kafka topic and an S3 bucket destination', async () => {
+    const toTopic = await eventSourceMapping(toTopicFunctionName)
+    expect(toTopic.DestinationConfig.OnFailure.Destination).toBe(
+      `kafka://${FAILED_TOPIC}`,
+    )
+    expect(toTopic.ProvisionedPollerConfig.MinimumPollers).toBe(1)
+    const toBucket = await eventSourceMapping(toBucketFunctionName)
+    expect(toBucket.DestinationConfig.OnFailure.Destination).toMatch(
+      /^arn:aws:s3:::/,
     )
   }, 60000)
 
@@ -359,6 +423,42 @@ describe('Kafka event in queue mode against a Kafka 4.2 broker', () => {
     const body = JSON.parse(message.Body)
     expect(body.requestContext.condition).toBe('RetryAttemptsExhausted')
     expect(Object.values(body.KafkaBatchInfo.recordsInfo)[0].topic).toBe(TOPIC)
+  }, 300000)
+
+  test('sends a record that keeps failing to the Kafka topic and S3 bucket destinations', async () => {
+    const { FailedBatchesBucketName } = await stackOutputs(serviceStackName)
+    const value = `FAIL-${runId}-destinations`
+    // Lambda writes the record's value base64-encoded in the payload
+    const encoded = Buffer.from(value).toString('base64')
+    await produce([value])
+    const inBucket = pollUntil(
+      async () => {
+        for (const Key of await bucketKeys(FailedBatchesBucketName)) {
+          const { Body } = await s3Client.send(
+            new GetObjectCommand({ Bucket: FailedBatchesBucketName, Key }),
+          )
+          const body = JSON.parse(await Body.transformToString())
+          if (body.payload.includes(encoded)) return body
+        }
+        return undefined
+      },
+      { timeoutMs: 240000, what: 'an object in the on-failure bucket' },
+    )
+    const onTopic = pollUntil(
+      async () => {
+        const { output } = await onBroker(
+          `${KAFKA_BIN}/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic ${FAILED_TOPIC} --from-beginning --timeout-ms 10000 2>/dev/null || true`,
+        )
+        const line = output.split('\n').find((l) => l.includes(encoded))
+        return line && JSON.parse(line)
+      },
+      { timeoutMs: 240000, what: 'a record on the on-failure topic' },
+    )
+    const [object, record] = await Promise.all([inBucket, onTopic])
+    expect(object.requestContext.condition).toBe('RetryAttemptsExhausted')
+    expect(object.requestContext.functionArn).toMatch(/toBucket$/)
+    expect(record.requestContext.condition).toBe('RetryAttemptsExhausted')
+    expect(record.requestContext.functionArn).toMatch(/toTopic$/)
   }, 300000)
 
   test('stops a deploy that switches the mapping to stream mode and keeps the mapping', async () => {

@@ -6,6 +6,7 @@ import usesDedicatedPerFunctionRole from '../../lib/uses-dedicated-per-function-
 import {
   onFailureDestinationsSchema,
   resolveOnFailureDestination,
+  assertOnFailureDestinationFits,
   createOnFailureStatements,
   addOnFailureDestination,
   pushOnFailureStatements,
@@ -324,6 +325,10 @@ events:
                 event.stream.destinations.onFailure,
                 { eventType: 'stream', functionName },
               )
+              assertOnFailureDestinationFits(destination, {
+                eventType: 'stream',
+                functionName,
+              })
               // add on failure destination ARNs to PolicyDocument statements
               addOnFailureDestination(onFailureStatements, destination)
 

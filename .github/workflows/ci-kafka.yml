@@ -76,9 +76,9 @@ jobs:
     name: 'Test: Kafka Events'
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    # The suite's budgets add up to 45 minutes (kafka.test.js); the rest is
+    # The suite's budgets add up to 51 minutes (kafka.test.js); the rest is
     # checkout and npm ci. A job this timeout kills skips the suite's teardown.
-    timeout-minutes: 55
+    timeout-minutes: 60
     # test-1, whose us-east-1 default VPC the broker runs in. Each run creates
     # its broker and service under the run's stage and deletes both.
     defaults:

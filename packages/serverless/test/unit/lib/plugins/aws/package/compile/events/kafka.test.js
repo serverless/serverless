@@ -1168,14 +1168,144 @@ describe('AwsCompileKafkaEvents', () => {
       })
     })
 
-    it('rejects a destination that is not an SQS queue or SNS topic', () => {
+    it('compiles an S3 bucket ARN and grants s3:PutObject and s3:ListBucket', () => {
+      const bucket = 'arn:aws:s3:::orders-failed'
+      const { esm, statements } = compile({
+        events: [
+          { kafka: { ...baseKafkaEvent, destinations: { onFailure: bucket } } },
+        ],
+      })
+      expect(esm.Properties.DestinationConfig).toEqual({
+        OnFailure: { Destination: bucket },
+      })
+      expect(statements).toContainEqual({
+        Effect: 'Allow',
+        Action: ['s3:PutObject', 's3:ListBucket'],
+        Resource: [bucket, `${bucket}/*`],
+      })
+    })
+
+    it('compiles an intrinsic S3 destination with type s3', () => {
+      const arn = { 'Fn::GetAtt': ['FailureBucket', 'Arn'] }
+      const { statements } = compile({
+        events: [
+          {
+            kafka: {
+              ...baseKafkaEvent,
+              destinations: { onFailure: { arn, type: 's3' } },
+            },
+          },
+        ],
+      })
+      expect(statements).toContainEqual({
+        Effect: 'Allow',
+        Action: ['s3:PutObject', 's3:ListBucket'],
+        Resource: [arn, { 'Fn::Join': ['', [arn, '/*']] }],
+      })
+    })
+
+    it('compiles a Kafka topic destination in provisioned mode with no role statement', () => {
+      const { esm, statements } = compile({
+        events: [
+          {
+            kafka: {
+              ...baseKafkaEvent,
+              provisionedPollers: { max: 3 },
+              destinations: { onFailure: 'kafka://orders-dlt' },
+            },
+          },
+        ],
+      })
+      expect(esm.Properties.DestinationConfig).toEqual({
+        OnFailure: { Destination: 'kafka://orders-dlt' },
+      })
+      expect(JSON.stringify(statements)).not.toMatch(/kafka-cluster|s3:|sqs:/)
+    })
+
+    it.each([
+      [
+        undefined,
+        'EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS',
+      ],
+      [false, 'EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS'],
+      [
+        { group: 'g' },
+        'EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS',
+      ],
+    ])(
+      'refuses a Kafka topic destination with provisionedPollers %j',
+      (provisionedPollers, code) => {
+        expect(() =>
+          compile({
+            events: [
+              {
+                kafka: {
+                  ...baseKafkaEvent,
+                  ...(provisionedPollers !== undefined && {
+                    provisionedPollers,
+                  }),
+                  destinations: { onFailure: 'kafka://orders-dlt' },
+                },
+              },
+            ],
+          }),
+        ).toThrow(expect.objectContaining({ code }))
+      },
+    )
+
+    it('refuses the source topic as the Kafka topic destination', () => {
       expect(() =>
         compile({
           events: [
             {
               kafka: {
                 ...baseKafkaEvent,
-                destinations: { onFailure: 'arn:aws:s3:::orders-failed' },
+                provisionedPollers: { min: 1 },
+                destinations: { onFailure: 'kafka://orders' },
+              },
+            },
+          ],
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_KAFKA_DESTINATION_IS_SOURCE',
+        }),
+      )
+    })
+
+    it.each(['kafka://dlt', 'kafka://.dlt', 'kafka://bad topic', 'kafka://'])(
+      'refuses the malformed Kafka topic destination %s',
+      (onFailure) => {
+        expect(() =>
+          compile({
+            events: [
+              {
+                kafka: {
+                  ...baseKafkaEvent,
+                  provisionedPollers: { min: 1 },
+                  destinations: { onFailure },
+                },
+              },
+            ],
+          }),
+        ).toThrow(
+          expect.objectContaining({
+            code: 'EVENT_ON_FAILURE_DESTINATION_INVALID',
+          }),
+        )
+      },
+    )
+
+    it('rejects a destination that is not an SQS queue, SNS topic, S3 bucket or Kafka topic', () => {
+      expect(() =>
+        compile({
+          events: [
+            {
+              kafka: {
+                ...baseKafkaEvent,
+                destinations: {
+                  onFailure: 'arn:aws:lambda:us-east-1:111111111111:function:f',
+                },
               },
             },
           ],
@@ -1183,8 +1313,6 @@ describe('AwsCompileKafkaEvents', () => {
       ).toThrow(
         expect.objectContaining({
           code: 'FUNCTION_KAFKA_DESTINATION_TYPE_UNSUPPORTED',
-          message:
-            'The "kafka" event of function "worker" sends failed batches to "arn:aws:s3:::orders-failed", which is not an SQS queue or SNS topic. The kafka event\'s destinations.onFailure takes an SQS queue or SNS topic ARN.',
         }),
       )
     })
@@ -1192,15 +1320,15 @@ describe('AwsCompileKafkaEvents', () => {
     it.each([
       [
         {},
-        'The "kafka" event of function "worker" sets destinations without an onFailure ARN. Set destinations.onFailure to an SQS queue or SNS topic ARN.',
+        'The "kafka" event of function "worker" sets destinations without an onFailure destination. Set destinations.onFailure to an SQS queue, SNS topic or S3 bucket ARN.',
       ],
       [
         { onFailure: { arn: { 'Fn::GetAtt': ['Queue', 'Arn'] } } },
-        'The "kafka" event of function "worker" sets destinations.onFailure.arn to a CloudFormation reference without a type. Add "type: sqs" or "type: sns".',
+        'The "kafka" event of function "worker" sets destinations.onFailure.arn to a CloudFormation reference without a type. Add "type: sqs", "type: sns" or "type: s3".',
       ],
       [
         { onFailure: { type: 'sqs' } },
-        'The "kafka" event of function "worker" sets destinations without an onFailure ARN. Set destinations.onFailure to an SQS queue or SNS topic ARN.',
+        'The "kafka" event of function "worker" sets destinations without an onFailure destination. Set destinations.onFailure to an SQS queue, SNS topic or S3 bucket ARN.',
       ],
     ])('explains a malformed destinations %j', (destinations, message) => {
       expect(() =>
@@ -1349,12 +1477,12 @@ describe('kafka config validation through configSchemaHandler', () => {
     ).toEqual([])
   })
 
-  it('rejects a destination type other than sns or sqs', async () => {
+  it('rejects a destination type other than sns, sqs or s3', async () => {
     const messages = await validationMessages({
       destinations: {
         onFailure: {
-          arn: 'arn:aws:s3:::orders-failed',
-          type: 's3',
+          arn: 'arn:aws:events:us-east-1:111111111111:event-bus/b',
+          type: 'eventBus',
         },
       },
     })
