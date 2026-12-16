@@ -102,7 +102,7 @@ This stack is currently in a non-terminal [UPDATE_FAILED] state. To update the s
 The previous deployment failed with rollback disabled, so the stack accepts only a deployment with the same settings until one completes. Deploy again with "provider.deploymentMode: express" and without "provider.disableRollback: false", or run "serverless remove" and deploy again.
 ```
 
-A deploy in `standard` mode stops with the same advice, after the CloudFormation message for its settings. To switch a stack in that state back to `standard` mode, first complete one express-mode deploy with rollback off.
+A deploy in `standard` mode onto that stack stops too, whatever its `disableRollback` setting, and prints the same advice. Only the CloudFormation message above it differs: with `disableRollback: true`, CloudFormation asks for a request with `DeploymentConfig` mode `EXPRESS`. To switch a stack in that state back to `standard` mode, first complete one express-mode deploy with rollback off.
 
 When the first deploy of a stack fails with rollback on, CloudFormation rolls the stack back to `ROLLBACK_COMPLETE`, a state that accepts no updates. In express mode, the next `serverless deploy` deletes that stack and creates it again, also while the rollback is still in progress.
 
