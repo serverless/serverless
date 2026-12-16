@@ -2,11 +2,20 @@ import getMskClusterNameToken from './get-msk-cluster-name-token.js'
 import resolveLambdaTarget from '../../../../utils/resolve-lambda-target.js'
 import ServerlessError from '../../../../../../serverless-error.js'
 import usesDedicatedPerFunctionRole from '../../../lib/uses-dedicated-per-function-role.js'
+import { buildMskStatements } from './permissions.js'
 import _ from 'lodash'
 import {
   compileKafkaFunctionResponseTypes,
   kafkaFunctionResponseTypeSchema,
 } from '../lib/kafka-function-response-types.js'
+import {
+  onFailureDestinationsSchema,
+  resolveOnFailureDestination,
+  assertOnFailureDestinationFits,
+} from '../lib/on-failure-destination.js'
+
+// Destination types the msk event sends failed batches to.
+const MSK_DESTINATION_TYPES = ['sqs', 'sns', 's3', 'kafka']
 
 class AwsCompileMSKEvents {
   constructor(serverless) {
@@ -76,6 +85,7 @@ msk:
           pattern: '[a-zA-Z0-9-/*:_+=.@-]*',
         },
         functionResponseType: kafkaFunctionResponseTypeSchema,
+        destinations: onFailureDestinationsSchema,
         filterPatterns: {
           description: `Event filter patterns.
 @see https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventfiltering.html`,
@@ -134,25 +144,6 @@ provisionedPollers:
         serverless: this.serverless,
         awsProvider: this.provider,
       })
-
-      // It is required to add the following statement in order to be able to connect to MSK cluster
-      const ec2Statement = {
-        Effect: 'Allow',
-        Action: [
-          'ec2:CreateNetworkInterface',
-          'ec2:DescribeNetworkInterfaces',
-          'ec2:DescribeVpcs',
-          'ec2:DeleteNetworkInterface',
-          'ec2:DescribeSubnets',
-          'ec2:DescribeSecurityGroups',
-        ],
-        Resource: '*',
-      }
-      const mskStatement = {
-        Effect: 'Allow',
-        Action: ['kafka:DescribeCluster', 'kafka:GetBootstrapBrokers'],
-        Resource: [],
-      }
 
       functionObj.events.forEach((event) => {
         if (event.msk) {
@@ -244,6 +235,33 @@ provisionedPollers:
               secureAccessConfigurations
           }
 
+          if (event.msk.destinations) {
+            const destination = resolveOnFailureDestination(
+              event.msk.destinations.onFailure,
+              { eventType: 'msk', functionName },
+            )
+            if (!MSK_DESTINATION_TYPES.includes(destination.type)) {
+              throw new ServerlessError(
+                `The "msk" event of function "${functionName}" sends failed batches to ${JSON.stringify(destination.arn)}, which is not an SQS queue, SNS topic, S3 bucket or Kafka topic. The msk event's destinations.onFailure takes an SQS queue, SNS topic or S3 bucket ARN, or kafka://<topic>.`,
+                'FUNCTION_MSK_DESTINATION_TYPE_UNSUPPORTED',
+              )
+            }
+            const { provisionedPollers } = event.msk
+            assertOnFailureDestinationFits(destination, {
+              eventType: 'msk',
+              functionName,
+              topics: [topic],
+              provisioned:
+                provisionedPollers != null &&
+                typeof provisionedPollers === 'object' &&
+                (provisionedPollers.min != null ||
+                  provisionedPollers.max != null),
+            })
+            mskResource.Properties.DestinationConfig = {
+              OnFailure: { Destination: destination.arn },
+            }
+          }
+
           if (filterPatterns) {
             mskResource.Properties.FilterCriteria = {
               Filters: filterPatterns.map((pattern) => ({
@@ -279,8 +297,6 @@ provisionedPollers:
             mskResource.Properties.ProvisionedPollerConfig = {}
           }
 
-          mskStatement.Resource.push(eventSourceArn)
-
           cfTemplate.Resources[mskEventLogicalId] = mskResource
         }
       })
@@ -292,10 +308,9 @@ provisionedPollers:
         const statement =
           cfTemplate.Resources.IamRoleLambdaExecution.Properties.Policies[0]
             .PolicyDocument.Statement
-        if (mskStatement.Resource.length) {
-          statement.push(mskStatement)
-          statement.push(ec2Statement)
-        }
+        statement.push(
+          ...buildMskStatements({ functionName, functionObject: functionObj }),
+        )
       }
     })
   }

@@ -575,6 +575,129 @@ describe('AwsCompileMSKEvents', () => {
       })
     })
   })
+
+  describe('destinations', () => {
+    const compileWithMskEvent = (extra) => {
+      awsCompileMSKEvents.serverless.service.functions = {
+        first: {
+          events: [
+            {
+              msk: {
+                arn: 'arn:aws:kafka:us-east-1:111111111111:cluster/my-cluster/abc-123',
+                topic: 'my-topic',
+                ...extra,
+              },
+            },
+          ],
+        },
+      }
+      awsCompileMSKEvents.compileMSKEvents()
+      const resources =
+        awsCompileMSKEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources
+      return {
+        esm: Object.values(resources).find(
+          (r) => r.Type === 'AWS::Lambda::EventSourceMapping',
+        ),
+        statements:
+          resources.IamRoleLambdaExecution.Properties.Policies[0].PolicyDocument
+            .Statement,
+      }
+    }
+
+    it.each([
+      ['SQS', 'arn:aws:sqs:us-east-1:111111111111:failed'],
+      ['SNS', 'arn:aws:sns:us-east-1:111111111111:failed'],
+      ['S3', 'arn:aws:s3:::failed-records'],
+    ])(
+      'sets an %s destination without provisioned pollers',
+      (_name, onFailure) => {
+        const { esm } = compileWithMskEvent({ destinations: { onFailure } })
+        expect(esm.Properties.DestinationConfig).toEqual({
+          OnFailure: { Destination: onFailure },
+        })
+      },
+    )
+
+    it('takes the object form with an intrinsic and a type', () => {
+      const arn = { 'Fn::GetAtt': ['FailedQueue', 'Arn'] }
+      const { esm, statements } = compileWithMskEvent({
+        destinations: { onFailure: { arn, type: 'SQS' } },
+      })
+      expect(esm.Properties.DestinationConfig).toEqual({
+        OnFailure: { Destination: arn },
+      })
+      expect(statements).toContainEqual({
+        Effect: 'Allow',
+        Action: ['sqs:ListQueues', 'sqs:SendMessage'],
+        Resource: [arn],
+      })
+    })
+
+    it('sets a kafka:// destination in provisioned mode', () => {
+      const { esm } = compileWithMskEvent({
+        provisionedPollers: { min: 1 },
+        destinations: { onFailure: 'kafka://my-topic-dlt' },
+      })
+      expect(esm.Properties.DestinationConfig).toEqual({
+        OnFailure: { Destination: 'kafka://my-topic-dlt' },
+      })
+    })
+
+    it('refuses a kafka:// destination without provisioned pollers', () => {
+      expect(() =>
+        compileWithMskEvent({
+          destinations: { onFailure: 'kafka://my-topic-dlt' },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS',
+        }),
+      )
+      expect(() =>
+        compileWithMskEvent({
+          provisionedPollers: false,
+          destinations: { onFailure: 'kafka://my-topic-dlt' },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_KAFKA_DESTINATION_NEEDS_PROVISIONED_POLLERS',
+        }),
+      )
+    })
+
+    it('refuses the source topic as a kafka:// destination', () => {
+      expect(() =>
+        compileWithMskEvent({
+          provisionedPollers: { min: 1 },
+          destinations: { onFailure: 'kafka://my-topic' },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'EVENT_ON_FAILURE_KAFKA_DESTINATION_IS_SOURCE',
+        }),
+      )
+    })
+
+    it('refuses a destination that is not a queue, topic or bucket', () => {
+      expect(() =>
+        compileWithMskEvent({
+          destinations: {
+            onFailure: 'arn:aws:lambda:us-east-1:111111111111:function:x',
+          },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'FUNCTION_MSK_DESTINATION_TYPE_UNSUPPORTED',
+        }),
+      )
+    })
+
+    it('emits nothing when the key is absent', () => {
+      const { esm } = compileWithMskEvent({})
+      expect(esm.Properties.DestinationConfig).toBeUndefined()
+    })
+  })
 })
 
 describe('msk config validation through configSchemaHandler', () => {
@@ -655,6 +778,22 @@ describe('msk config validation through configSchemaHandler', () => {
       expect(await validationMessages({ functionResponseType })).toEqual([])
     },
   )
+
+  it.each(['arn:aws:sqs:us-east-1:111111111111:failed', 'kafka://orders-dlt'])(
+    'accepts destinations.onFailure %s',
+    async (onFailure) => {
+      expect(
+        await validationMessages({
+          provisionedPollers: { min: 1 },
+          destinations: { onFailure },
+        }),
+      ).toEqual([])
+    },
+  )
+
+  it('rejects destinations without onFailure', async () => {
+    expect(await validationMessages({ destinations: {} })).not.toEqual([])
+  })
 
   it('rejects an unknown functionResponseType', async () => {
     expect(

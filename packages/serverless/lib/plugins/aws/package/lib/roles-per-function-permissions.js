@@ -10,6 +10,7 @@ import {
   addOnFailureDestination,
   pushOnFailureStatements,
 } from '../compile/events/lib/on-failure-destination.js'
+import { buildMskStatements } from '../compile/events/msk/permissions.js'
 
 function applyLogPermissions({
   functionObject,
@@ -388,42 +389,12 @@ function applyKafkaPermissions({
   pushOnFailureStatements(onFailureStatements, policyStatements)
 }
 
-function applyMskPermissions({ functionObject, policyStatements }) {
-  if (!Array.isArray(functionObject.events)) return
-
-  const mskResources = []
-  let needsEc2Permissions = false
-
-  for (const event of functionObject.events) {
-    if (!event.msk) continue
-    const { arn } = event.msk
-    if (arn) mskResources.push(arn)
-    // MSK always needs EC2 networking permissions when used
-    needsEc2Permissions = true
-  }
-
-  if (mskResources.length) {
-    policyStatements.push({
-      Effect: 'Allow',
-      Action: ['kafka:DescribeCluster', 'kafka:GetBootstrapBrokers'],
-      Resource: mskResources,
-    })
-  }
-
-  if (needsEc2Permissions) {
-    policyStatements.push({
-      Effect: 'Allow',
-      Action: [
-        'ec2:CreateNetworkInterface',
-        'ec2:DescribeNetworkInterfaces',
-        'ec2:DescribeVpcs',
-        'ec2:DeleteNetworkInterface',
-        'ec2:DescribeSubnets',
-        'ec2:DescribeSecurityGroups',
-      ],
-      Resource: '*',
-    })
-  }
+function applyMskPermissions({
+  functionName,
+  functionObject,
+  policyStatements,
+}) {
+  policyStatements.push(...buildMskStatements({ functionName, functionObject }))
 }
 
 function applyCloudFrontPermissionsAndTrust({
@@ -731,7 +702,7 @@ export default function applyPerFunctionPermissions({
   applyWebsocketsPermissions({ functionObject, policyStatements })
   applyMqPermissions({ functionObject, policyStatements })
   applyKafkaPermissions({ functionName, functionObject, policyStatements })
-  applyMskPermissions({ functionObject, policyStatements })
+  applyMskPermissions({ functionName, functionObject, policyStatements })
   applyCloudFrontPermissionsAndTrust({
     functionObject,
     functionIamRole,
