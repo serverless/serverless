@@ -78,11 +78,12 @@ export class AwsRoute53Client {
       new ListResourceRecordSetsCommand({ HostedZoneId: hostedZoneId }),
     )
 
+    // Route 53 and ACM return names with a trailing period
+    const recordName = `${resourceRecord?.Name?.replace(/\.$/, '')}.`
     const existingRecord =
       listResourceRecordSetsResponse.ResourceRecordSets?.find(
         (record) =>
-          record.Name === `${resourceRecord?.Name}.` &&
-          record.Type === resourceRecord?.Type,
+          record.Name === recordName && record.Type === resourceRecord?.Type,
       )
 
     if (existingRecord) {

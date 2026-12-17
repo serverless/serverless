@@ -27,6 +27,20 @@ describe('AwsRoute53Client.createRecordIfNotExists', () => {
     expect(client.client.send).toHaveBeenCalledTimes(1)
   })
 
+  test('matches a record name that already ends with a period, as ACM returns it', async () => {
+    client.client.send.mockResolvedValueOnce({
+      ResourceRecordSets: [{ Name: '_abc.example.com.', Type: 'CNAME' }],
+    })
+
+    await client.createRecordIfNotExists('Z123', {
+      Name: '_abc.example.com.',
+      Type: 'CNAME',
+      Value: 'validation.acm-validations.aws.',
+    })
+
+    expect(client.client.send).toHaveBeenCalledTimes(1)
+  })
+
   test('creates the record when no matching record exists', async () => {
     client.client.send
       .mockResolvedValueOnce({
