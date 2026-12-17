@@ -63,7 +63,7 @@ The Dashboard instruments functions on the `nodejs12.x` to `nodejs22.x` and `pyt
 
 With `false`, when the AWS account is connected to the org, the deploy asks the Dashboard to remove the instrumentation from the service's functions in the deployment's Region; the AWS account stays connected. When the account isn't connected, `false` changes nothing. The steps don't prompt, so they run the same way in CI and for AI agents.
 
-`serverless package` and `serverless deploy` with Axiom as the provider stop while any function of the service is instrumented by the Dashboard: set `observability: false` and deploy before switching the stage to Axiom.
+When you are signed in or use an Access Key, `serverless package` and `serverless deploy` with Axiom as the provider stop while any function of the service is instrumented by the Dashboard: set `observability: false` and deploy before switching the stage to Axiom. With a License Key, the Framework skips this check, and removing Dashboard instrumentation requires signing in or an Access Key.
 
 ## Related pages
 
