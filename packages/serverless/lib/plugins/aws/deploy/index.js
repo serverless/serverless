@@ -139,10 +139,20 @@ class AwsDeploy {
           observabilityProvider === ObservabilityProvider.DISABLED
 
         /**
-         * If Dashboard observability is configured, whether enabled or not
-         * make sure we setup the integration context to decide what to do next
+         * Dashboard observability needs a login or an Access Key.
+         * With a License Key it is skipped, and the deployment continues.
          */
-        if (dashboardObservabilityEnabled || observabilityDisabled) {
+        if (this.serverless.licenseKeyUsed) {
+          if (dashboardObservabilityEnabled) {
+            log.warning(
+              'Serverless Framework Observability requires you to log in or use an Access Key. It was skipped because a License Key is in use, and the deployment continues. Learn more: https://www.serverless.com/framework/docs/guides/dashboard/monitoring',
+            )
+          }
+        } else if (dashboardObservabilityEnabled || observabilityDisabled) {
+          /**
+           * If Dashboard observability is configured, whether enabled or not
+           * make sure we setup the integration context to decide what to do next
+           */
           this.dashboardObservabilityIntegrationService =
             await DashboardObservabilityIntegrationService(this.serverless)
 
@@ -241,8 +251,9 @@ class AwsDeploy {
          * This just returns and does nothing if there is no integration to begin with
          */
         if (
-          observabilityProvider === ObservabilityProvider.DASHBOARD ||
-          observabilityProvider === ObservabilityProvider.DISABLED
+          !this.serverless.licenseKeyUsed &&
+          (observabilityProvider === ObservabilityProvider.DASHBOARD ||
+            observabilityProvider === ObservabilityProvider.DISABLED)
         ) {
           await this.dashboardObservabilityIntegrationService.instrumentService()
         }

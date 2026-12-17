@@ -77,6 +77,7 @@ const FRAMEWORK_FIELDS = [
   'compose',
   'credentialProviders',
   'instanceId',
+  'licenseKeyUsed',
   'options',
   'orgId',
   'orgName',
@@ -222,5 +223,19 @@ describe.each([
     )
     expect(stsCalls()).toBe(0)
     expect(resolver.credentials).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Framework is told whether the credential is a License Key', () => {
+  test.each([
+    ['a License Key', { accessKeyV2: 'license-key' }, 'license-key', true],
+    ['an Access Key or a login', { accessKeyV1: 'key' }, 'key', false],
+    ['no credential', {}, undefined, false],
+  ])('%s', async (_name, authenticatedData, accessKey, licenseKeyUsed) => {
+    const runner = runnerFor(['deploy'])
+    runner.resolveVariablesAndAuthenticate = async () => authenticatedData
+    await runner.run()
+    expect(started[0].accessKey).toBe(accessKey)
+    expect(started[0].licenseKeyUsed).toBe(licenseKeyUsed)
   })
 })

@@ -49,7 +49,7 @@ The deploy creates the `prod-aws-cloudwatch` dataset in Axiom if it doesn't exis
 - An Axiom API token in `AXIOM_TOKEN`: see [Create the Axiom API token](#create-the-axiom-api-token).
 - A Serverless Framework credential: the sign-in that `serverless login` stores, an Access Key in `SERVERLESS_ACCESS_KEY` or a License Key in `SERVERLESS_LICENSE_KEY`. The Framework takes the org from the credential, so Axiom needs neither `org` nor `app` in `serverless.yml`; when `org` is set, it must name the credential's org.
 - AWS credentials for the deployment's account and Region. The Framework uses both credentials on `serverless package` too.
-- No function of the service instrumented by the [Serverless Framework Dashboard](./dashboard.md).
+- No function of the service instrumented by the [Serverless Framework Dashboard](./dashboard.md). The Framework checks this when you are signed in or use an Access Key, and skips the check with a License Key.
 
 ## Create the Axiom API token
 

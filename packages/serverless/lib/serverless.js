@@ -39,6 +39,7 @@ class Serverless {
    * @param {Object} options - The options for the Serverless instance.
    * @param {string} options.version - The version of the Serverless instance.
    * @param {string} options.accessKey - The access key for the Serverless instance.
+   * @param {boolean} [options.licenseKeyUsed] - Whether the access key is a License Key.
    * @param {Array} options.commands - The commands for the Serverless instance.
    * @param {Object} options.options - The options for the Serverless instance.
    * @param {string} options.servicePath - The service path for the Serverless instance.
@@ -56,6 +57,7 @@ class Serverless {
     orgId = null,
     orgName = null,
     accessKey = null,
+    licenseKeyUsed = false,
     commands,
     options,
     servicePath = null,
@@ -73,6 +75,7 @@ class Serverless {
     this.orgId = orgId || null
     this.orgName = orgName || null
     this.accessKey = accessKey || null
+    this.licenseKeyUsed = Boolean(licenseKeyUsed)
     this.credentialProviders = credentialProviders
     this.awsCredentialSource = awsCredentialSource
     this.compose = {

@@ -40,7 +40,7 @@ The Dashboard instruments functions on the `nodejs12.x` to `nodejs22.x` and `pyt
 
 ## Requirements for Dashboard observability
 
-- A Serverless Framework account at [app.serverless.com](https://app.serverless.com). The CLI must be signed in with `serverless login`, or have an Access Key of the org named in `org` in `SERVERLESS_ACCESS_KEY`.
+- A Serverless Framework account at [app.serverless.com](https://app.serverless.com). The CLI must be signed in with `serverless login`, or have an Access Key of the org named in `org` in `SERVERLESS_ACCESS_KEY`. With a License Key, `serverless deploy` of a service without `app` skips Dashboard observability and prints a warning when the stage turns it on, and a service that sets both `org` and `app` stops at sign-in with an error (see [License Keys](../license-keys.md)).
 - `org` and `app` set in `serverless.yml`. Without `app`, `observability: dashboard` instruments nothing, and `true` or `false` stops the command with `To instrument your service, you must set the "app" property in your config file.`
 - For the first deploy to an AWS account that isn't connected to the org: AWS credentials that can create a CloudFormation stack with named IAM roles in `us-east-1`.
 
@@ -63,7 +63,7 @@ The Dashboard instruments functions on the `nodejs12.x` to `nodejs22.x` and `pyt
 
 With `false`, when the AWS account is connected to the org, the deploy asks the Dashboard to remove the instrumentation from the service's functions in the deployment's Region; the AWS account stays connected. When the account isn't connected, `false` changes nothing. The steps don't prompt, so they run the same way in CI and for AI agents.
 
-`serverless package` and `serverless deploy` with Axiom as the provider stop while any function of the service is instrumented by the Dashboard: set `observability: false` and deploy before switching the stage to Axiom.
+When you are signed in or use an Access Key, `serverless package` and `serverless deploy` with Axiom as the provider stop while any function of the service is instrumented by the Dashboard: set `observability: false` and deploy before switching the stage to Axiom. With a License Key, the Framework skips this check, and removing Dashboard instrumentation requires signing in or an Access Key.
 
 ## Related pages
 

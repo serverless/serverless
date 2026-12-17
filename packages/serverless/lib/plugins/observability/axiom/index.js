@@ -60,6 +60,7 @@ class Axiom {
       service: this.serverless.configurationInput.service,
       lambdaFunctions: this.getLambdaFunctions(),
       frameworkVersion: this.serverless.version,
+      licenseKeyUsed: this.serverless.licenseKeyUsed,
     })
 
     this.axiomToken = axiomToken
@@ -128,6 +129,7 @@ class Axiom {
       service: this.serverless.configurationInput.service,
       lambdaFunctions,
       frameworkVersion: this.serverless.version,
+      licenseKeyUsed: this.serverless.licenseKeyUsed,
     })
 
     this.axiomToken = axiomToken
@@ -177,6 +179,7 @@ class Axiom {
         service: this.serverless.configurationInput.service,
         lambdaFunctions: this.getLambdaFunctions(),
         frameworkVersion: this.serverless.version,
+        licenseKeyUsed: this.serverless.licenseKeyUsed,
       })
       this.axiomToken = axiomToken
     }
