@@ -17,15 +17,33 @@ jobs:
   check-cla-signature:
     name: 'Check: CLA Signature'
     runs-on: ubuntu-latest
+    # Holds the GitHub App key that writes signatures. Only main may use this
+    # environment, so a workflow pushed on any other branch cannot read it.
+    # pull_request_target and issue_comment both run from the default branch.
+    # No deployment record, so pull requests don't list a deployment per event.
+    environment:
+      name: cla
+      deployment: false
     steps:
-      - name: 'Verify Signature'
+      # A token that lasts at most an hour, can only write the signatures
+      # repository, and is revoked when the job ends.
+      - name: 'Get Signatures Token'
+        id: signatures-token
         if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') || github.event_name == 'pull_request_target'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CLA_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CLA_APP_PRIVATE_KEY }}
+          owner: serverlessinc
+          repositories: cla
+          permission-contents: write
+      - name: 'Verify Signature'
+        if: steps.signatures-token.outcome == 'success'
         uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # the below token should have repo scope and must be manually added by you in the repository's secret
-          # This token is required only if you have configured to store the signatures in a remote repository/organization
-          PERSONAL_ACCESS_TOKEN: ${{ secrets.CLA_PERSONAL_ACCESS_TOKEN }}
+          # Used only to read and write the signatures file in the remote repository.
+          PERSONAL_ACCESS_TOKEN: ${{ steps.signatures-token.outputs.token }}
         with:
           path-to-signatures: 'signatures/version1/cla.json'
           path-to-document: 'https://github.com/serverless/serverless/blob/main/CLA.md' # e.g. a CLA or a DCO document
