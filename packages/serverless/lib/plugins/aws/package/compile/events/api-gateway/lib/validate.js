@@ -161,8 +161,9 @@ export default {
             if (!previous) routes.set(route, { functionName, http })
 
             // Resources are merged by logical ID, so a collision on any ancestor
-            // moves the method to a path other than the one being throttled
-            const pathParts = http.path.split('/')
+            // moves the method to a path other than the one being throttled.
+            // The root path has no resource of its own (it uses RootResourceId)
+            const pathParts = http.path ? http.path.split('/') : []
             pathParts.forEach((_part, index) => {
               const resourcePath = pathParts.slice(0, index + 1).join('/')
               const resourceId =

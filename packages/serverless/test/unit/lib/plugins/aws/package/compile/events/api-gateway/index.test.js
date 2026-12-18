@@ -552,6 +552,34 @@ describe('AwsCompileApigEvents', () => {
     ).resolves.not.toThrow()
   })
 
+  it('CFG-13: allows a throttled root route next to a path whose ID matches the root', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: '/',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [
+          { http: { method: 'get', path: '_' } },
+          { http: { method: 'get', path: '_/items' } },
+        ],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).resolves.not.toThrow()
+  })
+
   it('CFG-18: rejects a throttled OPTIONS method that conflicts with CORS', async () => {
     serverless.service.functions = {
       orders: {
