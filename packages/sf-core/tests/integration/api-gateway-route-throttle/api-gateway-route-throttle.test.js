@@ -447,23 +447,19 @@ describe('API Gateway route throttling', () => {
         }),
       }),
     )
-    expect(Object.values(template.Resources)).toContainEqual(
-      expect.objectContaining({
-        Type: 'AWS::ApiGateway::Deployment',
-        Properties: expect.objectContaining({
-          StageDescription: expect.objectContaining({
-            MethodSettings: expect.arrayContaining([
-              {
-                ResourcePath: '/~1packaged',
-                HttpMethod: 'POST',
-                ThrottlingRateLimit: 12,
-                ThrottlingBurstLimit: 22,
-              },
-            ]),
-          }),
-        }),
-      }),
+    for (const resource of Object.values(template.Resources)) {
+      if (resource.Type === 'AWS::ApiGateway::Deployment')
+        expect(resource.Properties).not.toHaveProperty('StageDescription')
+    }
+    // REST throttles are applied after deployment from the packaged state.
+    const state = JSON.parse(
+      await readFile(path.join(packageDir, 'serverless-state.json'), 'utf8'),
     )
+    expect(state.service.functions.rest.events).toContainEqual({
+      http: expect.objectContaining({
+        throttle: { rateLimit: 12, burstLimit: 22 },
+      }),
+    })
     await deploy(['deploy'], { package: packageDir })
     await waitForStages((snapshot) =>
       assertThrottles(
