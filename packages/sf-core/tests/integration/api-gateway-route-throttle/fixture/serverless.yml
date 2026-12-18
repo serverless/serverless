@@ -1,0 +1,57 @@
+service: sfc-route-throttle
+frameworkVersion: '4'
+
+provider:
+  name: aws
+  runtime: nodejs24.x
+  tags:
+    fixture: route-throttle
+  apiGateway:
+    metrics: true
+    stage: route-stage
+  httpApi:
+    metrics: true
+
+functions:
+  rest:
+    handler: handler.rest
+    events:
+      - http:
+          path: orders
+          method: post
+          throttle:
+            rateLimit: 10.5
+            burstLimit: 20
+  http:
+    handler: handler.http
+    events:
+      - httpApi:
+          path: /orders
+          method: POST
+          throttle:
+            rateLimit: 15.5
+            burstLimit: 25
+  restOther:
+    handler: handler.rest
+    events:
+      - http:
+          path: other
+          method: post
+          throttle:
+            rateLimit: 30
+            burstLimit: 40
+  httpOther:
+    handler: handler.http
+    events:
+      - httpApi:
+          path: /other
+          method: POST
+          throttle:
+            rateLimit: 35
+            burstLimit: 45
+
+resources:
+  Outputs:
+    RestApiId:
+      Value:
+        Ref: ApiGatewayRestApi

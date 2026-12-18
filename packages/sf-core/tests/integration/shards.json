@@ -5,6 +5,10 @@
       "shard": 2,
       "seconds": 110
     },
+    "tests/integration/api-gateway-route-throttle/api-gateway-route-throttle.test.js": {
+      "shard": 3,
+      "seconds": 900
+    },
     "tests/integration/change-detection/change-detection.test.js": {
       "shard": 2,
       "seconds": 120
