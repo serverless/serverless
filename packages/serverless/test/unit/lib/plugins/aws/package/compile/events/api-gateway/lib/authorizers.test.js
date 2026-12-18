@@ -113,6 +113,86 @@ describe('#compileAuthorizers()', () => {
     expect(resource.Properties.IdentityValidationExpression).toBe('regex')
   })
 
+  it.each([
+    'arn:aws:iam::123456789012:role/apigateway',
+    { 'Fn::GetAtt': ['ApiGatewayRole', 'Arn'] },
+  ])(
+    'maps authorizerCredentials to AuthorizerCredentials: %j',
+    (credentials) => {
+      awsCompileApigEvents.validated.events = [
+        {
+          http: {
+            path: 'users/create',
+            method: 'POST',
+            authorizer: {
+              name: 'authorizer',
+              arn: 'arn:aws:lambda:us-east-1:123456789012:function:auth',
+              authorizerCredentials: credentials,
+            },
+          },
+        },
+      ]
+
+      awsCompileApigEvents.compileAuthorizers()
+      const resource =
+        serverless.service.provider.compiledCloudFormationTemplate.Resources
+          .AuthorizerApiGatewayAuthorizer
+      expect(resource.Properties.AuthorizerCredentials).toEqual(credentials)
+    },
+  )
+
+  it.each([
+    'arn:aws:iam::123456789012:role/apigateway',
+    { 'Fn::GetAtt': ['ApiGatewayRole', 'Arn'] },
+  ])(
+    'allows shared authorizers with identical authorizerCredentials: %j',
+    (credentials) => {
+      awsCompileApigEvents.validated.events = [1, 2].map(() => ({
+        http: {
+          path: 'users/create',
+          method: 'POST',
+          authorizer: {
+            name: 'authorizer',
+            arn: 'arn:aws:lambda:us-east-1:123456789012:function:auth',
+            authorizerCredentials: credentials,
+          },
+        },
+      }))
+
+      expect(() => awsCompileApigEvents.compileAuthorizers()).not.toThrow()
+
+      const resource =
+        serverless.service.provider.compiledCloudFormationTemplate.Resources
+          .AuthorizerApiGatewayAuthorizer
+      expect(resource.Properties.AuthorizerCredentials).toEqual(credentials)
+    },
+  )
+
+  it('rejects shared authorizers with conflicting authorizerCredentials', () => {
+    awsCompileApigEvents.validated.events = [
+      { 'Fn::GetAtt': ['ApiGatewayRole', 'Arn'] },
+      { 'Fn::Sub': '${ApiGatewayRole.Arn}' },
+    ].map((credentials) => ({
+      http: {
+        path: 'users/create',
+        method: 'POST',
+        authorizer: {
+          name: 'authorizer',
+          arn: 'arn:aws:lambda:us-east-1:123456789012:function:auth',
+          authorizerCredentials: credentials,
+        },
+      },
+    }))
+
+    expect(() => awsCompileApigEvents.compileAuthorizers()).toThrow(
+      expect.objectContaining({
+        code: 'API_GATEWAY_CONFLICTING_AUTHORIZER_CREDENTIALS',
+        message:
+          'HTTP events sharing authorizer "authorizer" must specify the same "authorizerCredentials" value',
+      }),
+    )
+  })
+
   it('should apply optional provided type value to Authorizer Type', () => {
     awsCompileApigEvents.validated.events = [
       {

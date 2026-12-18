@@ -167,6 +167,17 @@ describe('provider.apiGateway.authorizers schema', () => {
     ).toBeNull()
   })
 
+  test('rejects an invalid authorizerCredentials type on an http event', async () => {
+    const error = await validate({
+      authorizers: { orders: single },
+      eventAuthorizer: {
+        name: 'orders',
+        authorizerCredentials: 42,
+      },
+    })
+    expect(error).toBeTruthy()
+  })
+
   test.each([
     ['no algorithms', { ...single, algorithms: undefined }],
     ['an empty algorithms list', { ...single, algorithms: [] }],

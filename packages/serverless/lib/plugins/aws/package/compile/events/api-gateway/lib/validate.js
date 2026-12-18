@@ -419,6 +419,7 @@ export default {
     let type
     let name
     let arn
+    let authorizerCredentials
     let managedExternally
     let identitySource
     let resultTtlInSeconds
@@ -496,6 +497,7 @@ export default {
         authorizer.managedExternally == null
           ? false
           : authorizer.managedExternally
+      authorizerCredentials = authorizer.authorizerCredentials
     }
 
     if (authorizerFunctionName) {
@@ -541,6 +543,7 @@ export default {
       type,
       name,
       arn,
+      authorizerCredentials,
       managedExternally,
       authorizerId,
       logicalId,

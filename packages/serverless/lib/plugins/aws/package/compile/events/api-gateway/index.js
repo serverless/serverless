@@ -69,6 +69,7 @@ const authorizerSchema = {
       type: 'object',
       properties: {
         arn: { $ref: '#/definitions/awsArn' },
+        authorizerCredentials: { $ref: '#/definitions/awsArn' },
         authorizerId: { $ref: '#/definitions/awsCfInstruction' },
         claims: { type: 'array', items: { type: 'string' } },
         identitySource: {
