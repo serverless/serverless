@@ -478,35 +478,42 @@ describe('HttpApiEvents', () => {
     )
   })
 
-  it('CFG-17: rejects an extension that would replace throttled route settings', () => {
-    serverless.service.resources = {
-      extensions: {
-        HttpApiStage: {
-          Properties: {
-            RouteSettings: { 'GET /other': { DetailedMetricsEnabled: true } },
-          },
+  it.each([
+    ['extensions', { 'GET /other': { DetailedMetricsEnabled: true } }],
+    ['extensions', null],
+    ['Resources', { 'GET /other': { DetailedMetricsEnabled: true } }],
+    ['Resources', null],
+  ])(
+    'CFG-17: rejects %s RouteSettings %p that would replace throttled route settings',
+    (section, routeSettings) => {
+      serverless.service.resources = {
+        [section]: {
+          HttpApiStage: { Properties: { RouteSettings: routeSettings } },
         },
-      },
-    }
-    serverless.service.functions = {
-      orders: {
-        handler: 'handler.orders',
-        events: [
-          {
-            httpApi: {
-              method: 'post',
-              path: '/orders',
-              throttle: { rateLimit: 10, burstLimit: 20 },
+      }
+      serverless.service.functions = {
+        orders: {
+          handler: 'handler.orders',
+          events: [
+            {
+              httpApi: {
+                method: 'post',
+                path: '/orders',
+                throttle: { rateLimit: 10, burstLimit: 20 },
+              },
             },
-          },
-        ],
-      },
-    }
+          ],
+        },
+      }
 
-    expect(() => httpApiEvents.hooks['package:compileEvents']()).toThrow(
-      /POST \/orders.*RouteSettings/i,
-    )
-  })
+      expect(() => httpApiEvents.hooks['package:compileEvents']()).toThrow(
+        expect.objectContaining({
+          code: 'HTTP_API_THROTTLE_STAGE_CONFLICT',
+          message: expect.stringMatching(/POST \/orders.*RouteSettings/i),
+        }),
+      )
+    },
+  )
 
   it.each([
     { path: '/orders', method: '*' },

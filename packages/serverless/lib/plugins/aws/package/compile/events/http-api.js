@@ -715,10 +715,16 @@ Object.defineProperties(
             }
             const stageId = this.provider.naming.getHttpApiStageLogicalId()
             const resources = this.serverless.service.resources
+            // Check for the key: an explicit null still replaces managed settings.
             if (
-              resources?.extensions?.[stageId]?.Properties?.RouteSettings !=
-                null ||
-              resources?.Resources?.[stageId]?.Properties?.RouteSettings != null
+              Object.hasOwn(
+                resources?.extensions?.[stageId]?.Properties ?? {},
+                'RouteSettings',
+              ) ||
+              Object.hasOwn(
+                resources?.Resources?.[stageId]?.Properties ?? {},
+                'RouteSettings',
+              )
             ) {
               throw new ServerlessError(
                 `Cannot configure httpApi throttle for function "${functionName}" route "${routeKey}": custom ${stageId} RouteSettings would override managed settings.`,
