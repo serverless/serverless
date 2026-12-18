@@ -160,25 +160,30 @@ export default {
             }
             if (!previous) routes.set(route, { functionName, http })
 
-            const resourceId = this.provider.naming.getResourceLogicalId(
-              http.path,
-            )
-            const resourceEvents = resourceRoutes.get(resourceId) || []
-            const collision = resourceEvents.find(
-              (entry) =>
-                entry.http.path !== http.path &&
-                (Object.hasOwn(entry.http, 'throttle') ||
-                  Object.hasOwn(http, 'throttle')),
-            )
-            if (collision) {
-              throw new ServerlessError(
-                `Functions "${collision.functionName}" and "${functionName}" define http paths "/${collision.http.path}" and "/${http.path}" that share an API Gateway resource ID and cannot be throttled safely.`,
-                'API_GATEWAY_THROTTLED_RESOURCE_COLLISION',
-                { stack: false },
+            // Resources are merged by logical ID, so a collision on any ancestor
+            // moves the method to a path other than the one being throttled
+            const pathParts = http.path.split('/')
+            pathParts.forEach((_part, index) => {
+              const resourcePath = pathParts.slice(0, index + 1).join('/')
+              const resourceId =
+                this.provider.naming.getResourceLogicalId(resourcePath)
+              const resourceEvents = resourceRoutes.get(resourceId) || []
+              const collision = resourceEvents.find(
+                (entry) =>
+                  entry.resourcePath !== resourcePath &&
+                  (Object.hasOwn(entry.http, 'throttle') ||
+                    Object.hasOwn(http, 'throttle')),
               )
-            }
-            resourceEvents.push({ functionName, http })
-            resourceRoutes.set(resourceId, resourceEvents)
+              if (collision) {
+                throw new ServerlessError(
+                  `Functions "${collision.functionName}" and "${functionName}" define http paths "/${collision.http.path}" and "/${http.path}" whose resources "/${collision.resourcePath}" and "/${resourcePath}" share an API Gateway resource ID and cannot be throttled safely.`,
+                  'API_GATEWAY_THROTTLED_RESOURCE_COLLISION',
+                  { stack: false },
+                )
+              }
+              resourceEvents.push({ functionName, http, resourcePath })
+              resourceRoutes.set(resourceId, resourceEvents)
+            })
 
             if (http.authorizer) {
               http.authorizer = this.getAuthorizer(http, functionName)

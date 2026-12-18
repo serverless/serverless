@@ -493,6 +493,65 @@ describe('AwsCompileApigEvents', () => {
     ).rejects.toThrow(/first.*second.*foo_bar\/orders.*foobar\/orders/i)
   })
 
+  it('CFG-13: rejects throttled routes whose REST ancestor resource IDs collide', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: 'foo_bar/orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [{ http: { method: 'get', path: 'foobar/items' } }],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toMatchObject({
+      code: 'API_GATEWAY_THROTTLED_RESOURCE_COLLISION',
+    })
+  })
+
+  it('CFG-13: allows throttled routes that share a real ancestor or path', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: 'orders/{id}',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+          {
+            http: {
+              method: 'delete',
+              path: 'orders/{id}',
+              throttle: { rateLimit: 5, burstLimit: 10 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [{ http: { method: 'get', path: 'orders' } }],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).resolves.not.toThrow()
+  })
+
   it('CFG-18: rejects a throttled OPTIONS method that conflicts with CORS', async () => {
     serverless.service.functions = {
       orders: {

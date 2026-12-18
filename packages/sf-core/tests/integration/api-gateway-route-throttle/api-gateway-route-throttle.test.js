@@ -51,6 +51,7 @@ describe('API Gateway route throttling', () => {
           ...options,
         },
         command,
+        customConfigFilePath: path.join(fixtureDir, 'serverless.yml'),
       },
       jest,
     })
