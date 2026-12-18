@@ -70,6 +70,7 @@ export default {
     const events = []
     const routes = new Map()
     const resourceRoutes = new Map()
+    const methodRoutes = new Map()
     const corsPreflight = {}
     const apiGateway = this.serverless.service.provider.apiGateway
 
@@ -185,6 +186,29 @@ export default {
               resourceEvents.push({ functionName, http, resourcePath })
               resourceRoutes.set(resourceId, resourceEvents)
             })
+
+            // Methods are merged by logical ID too, and a path that normalizes
+            // to an empty name (e.g. "_") shares its method ID with the root
+            const methodId = this.provider.naming.getMethodLogicalId(
+              this.provider.naming.normalizePath(http.path),
+              http.method,
+            )
+            const methodEvents = methodRoutes.get(methodId) || []
+            const methodCollision = methodEvents.find(
+              (entry) =>
+                entry.http.path !== http.path &&
+                (Object.hasOwn(entry.http, 'throttle') ||
+                  Object.hasOwn(http, 'throttle')),
+            )
+            if (methodCollision) {
+              throw new ServerlessError(
+                `Functions "${methodCollision.functionName}" and "${functionName}" define http routes "${methodCollision.http.method.toUpperCase()} /${methodCollision.http.path}" and "${route}" that share an API Gateway method ID and cannot be throttled safely.`,
+                'API_GATEWAY_THROTTLED_METHOD_COLLISION',
+                { stack: false },
+              )
+            }
+            methodEvents.push({ functionName, http })
+            methodRoutes.set(methodId, methodEvents)
 
             if (http.authorizer) {
               http.authorizer = this.getAuthorizer(http, functionName)

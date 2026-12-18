@@ -569,7 +569,7 @@ describe('AwsCompileApigEvents', () => {
       second: {
         handler: 'handler.second',
         events: [
-          { http: { method: 'get', path: '_' } },
+          { http: { method: 'post', path: '_' } },
           { http: { method: 'get', path: '_/items' } },
         ],
       },
@@ -578,6 +578,33 @@ describe('AwsCompileApigEvents', () => {
     await expect(
       awsCompileApigEvents.hooks['package:compileEvents'](),
     ).resolves.not.toThrow()
+  })
+
+  it('CFG-13: rejects a throttled root route whose method ID collides with another path', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: '/',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [{ http: { method: 'get', path: '_' } }],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toMatchObject({
+      code: 'API_GATEWAY_THROTTLED_METHOD_COLLISION',
+    })
   })
 
   it('CFG-18: rejects a throttled OPTIONS method that conflicts with CORS', async () => {
