@@ -1364,6 +1364,11 @@ functions:
           method: GET
           # Path; path parameters as {param}, greedy as {param+}. '*' (the default route) only with method '*' or no method
           path: /some-get-path/{param}
+          # Per-route stage throttle (under development; requires a full deployment).
+          # Not supported on external APIs or ANY/$default routes. Best effort, not per-client.
+          # throttle:
+          #   rateLimit: 10.5 # Requests per second, zero or more
+          #   burstLimit: 20 # Integer token-bucket capacity, zero or more
           authorizer: # Optional
             # Name of an authorizer defined in 'provider.httpApi.authorizers'
             name: someJwtAuthorizer
@@ -1395,6 +1400,12 @@ functions:
           path: users/create
           # HTTP method for this endpoint: get, post, put, patch, options, head, delete or any
           method: get
+          # Per-route stage throttle (under development; requires a full deployment).
+          # Not supported on external APIs or ANY methods. Best effort, not per-client;
+          # separate from API key usage-plan throttling.
+          # throttle:
+          #   rateLimit: 10.5 # Requests per second, zero or more
+          #   burstLimit: 20 # Integer token-bucket capacity, zero or more
           # Integration type: lambda-proxy (default), lambda, http, http-proxy or mock
           integration: lambda-proxy
           # Invoke the function asynchronously and return 200 at once (default: false; integration becomes 'aws')

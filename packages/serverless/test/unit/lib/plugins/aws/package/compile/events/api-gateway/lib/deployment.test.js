@@ -51,6 +51,7 @@ describe('#compileDeployment()', () => {
     }
     awsCompileApigEvents = new AwsCompileApigEvents(serverless, options)
     awsCompileApigEvents.apiGatewayRestApiLogicalId = 'ApiGatewayRestApi'
+    awsCompileApigEvents.validated = { events: [] }
     awsCompileApigEvents.apiGatewayMethodLogicalIds = [
       'method-dependency1',
       'method-dependency2',
@@ -93,6 +94,26 @@ describe('#compileDeployment()', () => {
     expect(
       resources[apiGatewayDeploymentLogicalId].Properties.Description,
     ).toBe('Some Description')
+  })
+
+  it('LIFE-16: does not attach a stage description when throttling an existing stage', () => {
+    awsCompileApigEvents.validated.events = [
+      {
+        http: {
+          method: 'post',
+          path: 'orders',
+          throttle: { rateLimit: 10, burstLimit: 20 },
+        },
+      },
+    ]
+
+    awsCompileApigEvents.compileDeployment()
+    const resources =
+      serverless.service.provider.compiledCloudFormationTemplate.Resources
+    const deployment = Object.values(resources).find(
+      (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
+    )
+    expect(deployment.Properties).not.toHaveProperty('StageDescription')
   })
 
   it('should add service endpoint output', () => {

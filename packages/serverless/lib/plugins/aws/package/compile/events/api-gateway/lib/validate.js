@@ -3,6 +3,11 @@ import awsArnRegExs from '../../../../../utils/arn-regular-expressions.js'
 import resolveLambdaTarget from '../../../../../utils/resolve-lambda-target.js'
 import { ServerlessError } from '@serverless/util'
 import { log } from '@serverless/util'
+import validateRouteThrottle from '../../lib/validate-route-throttle.js'
+import {
+  assertRestThrottleOwnershipFits,
+  getDesiredRestThrottles,
+} from './rest-route-throttles.js'
 
 const NOT_FOUND = -1
 const DEFAULT_STATUS_CODES = {
@@ -63,6 +68,9 @@ const assertValidStageName = (stage) => {
 export default {
   validate() {
     const events = []
+    const routes = new Map()
+    const resourceRoutes = new Map()
+    const methodRoutes = new Map()
     const corsPreflight = {}
     const apiGateway = this.serverless.service.provider.apiGateway
 
@@ -114,6 +122,93 @@ export default {
 
             http.path = this.getHttpPath(http)
             http.method = this.getHttpMethod(http)
+
+            if (Object.hasOwn(http, 'throttle')) {
+              validateRouteThrottle(
+                http.throttle,
+                'http',
+                functionName,
+                `${http.method.toUpperCase()} /${http.path}`,
+              )
+              if (apiGateway?.restApiId) {
+                throw new ServerlessError(
+                  `Cannot configure http throttle for function "${functionName}" route "${http.method.toUpperCase()} /${http.path}" on an external API: its stage must be configured by its owner.`,
+                  'API_GATEWAY_EXTERNAL_API_THROTTLE',
+                  { stack: false },
+                )
+              }
+              if (http.method === 'any' || http.method === '*') {
+                throw new ServerlessError(
+                  `Cannot configure http throttle for function "${functionName}" route "${http.method.toUpperCase()} /${http.path}": throttling catch-all methods is unsupported.`,
+                  'API_GATEWAY_CATCH_ALL_THROTTLE_UNSUPPORTED',
+                  { stack: false },
+                )
+              }
+            }
+
+            const route = `${http.method.toUpperCase()} /${http.path}`
+            const previous = routes.get(route)
+            if (
+              previous &&
+              (Object.hasOwn(previous.http, 'throttle') ||
+                Object.hasOwn(http, 'throttle'))
+            ) {
+              throw new ServerlessError(
+                `Functions "${previous.functionName}" and "${functionName}" define the same http route "${route}" with throttling.`,
+                'API_GATEWAY_DUPLICATE_THROTTLED_ROUTE',
+                { stack: false },
+              )
+            }
+            if (!previous) routes.set(route, { functionName, http })
+
+            // Resources are merged by logical ID, so a collision on any ancestor
+            // moves the method to a path other than the one being throttled.
+            // The root path has no resource of its own (it uses RootResourceId)
+            const pathParts = http.path ? http.path.split('/') : []
+            pathParts.forEach((_part, index) => {
+              const resourcePath = pathParts.slice(0, index + 1).join('/')
+              const resourceId =
+                this.provider.naming.getResourceLogicalId(resourcePath)
+              const resourceEvents = resourceRoutes.get(resourceId) || []
+              const collision = resourceEvents.find(
+                (entry) =>
+                  entry.resourcePath !== resourcePath &&
+                  (Object.hasOwn(entry.http, 'throttle') ||
+                    Object.hasOwn(http, 'throttle')),
+              )
+              if (collision) {
+                throw new ServerlessError(
+                  `Functions "${collision.functionName}" and "${functionName}" define http paths "/${collision.http.path}" and "/${http.path}" whose resources "/${collision.resourcePath}" and "/${resourcePath}" share an API Gateway resource ID and cannot be throttled safely.`,
+                  'API_GATEWAY_THROTTLED_RESOURCE_COLLISION',
+                  { stack: false },
+                )
+              }
+              resourceEvents.push({ functionName, http, resourcePath })
+              resourceRoutes.set(resourceId, resourceEvents)
+            })
+
+            // Methods are merged by logical ID too, and a path that normalizes
+            // to an empty name (e.g. "_") shares its method ID with the root
+            const methodId = this.provider.naming.getMethodLogicalId(
+              this.provider.naming.normalizePath(http.path),
+              http.method,
+            )
+            const methodEvents = methodRoutes.get(methodId) || []
+            const methodCollision = methodEvents.find(
+              (entry) =>
+                entry.http.path !== http.path &&
+                (Object.hasOwn(entry.http, 'throttle') ||
+                  Object.hasOwn(http, 'throttle')),
+            )
+            if (methodCollision) {
+              throw new ServerlessError(
+                `Functions "${methodCollision.functionName}" and "${functionName}" define http routes "${methodCollision.http.method.toUpperCase()} /${methodCollision.http.path}" and "${route}" that share an API Gateway method ID and cannot be throttled safely.`,
+                'API_GATEWAY_THROTTLED_METHOD_COLLISION',
+                { stack: false },
+              )
+            }
+            methodEvents.push({ functionName, http })
+            methodRoutes.set(methodId, methodEvents)
 
             if (http.authorizer) {
               http.authorizer = this.getAuthorizer(http, functionName)
@@ -293,6 +388,20 @@ export default {
       },
     )
 
+    for (const { functionName, http } of events) {
+      if (
+        http.method === 'options' &&
+        Object.hasOwn(http, 'throttle') &&
+        Object.hasOwn(corsPreflight, http.path)
+      ) {
+        throw new ServerlessError(
+          `The throttled http route "OPTIONS /${http.path}" in function "${functionName}" conflicts with generated CORS preflight.`,
+          'API_GATEWAY_THROTTLED_OPTIONS_CORS_CONFLICT',
+          { stack: false },
+        )
+      }
+    }
+
     if (this.externalHttpEvents) {
       // A contributed route is served on the same deployment stage a declared
       // one is, and a service whose ONLY routes are contributed never reaches
@@ -385,6 +494,9 @@ export default {
     }
 
     this.validateJwtAuthorizers(events)
+    assertRestThrottleOwnershipFits(
+      getDesiredRestThrottles(this.serverless.service.functions),
+    )
 
     return {
       events,

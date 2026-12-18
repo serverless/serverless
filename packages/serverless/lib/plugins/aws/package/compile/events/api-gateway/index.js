@@ -1,4 +1,5 @@
 import memoize from 'memoizee'
+import { routeThrottleSchema } from '../lib/validate-route-throttle.js'
 import validate from './lib/validate.js'
 import compileRestApi from './lib/rest-api.js'
 import compileRequestValidators from './lib/request-validator.js'
@@ -318,6 +319,7 @@ http:
               type: 'integer',
               minimum: 50,
             },
+            throttle: routeThrottleSchema,
           },
           required: ['path', 'method'],
           additionalProperties: false,

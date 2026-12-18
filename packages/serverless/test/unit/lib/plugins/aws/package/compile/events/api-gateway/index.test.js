@@ -30,6 +30,8 @@ const { default: AwsProvider } =
   await import('../../../../../../../../../lib/plugins/aws/provider.js')
 const { default: AwsCompileApigEvents } =
   await import('../../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/index.js')
+const { getDesiredRestThrottles } =
+  await import('../../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/lib/rest-route-throttles.js')
 
 describe('AwsCompileApigEvents', () => {
   let serverless
@@ -57,7 +59,595 @@ describe('AwsCompileApigEvents', () => {
     awsCompileApigEvents = new AwsCompileApigEvents(serverless, options)
     awsCompileApigEvents.apiGatewayRestApiLogicalId = 'ApiGatewayRestApi'
     awsCompileApigEvents.apiGatewayMethodLogicalIds = []
-    awsCompileApigEvents.validated = {}
+    awsCompileApigEvents.validated = { events: [] }
+  })
+
+  it('ROUTE-01: packages the throttle on the REST method', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'post',
+              path: 'orders',
+              throttle: { rateLimit: 10.5, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+    }
+
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+
+    const resources =
+      serverless.service.provider.compiledCloudFormationTemplate.Resources
+    const deployment = Object.values(resources).find(
+      (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
+    )
+    expect(deployment.Properties).not.toHaveProperty('StageDescription')
+    expect([
+      ...getDesiredRestThrottles(serverless.service.functions).values(),
+    ]).toEqual([
+      {
+        method: 'POST',
+        resourcePath: '/orders',
+        rateLimit: 10.5,
+        burstLimit: 20,
+      },
+    ])
+  })
+
+  it('BEH-01 and BEH-02: preserves REST method authorization and integration', async () => {
+    const compileMethodResources = async (throttle) => {
+      serverless.service.functions = {
+        orders: {
+          handler: 'handler.orders',
+          events: [
+            {
+              http: {
+                method: 'post',
+                path: 'orders',
+                authorizer: 'aws_iam',
+                ...(throttle && { throttle }),
+              },
+            },
+          ],
+        },
+      }
+      serverless.service.provider.compiledCloudFormationTemplate = {
+        Resources: {},
+        Outputs: {},
+      }
+      const compiler = new AwsCompileApigEvents(serverless, options)
+      await compiler.hooks['package:compileEvents']()
+      return Object.values(
+        serverless.service.provider.compiledCloudFormationTemplate.Resources,
+      ).filter((resource) =>
+        [
+          'AWS::ApiGateway::Method',
+          'AWS::ApiGateway::GatewayResponse',
+        ].includes(resource.Type),
+      )
+    }
+
+    const baseline = await compileMethodResources()
+    expect(baseline).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          Type: 'AWS::ApiGateway::Method',
+          Properties: expect.objectContaining({
+            AuthorizationType: 'AWS_IAM',
+            Integration: expect.any(Object),
+          }),
+        }),
+      ]),
+    )
+    expect(
+      await compileMethodResources({ rateLimit: 10, burstLimit: 20 }),
+    ).toEqual(baseline)
+  })
+
+  it('ROUTE-03 and ROUTE-06: keeps REST method settings independent', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: '/',
+              throttle: { rateLimit: 1, burstLimit: 2 },
+            },
+          },
+          {
+            http: {
+              method: 'get',
+              path: 'orders/{id}',
+              throttle: { rateLimit: 3, burstLimit: 4 },
+            },
+          },
+          {
+            http: {
+              method: 'post',
+              path: '/orders/{id}/',
+              throttle: { rateLimit: 5, burstLimit: 6 },
+            },
+          },
+          {
+            http: {
+              method: 'get',
+              path: 'files/{proxy+}',
+              throttle: { rateLimit: 7, burstLimit: 8 },
+            },
+          },
+          { http: 'GET /unlimited' },
+        ],
+      },
+    }
+
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+
+    const resources =
+      serverless.service.provider.compiledCloudFormationTemplate.Resources
+    const deployment = Object.values(resources).find(
+      (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
+    )
+    expect(deployment.Properties).not.toHaveProperty('StageDescription')
+    expect([
+      ...getDesiredRestThrottles(serverless.service.functions).values(),
+    ]).toEqual([
+      {
+        method: 'GET',
+        resourcePath: '/',
+        rateLimit: 1,
+        burstLimit: 2,
+      },
+      {
+        method: 'GET',
+        resourcePath: '/orders/{id}',
+        rateLimit: 3,
+        burstLimit: 4,
+      },
+      {
+        method: 'POST',
+        resourcePath: '/orders/{id}',
+        rateLimit: 5,
+        burstLimit: 6,
+      },
+      {
+        method: 'GET',
+        resourcePath: '/files/{proxy+}',
+        rateLimit: 7,
+        burstLimit: 8,
+      },
+    ])
+  })
+
+  it('ROUTE-09: does not apply the route throttle to generated CORS preflight', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: 'orders',
+              cors: true,
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+    }
+
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+    const resources =
+      serverless.service.provider.compiledCloudFormationTemplate.Resources
+    const deployment = Object.values(resources).find(
+      (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
+    )
+    expect(deployment.Properties).not.toHaveProperty('StageDescription')
+    expect([
+      ...getDesiredRestThrottles(serverless.service.functions).values(),
+    ]).toEqual([
+      {
+        method: 'GET',
+        resourcePath: '/orders',
+        rateLimit: 10,
+        burstLimit: 20,
+      },
+    ])
+    expect(Object.values(resources)).toContainEqual(
+      expect.objectContaining({
+        Type: 'AWS::ApiGateway::Method',
+        Properties: expect.objectContaining({ HttpMethod: 'OPTIONS' }),
+      }),
+    )
+  })
+
+  it('ROUTE-10: packages a throttled explicit OPTIONS method without CORS', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'options',
+              path: 'orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+    }
+
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+    const deployment = Object.values(
+      serverless.service.provider.compiledCloudFormationTemplate.Resources,
+    ).find((resource) => resource.Type === 'AWS::ApiGateway::Deployment')
+    expect(deployment.Properties).not.toHaveProperty('StageDescription')
+    expect([
+      ...getDesiredRestThrottles(serverless.service.functions).values(),
+    ]).toEqual([
+      {
+        method: 'OPTIONS',
+        resourcePath: '/orders',
+        rateLimit: 10,
+        burstLimit: 20,
+      },
+    ])
+  })
+
+  it('ROUTE-15: leaves REST stage settings absent without throttles', async () => {
+    serverless.service.functions = {
+      orders: { handler: 'handler.orders', events: [{ http: 'GET /orders' }] },
+    }
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+    const resources =
+      serverless.service.provider.compiledCloudFormationTemplate.Resources
+    const deployment = Object.values(resources).find(
+      (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
+    )
+    expect(deployment.Properties).not.toHaveProperty('StageDescription')
+  })
+
+  it('ROUTE-14: does not require or create an API key for a throttled REST method', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'post',
+              path: 'orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+    }
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+    const resources = Object.values(
+      serverless.service.provider.compiledCloudFormationTemplate.Resources,
+    )
+    expect(resources).toContainEqual(
+      expect.objectContaining({
+        Type: 'AWS::ApiGateway::Method',
+        Properties: expect.objectContaining({ ApiKeyRequired: false }),
+      }),
+    )
+    expect(
+      resources.some((resource) => resource.Type === 'AWS::ApiGateway::ApiKey'),
+    ).toBe(false)
+    expect(
+      resources.some(
+        (resource) => resource.Type === 'AWS::ApiGateway::UsagePlan',
+      ),
+    ).toBe(false)
+  })
+
+  it.each([
+    [null],
+    [false],
+    ['10'],
+    [[]],
+    [{}],
+    [{ rateLimit: 10 }],
+    [{ burstLimit: 20 }],
+    [{ rateLimit: -1, burstLimit: 20 }],
+    [{ rateLimit: 10, burstLimit: 1.5 }],
+    [{ rateLimit: 10, burstLimit: 20, perIp: true }],
+  ])(
+    'CFG-05 through CFG-09: rejects invalid REST throttle %p',
+    async (throttle) => {
+      serverless.service.functions = {
+        orders: {
+          handler: 'handler.orders',
+          events: [{ http: { method: 'post', path: 'orders', throttle } }],
+        },
+      }
+
+      await expect(
+        awsCompileApigEvents.hooks['package:compileEvents'](),
+      ).rejects.toThrow(/http throttle.*orders.*POST \/orders/i)
+    },
+  )
+
+  it('CFG-14: rejects throttling on an external REST API', async () => {
+    serverless.service.provider.apiGateway = {
+      restApiId: 'existing-api',
+      restApiRootResourceId: 'existing-root',
+    }
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'post',
+              path: 'orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toThrow(/external.*stage.*owner/i)
+  })
+
+  it('CFG-16: leaves external REST APIs without throttles supported', async () => {
+    serverless.service.provider.apiGateway = {
+      restApiId: 'existing-api',
+      restApiRootResourceId: 'existing-root',
+    }
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [{ http: 'GET /orders' }],
+      },
+    }
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).resolves.toBeUndefined()
+    const deployment = Object.values(
+      serverless.service.provider.compiledCloudFormationTemplate.Resources,
+    ).find((resource) => resource.Type === 'AWS::ApiGateway::Deployment')
+    expect(deployment.Properties).not.toHaveProperty('StageDescription')
+  })
+
+  it.each(['any', '*'])(
+    'CFG-19: rejects an unverified REST catch-all %s',
+    async (method) => {
+      serverless.service.functions = {
+        orders: {
+          handler: 'handler.orders',
+          events: [
+            {
+              http: {
+                method,
+                path: 'orders',
+                throttle: { rateLimit: 10, burstLimit: 20 },
+              },
+            },
+          ],
+        },
+      }
+
+      await expect(
+        awsCompileApigEvents.hooks['package:compileEvents'](),
+      ).rejects.toThrow(/http throttle.*catch.all.*unsupported/i)
+    },
+  )
+
+  it('CFG-13: rejects a duplicate normalized REST route when one is throttled', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'post',
+              path: 'orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [{ http: { method: 'POST', path: '/orders/' } }],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toThrow(/first.*second.*POST \/orders/i)
+  })
+
+  it('CFG-13: rejects throttled routes whose REST resource IDs collide', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: 'foo_bar/orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [{ http: { method: 'get', path: 'foobar/orders' } }],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toThrow(/first.*second.*foo_bar\/orders.*foobar\/orders/i)
+  })
+
+  it('CFG-13: rejects throttled routes whose REST ancestor resource IDs collide', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: 'foo_bar/orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [{ http: { method: 'get', path: 'foobar/items' } }],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toMatchObject({
+      code: 'API_GATEWAY_THROTTLED_RESOURCE_COLLISION',
+    })
+  })
+
+  it('CFG-13: allows throttled routes that share a real ancestor or path', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: 'orders/{id}',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+          {
+            http: {
+              method: 'delete',
+              path: 'orders/{id}',
+              throttle: { rateLimit: 5, burstLimit: 10 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [{ http: { method: 'get', path: 'orders' } }],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).resolves.not.toThrow()
+  })
+
+  it('CFG-13: allows a throttled root route next to a path whose ID matches the root', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: '/',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [
+          { http: { method: 'post', path: '_' } },
+          { http: { method: 'get', path: '_/items' } },
+        ],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).resolves.not.toThrow()
+  })
+
+  it('CFG-13: rejects a throttled root route whose method ID collides with another path', async () => {
+    serverless.service.functions = {
+      first: {
+        handler: 'handler.first',
+        events: [
+          {
+            http: {
+              method: 'get',
+              path: '/',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+      second: {
+        handler: 'handler.second',
+        events: [{ http: { method: 'get', path: '_' } }],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toMatchObject({
+      code: 'API_GATEWAY_THROTTLED_METHOD_COLLISION',
+    })
+  })
+
+  it('CFG-18: rejects a throttled OPTIONS method that conflicts with CORS', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          { http: { method: 'get', path: 'orders', cors: true } },
+          {
+            http: {
+              method: 'options',
+              path: 'orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toThrow(/OPTIONS \/orders.*CORS/i)
+  })
+
+  it('CFG-20: rejects throttled routes too many to record in a stage variable before deployment', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: Array.from({ length: 30 }, (_, index) => ({
+          http: {
+            method: 'get',
+            path: `orders-${index}`,
+            throttle: { rateLimit: 10, burstLimit: 20 },
+          },
+        })),
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toMatchObject({
+      code: 'API_GATEWAY_THROTTLE_OWNERSHIP_TOO_LARGE',
+    })
   })
 
   describe('#constructor()', () => {
