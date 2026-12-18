@@ -4,6 +4,10 @@ import resolveLambdaTarget from '../../../../../utils/resolve-lambda-target.js'
 import { ServerlessError } from '@serverless/util'
 import { log } from '@serverless/util'
 import validateRouteThrottle from '../../lib/validate-route-throttle.js'
+import {
+  assertRestThrottleOwnershipFits,
+  getDesiredRestThrottles,
+} from './rest-route-throttles.js'
 
 const NOT_FOUND = -1
 const DEFAULT_STATUS_CODES = {
@@ -460,6 +464,9 @@ export default {
     }
 
     this.validateJwtAuthorizers(events)
+    assertRestThrottleOwnershipFits(
+      getDesiredRestThrottles(this.serverless.service.functions),
+    )
 
     return {
       events,

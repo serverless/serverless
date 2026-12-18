@@ -4,7 +4,8 @@ import ServerlessError from '../../../../../../../serverless-error.js'
 // route throttles. It is written in the same UpdateStage request as the
 // settings themselves, so ownership and settings cannot drift apart.
 export const OWNERSHIP_VARIABLE = 'slsManagedRouteThrottles'
-const MAX_STAGE_VARIABLE_LENGTH = 2048
+// API Gateway quota: "Length, in characters, of the value in a stage variable".
+const MAX_STAGE_VARIABLE_LENGTH = 512
 
 // Stage-wide (`*/*`) fields copied onto each managed method setting: a method
 // setting replaces the stage-wide values for that method, so without these the
@@ -95,6 +96,14 @@ const encodeOwnership = (routes) => {
     )
   }
   return value
+}
+
+/**
+ * Fails before deployment when the configured route throttles could not be
+ * recorded in the ownership stage variable after CloudFormation succeeds.
+ */
+export const assertRestThrottleOwnershipFits = (desired) => {
+  if (desired.size) encodeOwnership([...desired.keys()].sort())
 }
 
 /**

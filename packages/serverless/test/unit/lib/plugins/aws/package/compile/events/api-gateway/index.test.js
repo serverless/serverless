@@ -515,6 +515,27 @@ describe('AwsCompileApigEvents', () => {
     ).rejects.toThrow(/OPTIONS \/orders.*CORS/i)
   })
 
+  it('CFG-20: rejects throttled routes too many to record in a stage variable before deployment', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: Array.from({ length: 30 }, (_, index) => ({
+          http: {
+            method: 'get',
+            path: `orders-${index}`,
+            throttle: { rateLimit: 10, burstLimit: 20 },
+          },
+        })),
+      },
+    }
+
+    await expect(
+      awsCompileApigEvents.hooks['package:compileEvents'](),
+    ).rejects.toMatchObject({
+      code: 'API_GATEWAY_THROTTLE_OWNERSHIP_TOO_LARGE',
+    })
+  })
+
   describe('#constructor()', () => {
     it('should have hooks', () => {
       expect(awsCompileApigEvents.hooks).toBeDefined()

@@ -883,6 +883,13 @@ caching values. Removing a route's `throttle` removes that method setting. If
 a route already has a method setting that the Framework did not create, the
 deployment fails instead of changing it.
 
+API Gateway limits a stage variable value to 512 characters, which bounds how
+many routes can be throttled: the recorded list of route IDs such as
+`POST /orders`, as a JSON array encoded in base64url, must fit. That leaves
+about 384 characters for the JSON array, so roughly 25 routes of 12-character
+IDs. Packaging fails with `API_GATEWAY_THROTTLE_OWNERSHIP_TOO_LARGE` when the
+list does not fit.
+
 ## Setting API keys for your REST API
 
 To require an API key on an endpoint, set the `http` event's `private` to `true` and list the keys under `provider.apiGateway.apiKeys`. Clients send a key's value in the `x-api-key` header. The Framework creates the keys, a usage plan for the stage and the links between them:
