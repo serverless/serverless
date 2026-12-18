@@ -1,6 +1,10 @@
 import _ from 'lodash'
-import pTry from 'p-try'
+import { log } from '@serverless/util'
 import ServerlessError from '../../../../../../../../serverless-error.js'
+import {
+  getDesiredRestThrottles,
+  planRestThrottleOperations,
+} from '../rest-route-throttles.js'
 
 const defaultApiGatewayLogFormat = [
   'requestId: $context.requestId',
@@ -24,88 +28,136 @@ const defaultApiGatewayLogLevel = 'INFO'
 export default {
   defaultApiGatewayLogLevel,
   async updateStage() {
-    return pTry(() => {
-      const provider = this.state.service.provider
-      this.hasTracingConfigured =
-        provider.tracing && provider.tracing.apiGateway != null
-      this.hasMetricsConfigured =
-        provider.apiGateway && provider.apiGateway.metrics != null
-      this.hasLogsConfigured = provider.logs && provider.logs.restApi != null
-      this.hasTagsConfigured =
-        provider.tags != null || provider.stackTags != null
+    const provider = this.state.service.provider
+    this.hasTracingConfigured =
+      provider.tracing && provider.tracing.apiGateway != null
+    this.hasMetricsConfigured =
+      provider.apiGateway && provider.apiGateway.metrics != null
+    this.hasLogsConfigured = provider.logs && provider.logs.restApi != null
+    this.hasTagsConfigured = provider.tags != null || provider.stackTags != null
+    const hasStageSettings =
+      this.hasTracingConfigured ||
+      this.hasLogsConfigured ||
+      this.hasTagsConfigured ||
+      this.hasMetricsConfigured
+    const usesHttp = this.serverless.utils.isEventUsed(
+      this.state.service.functions,
+      'http',
+    )
 
-      if (
-        !this.hasTracingConfigured &&
-        !this.hasLogsConfigured &&
-        !this.hasTagsConfigured &&
-        !this.hasMetricsConfigured
-      ) {
-        return null
-      }
+    if (!hasStageSettings && !usesHttp) return null
 
-      // this array is used to gather all the patch operations we need to
-      // perform on the stage
-      this.apiGatewayStagePatchOperations = []
-      this.apiGatewayTagResourceParams = []
-      this.apiGatewayUntagResourceParams = []
-      this.apiGatewayStageState = {}
-      this.apiGatewayDeploymentId = null
-      this.apiGatewayRestApiId = null
+    // this array is used to gather all the patch operations we need to
+    // perform on the stage
+    this.apiGatewayStagePatchOperations = []
+    this.apiGatewayTagResourceParams = []
+    this.apiGatewayUntagResourceParams = []
+    this.apiGatewayStageState = {}
+    this.apiGatewayDeploymentId = null
+    this.apiGatewayRestApiId = null
+    this.isApiGatewayRestApiFromStack = false
+    // Do not update APIGW-wide settings, in case external APIGW is referenced
+    this.isExternalRestApi = Boolean(provider.apiGateway?.restApiId)
+    if (this.isExternalRestApi) return null
 
-      return resolveAccountInfo
-        .call(this)
-        .then(resolveRestApiId.bind(this))
-        .then(() => {
-          if (this.apiGatewayRestApiId) return resolveDeploymentId.call(this)
-          return null
-        })
-        .then(() => {
-          // Do not update APIGW-wide settings, in case external APIGW is referenced
-          if (this.isExternalRestApi) return null
-          if (!this.apiGatewayDeploymentId) {
-            // Could not resolve REST API id automatically
-            if (
-              !this.serverless.utils.isEventUsed(
-                this.state.service.functions,
-                'http',
-              )
-            ) {
-              return null
-            }
-
-            if (!this.hasTracingConfigured && !this.hasLogsConfigured) {
-              // Do crash if there are no API Gateway customizations to apply
-              return null
-            }
-
-            const errorMessage = [
-              'Rest API id could not be resolved.\n',
-              'This might be caused by a custom API Gateway configuration.\n\n',
-              'In given setup stage specific options such as ',
-              '`tracing`, `logs` and `tags` are not supported.\n\n',
-              'Please update your configuration (or open up an issue if you feel ',
-              "that there's a way to support your setup).",
-            ].join('')
-
-            throw new ServerlessError(
-              errorMessage,
-              'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
-            )
-          }
-          return resolveStage
-            .call(this)
-            .then(ensureStage.bind(this))
-            .then(handleTracing.bind(this))
-            .then(handleMetrics.bind(this))
-            .then(handleLogs.bind(this))
-            .then(handleTags.bind(this))
-            .then(applyUpdates.bind(this))
-            .then(addTags.bind(this))
-            .then(removeTags.bind(this))
-            .then(removeAccessLoggingLogGroup.bind(this))
-        })
-    })
+    if (hasStageSettings) await updateStageSettings.call(this)
+    if (usesHttp) await reconcileRouteThrottles.call(this)
+    return null
   },
+}
+
+async function updateStageSettings() {
+  await resolveAccountInfo.call(this)
+  await resolveRestApiId.call(this)
+  if (this.apiGatewayRestApiId) await resolveDeploymentId.call(this)
+  if (!this.apiGatewayDeploymentId) {
+    // Could not resolve REST API id automatically
+    if (
+      !this.serverless.utils.isEventUsed(this.state.service.functions, 'http')
+    ) {
+      return
+    }
+
+    if (!this.hasTracingConfigured && !this.hasLogsConfigured) {
+      // Do crash if there are no API Gateway customizations to apply
+      return
+    }
+
+    const errorMessage = [
+      'Rest API id could not be resolved.\n',
+      'This might be caused by a custom API Gateway configuration.\n\n',
+      'In given setup stage specific options such as ',
+      '`tracing`, `logs` and `tags` are not supported.\n\n',
+      'Please update your configuration (or open up an issue if you feel ',
+      "that there's a way to support your setup).",
+    ].join('')
+
+    throw new ServerlessError(
+      errorMessage,
+      'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
+    )
+  }
+  await resolveStage.call(this)
+  await ensureStage.call(this)
+  handleTracing.call(this)
+  handleMetrics.call(this)
+  handleLogs.call(this)
+  handleTags.call(this)
+  await applyUpdates.call(this)
+  await addTags.call(this)
+  await removeTags.call(this)
+  await removeAccessLoggingLogGroup.call(this)
+}
+
+async function reconcileRouteThrottles() {
+  const desired = getDesiredRestThrottles(this.state.service.functions)
+  const stageName = this.provider.getApiGatewayStage()
+  let stage
+  try {
+    if (!this.apiGatewayRestApiId) await resolveRestApiId.call(this)
+    if (!this.apiGatewayRestApiId) {
+      throw new ServerlessError(
+        'Cannot identify the REST API owned by this service.',
+        'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
+      )
+    }
+    stage = await this.provider.request('APIGateway', 'getStage', {
+      restApiId: this.apiGatewayRestApiId,
+      stageName,
+    })
+  } catch (error) {
+    // Without configured throttles, only stale ones from an earlier deploy
+    // could need removing; do not fail deployments that never used them.
+    if (desired.size) throw error
+    log.warning(
+      `Could not check REST API stage "${stageName}" for route throttles managed by an earlier deployment: ${error.message}`,
+    )
+    return
+  }
+
+  if (desired.size && !this.isApiGatewayRestApiFromStack) {
+    throw new ServerlessError(
+      "Cannot configure http throttles: the REST API could not be identified from this service's CloudFormation stack.",
+      'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
+    )
+  }
+  const patchOperations = planRestThrottleOperations({
+    stage: { ...stage, stageName },
+    desired,
+  })
+  if (!patchOperations.length) return
+  try {
+    await this.provider.request('APIGateway', 'updateStage', {
+      restApiId: this.apiGatewayRestApiId,
+      stageName,
+      patchOperations,
+    })
+  } catch (error) {
+    throw new ServerlessError(
+      `CloudFormation deployment succeeded, but updating http route throttles on REST API stage "${stageName}" failed: ${error.message}. Fix the cause and deploy again to retry.`,
+      'API_GATEWAY_THROTTLE_UPDATE_FAILED',
+    )
+  }
 }
 
 async function resolveAccountInfo() {
@@ -133,47 +185,58 @@ function resolveApiGatewayResource(resources) {
   ) {
     return null
   }
-  return apiGatewayResources[apiGatewayResourceId]
+  return apiGatewayResourceId
 }
 
 async function resolveRestApiId() {
-  return new Promise((resolve) => {
-    const provider = this.state.service.provider
-    const externalRestApiId =
-      provider.apiGateway && provider.apiGateway.restApiId
-    if (externalRestApiId) {
-      this.isExternalRestApi = true
-      resolve(null)
-      return
-    }
-    const apiGatewayResource = resolveApiGatewayResource(
-      this.serverless.service.provider.compiledCloudFormationTemplate.Resources,
+  const resources =
+    this.serverless.service.provider.compiledCloudFormationTemplate.Resources
+  const logicalResourceId = resolveApiGatewayResource(resources)
+  if (logicalResourceId) {
+    const { StackResourceDetail } = await this.provider.request(
+      'CloudFormation',
+      'describeStackResource',
+      {
+        StackName: this.provider.naming.getStackName(),
+        LogicalResourceId: logicalResourceId,
+      },
     )
     if (
-      !apiGatewayResource &&
-      // If there are 'http' events, assume that there is API Gateway configured
-      // it's just probably hidden in nested stack (some rely on plugins that split stacks)
-      !this.serverless.utils.isEventUsed(this.state.service.functions, 'http')
+      StackResourceDetail?.ResourceType !== 'AWS::ApiGateway::RestApi' ||
+      !StackResourceDetail.PhysicalResourceId
     ) {
-      resolve(null)
-      return
+      throw new ServerlessError(
+        `Cannot identify the REST API owned by CloudFormation resource "${logicalResourceId}".`,
+        'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
+      )
     }
-    const apiName = apiGatewayResource
-      ? apiGatewayResource.Properties.Name
-      : this.provider.naming.getApiGatewayName()
-    const resolveFromAws = (position) =>
-      this.provider
-        .request('APIGateway', 'getRestApis', { position, limit: 500 })
-        .then((result) => {
-          const restApi = result.items.find((api) => api.name === apiName)
-          if (restApi) return restApi.id
-          if (result.position) return resolveFromAws(result.position)
-          return null
-        })
-    resolve(resolveFromAws())
-  }).then((restApiId) => {
-    this.apiGatewayRestApiId = restApiId
-  })
+    this.apiGatewayRestApiId = StackResourceDetail.PhysicalResourceId
+    this.isApiGatewayRestApiFromStack = true
+    return
+  }
+
+  // If there are 'http' events, assume that there is API Gateway configured
+  // it's just probably hidden in nested stack (some rely on plugins that split stacks)
+  if (!this.serverless.utils.isEventUsed(this.state.service.functions, 'http'))
+    return
+  const apiName = this.provider.naming.getApiGatewayName()
+  const matches = []
+  let position
+  do {
+    const result = await this.provider.request('APIGateway', 'getRestApis', {
+      position,
+      limit: 500,
+    })
+    matches.push(...result.items.filter((api) => api.name === apiName))
+    position = result.position
+  } while (position)
+  if (matches.length > 1) {
+    throw new ServerlessError(
+      `Cannot identify the REST API for stage updates: ${matches.length} REST APIs are named "${apiName}" (${matches.map(({ id }) => id).join(', ')}). Rename or remove the APIs that do not belong to this service.`,
+      'API_GATEWAY_REST_API_ID_AMBIGUOUS',
+    )
+  }
+  this.apiGatewayRestApiId = matches[0]?.id ?? null
 }
 
 async function resolveStage() {

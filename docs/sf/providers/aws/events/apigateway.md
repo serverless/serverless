@@ -842,6 +842,46 @@ functions:
           async: true # default: false
 ```
 
+## Per-route throttling
+
+This option is under development; stage lifecycle behavior has not yet been
+verified against live AWS.
+
+Set `throttle` on an `http` event to configure a target for that method on the
+REST API stage:
+
+```yaml
+functions:
+  createOrder:
+    handler: handler.createOrder
+    events:
+      - http:
+          path: orders
+          method: post
+          throttle:
+            rateLimit: 10.5
+            burstLimit: 20
+```
+
+Both `rateLimit` (requests per second, which can be fractional) and
+`burstLimit` (an integer token-bucket capacity) are required and must be
+greater than zero. The setting is shared by callers of the route and does not
+require an API key. API Gateway applies throttles on a best-effort basis, not as
+a guaranteed ceiling; clients may receive HTTP 429 responses.
+
+This setting is separate from the API-key usage plan throttle described below.
+It is not supported on an externally managed REST API
+(`provider.apiGateway.restApiId`) or on an `ANY` method. Deploy the service
+to apply changes; `deploy function` does not update the API stage.
+
+The Framework applies the setting to the stage after the CloudFormation
+deployment and records the routes it manages in the stage variable
+`slsManagedRouteThrottles`; do not edit or remove it. A throttled route gets
+its own method setting that carries the stage-wide logging, metrics, and
+caching values. Removing a route's `throttle` removes that method setting. If
+a route already has a method setting that the Framework did not create, the
+deployment fails instead of changing it.
+
 ## Setting API keys for your REST API
 
 To require an API key on an endpoint, set the `http` event's `private` to `true` and list the keys under `provider.apiGateway.apiKeys`. Clients send a key's value in the `x-api-key` header. The Framework creates the keys, a usage plan for the stage and the links between them:
