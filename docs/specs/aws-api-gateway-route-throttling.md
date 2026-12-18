@@ -78,14 +78,15 @@ functions:
             burstLimit: 20
 ```
 
-| Property     | Type    | Requirement                            | Meaning                                                              |
-| ------------ | ------- | -------------------------------------- | -------------------------------------------------------------------- |
-| `rateLimit`  | number  | Required; finite and greater than zero | Target sustained requests per second. Fractional values are allowed. |
-| `burstLimit` | integer | Required; finite and greater than zero | Target token-bucket capacity. Fractional values are not allowed.     |
+| Property     | Type    | Requirement                       | Meaning                                                              |
+| ------------ | ------- | --------------------------------- | -------------------------------------------------------------------- |
+| `rateLimit`  | number  | Required; finite, zero or greater | Target sustained requests per second. Fractional values are allowed. |
+| `burstLimit` | integer | Required; finite, zero or greater | Target token-bucket capacity. Fractional values are not allowed.     |
 
 `throttle` is optional, but when supplied it must be an object containing both
-properties and no others. Zero is rejected rather than being interpreted as
-either disabled or unlimited. There are no Framework-provided limit defaults.
+properties and no others. Zero is accepted and passed to API Gateway as is, as
+the existing usage-plan `throttle` allows; it is not interpreted as disabled or
+unlimited. AWS documents no minimum for these fields. There are no Framework-provided limit defaults.
 Serverless variables may provide values if they resolve to numbers before
 validation. Unresolved CloudFormation intrinsic functions are not supported for
 these fields in the initial release.
@@ -108,7 +109,7 @@ throttle:
 
 ```yaml
 throttle:
-  rateLimit: 0
+  rateLimit: -1
   burstLimit: 5.5
 ```
 
@@ -215,7 +216,7 @@ creating or updating cloud resources.
 Reject:
 
 - Invalid `throttle` shape, missing properties, unknown properties, strings,
-  booleans, nulls, non-finite numbers, non-positive values, and fractional
+  booleans, nulls, non-finite numbers, negative values, and fractional
   burst limits.
 - Duplicate normalized route definitions involving throttling, even when both
   definitions use the same limits. Include enough context to identify both
@@ -434,27 +435,27 @@ failure followed by retry, and removal of the last managed throttle.
 
 ### 10.1 Configuration and validation
 
-| ID     | Level            | Given / action                                                                                                                                                              | Required observable result                                                                                                                      |
-| ------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| CFG-01 | Package          | Configure a route with `rateLimit: 10` and `burstLimit: 20`; package.                                                                                                       | Packaging succeeds and the route has exactly those numeric limits in its packaged configuration.                                                |
-| CFG-02 | Package          | Configure `rateLimit: 10.5` and `burstLimit: 1`; package.                                                                                                                   | Packaging succeeds and retains `10.5` and `1` without rounding or string conversion.                                                            |
-| CFG-03 | Package          | Resolve both values from Serverless variables to numbers; package.                                                                                                          | The packaged route contains the resolved numeric values.                                                                                        |
-| CFG-04 | Unit             | Omit `throttle` from an object event and use each event's existing string shorthand.                                                                                        | Both forms remain valid; no throttle object is synthesized.                                                                                     |
-| CFG-05 | Unit             | Parameterize `throttle` as `null`, `false`, `true`, `0`, a string, and an array.                                                                                            | Each case fails validation instead of producing stage settings.                                                                                 |
-| CFG-06 | Unit             | Test `{}`, an object with only `rateLimit`, and an object with only `burstLimit`.                                                                                           | Each case fails and identifies the missing property or properties.                                                                              |
-| CFG-07 | Unit             | Supply both valid values plus `perIp: true`.                                                                                                                                | Validation fails and identifies the unknown property.                                                                                           |
-| CFG-08 | Unit             | For each field independently use `null`, a numeric string, a boolean, a negative number, zero, `NaN`, positive infinity, and negative infinity; keep the other field valid. | Every case fails and identifies the invalid field. Inject non-finite values directly into the validation fixture if YAML cannot represent them. |
-| CFG-09 | Unit             | Set `burstLimit` to `1.5` with a valid rate.                                                                                                                                | Validation fails and identifies `burstLimit`; fractional positive rates remain valid under CFG-02.                                              |
-| CFG-10 | Unit             | Supply a CloudFormation intrinsic object as either limit.                                                                                                                   | Each case fails before deployment; an unresolved object is not serialized as a limit.                                                           |
-| CFG-11 | Unit and package | Repeat missing-field, unknown-field, invalid-number, and external-API cases with `configValidationMode: error`, `warn`, and `off`.                                          | Packaging fails in every mode; no invalid throttle reaches the deployment artifact.                                                             |
-| CFG-12 | Unit             | Submit a malformed throttle on a named function and route.                                                                                                                  | The error identifies the event type, function, route, and offending property where available, and tells the user what to correct.               |
-| CFG-13 | Package          | Define two events whose normalized route and method collide, with throttle on one or both; test equal and different throttle values.                                        | Packaging fails and identifies both conflicting definitions; neither silently wins. Include duplicate HTTP `$default` routes.                   |
-| CFG-14 | Package          | Supply a throttled REST event with `provider.apiGateway.restApiId` and its required root resource ID.                                                                       | Packaging fails with an explanation that the stage is externally managed and must be configured by its owner.                                   |
-| CFG-15 | Package          | Supply a throttled HTTP event with `provider.httpApi.id`.                                                                                                                   | Packaging fails with the same ownership guidance.                                                                                               |
-| CFG-16 | Package          | Use each external API configuration without `throttle`.                                                                                                                     | Packaging retains the pre-feature external API behavior; no new throttling validation error occurs.                                             |
-| CFG-17 | Package          | Supply a visible, conflicting stage-setting definition for the same route through user-supplied CloudFormation or a test plugin.                                            | Packaging fails with a conflict error identifying the route; it does not silently choose a setting.                                             |
-| CFG-18 | Package          | Give an explicitly declared REST `OPTIONS` event a throttle on a path where CORS also generates preflight.                                                                  | Packaging fails with a route-specific conflict error before AWS resources change.                                                               |
-| CFG-19 | Package          | Supply an unsupported catch-all form selected for rejection under section 10.5.                                                                                             | Packaging fails with the event type and route, and explains that this throttled catch-all is unsupported.                                       |
+| ID     | Level            | Given / action                                                                                                                                                        | Required observable result                                                                                                                      |
+| ------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| CFG-01 | Package          | Configure a route with `rateLimit: 10` and `burstLimit: 20`; package.                                                                                                 | Packaging succeeds and the route has exactly those numeric limits in its packaged configuration.                                                |
+| CFG-02 | Package          | Configure `rateLimit: 10.5` and `burstLimit: 1`, then both limits as `0`; package.                                                                                    | Packaging succeeds and retains the values without rounding or string conversion.                                                                |
+| CFG-03 | Package          | Resolve both values from Serverless variables to numbers; package.                                                                                                    | The packaged route contains the resolved numeric values.                                                                                        |
+| CFG-04 | Unit             | Omit `throttle` from an object event and use each event's existing string shorthand.                                                                                  | Both forms remain valid; no throttle object is synthesized.                                                                                     |
+| CFG-05 | Unit             | Parameterize `throttle` as `null`, `false`, `true`, `0`, a string, and an array.                                                                                      | Each case fails validation instead of producing stage settings.                                                                                 |
+| CFG-06 | Unit             | Test `{}`, an object with only `rateLimit`, and an object with only `burstLimit`.                                                                                     | Each case fails and identifies the missing property or properties.                                                                              |
+| CFG-07 | Unit             | Supply both valid values plus `perIp: true`.                                                                                                                          | Validation fails and identifies the unknown property.                                                                                           |
+| CFG-08 | Unit             | For each field independently use `null`, a numeric string, a boolean, a negative number, `NaN`, positive infinity, and negative infinity; keep the other field valid. | Every case fails and identifies the invalid field. Inject non-finite values directly into the validation fixture if YAML cannot represent them. |
+| CFG-09 | Unit             | Set `burstLimit` to `1.5` with a valid rate.                                                                                                                          | Validation fails and identifies `burstLimit`; fractional rates remain valid under CFG-02.                                                       |
+| CFG-10 | Unit             | Supply a CloudFormation intrinsic object as either limit.                                                                                                             | Each case fails before deployment; an unresolved object is not serialized as a limit.                                                           |
+| CFG-11 | Unit and package | Repeat missing-field, unknown-field, invalid-number, and external-API cases with `configValidationMode: error`, `warn`, and `off`.                                    | Packaging fails in every mode; no invalid throttle reaches the deployment artifact.                                                             |
+| CFG-12 | Unit             | Submit a malformed throttle on a named function and route.                                                                                                            | The error identifies the event type, function, route, and offending property where available, and tells the user what to correct.               |
+| CFG-13 | Package          | Define two events whose normalized route and method collide, with throttle on one or both; test equal and different throttle values.                                  | Packaging fails and identifies both conflicting definitions; neither silently wins. Include duplicate HTTP `$default` routes.                   |
+| CFG-14 | Package          | Supply a throttled REST event with `provider.apiGateway.restApiId` and its required root resource ID.                                                                 | Packaging fails with an explanation that the stage is externally managed and must be configured by its owner.                                   |
+| CFG-15 | Package          | Supply a throttled HTTP event with `provider.httpApi.id`.                                                                                                             | Packaging fails with the same ownership guidance.                                                                                               |
+| CFG-16 | Package          | Use each external API configuration without `throttle`.                                                                                                               | Packaging retains the pre-feature external API behavior; no new throttling validation error occurs.                                             |
+| CFG-17 | Package          | Supply a visible, conflicting stage-setting definition for the same route through user-supplied CloudFormation or a test plugin.                                      | Packaging fails with a conflict error identifying the route; it does not silently choose a setting.                                             |
+| CFG-18 | Package          | Give an explicitly declared REST `OPTIONS` event a throttle on a path where CORS also generates preflight.                                                            | Packaging fails with a route-specific conflict error before AWS resources change.                                                               |
+| CFG-19 | Package          | Supply an unsupported catch-all form selected for rejection under section 10.5.                                                                                       | Packaging fails with the event type and route, and explains that this throttled catch-all is unsupported.                                       |
 
 ### 10.2 Route selection and packaged output
 

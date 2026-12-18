@@ -337,7 +337,7 @@ describe('HttpApiEvents', () => {
     ).toBeDefined()
   })
 
-  it('CFG-08: rejects a non-positive HTTP route rate', () => {
+  it('CFG-08: rejects a negative HTTP route rate', () => {
     serverless.service.functions = {
       orders: {
         handler: 'handler.orders',
@@ -346,7 +346,7 @@ describe('HttpApiEvents', () => {
             httpApi: {
               method: 'post',
               path: '/orders',
-              throttle: { rateLimit: 0, burstLimit: 20 },
+              throttle: { rateLimit: -1, burstLimit: 20 },
             },
           },
         ],
@@ -366,7 +366,7 @@ describe('HttpApiEvents', () => {
     [{}],
     [{ rateLimit: 10 }],
     [{ burstLimit: 20 }],
-    [{ rateLimit: 10, burstLimit: 0 }],
+    [{ rateLimit: 10, burstLimit: -1 }],
     [{ rateLimit: 10, burstLimit: 1.5 }],
     [{ rateLimit: 10, burstLimit: 20, perIp: true }],
   ])('CFG-05 through CFG-09: rejects invalid throttle %p', (throttle) => {

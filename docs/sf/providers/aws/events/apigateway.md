@@ -865,7 +865,8 @@ functions:
 
 Both `rateLimit` (requests per second, which can be fractional) and
 `burstLimit` (an integer token-bucket capacity) are required and must be
-greater than zero. The setting is shared by callers of the route and does not
+zero or more. A limit of `0` is passed to API Gateway unchanged, so it throttles
+requests to the route rather than disabling the throttle. The setting is shared by callers of the route and does not
 require an API key. API Gateway applies throttles on a best-effort basis, not as
 a guaranteed ceiling; clients may receive HTTP 429 responses.
 

@@ -1367,8 +1367,8 @@ functions:
           # Per-route stage throttle (under development; requires a full deployment).
           # Not supported on external APIs or ANY/$default routes. Best effort, not per-client.
           # throttle:
-          #   rateLimit: 10.5 # Positive requests per second
-          #   burstLimit: 20 # Positive integer token-bucket capacity
+          #   rateLimit: 10.5 # Requests per second, zero or more
+          #   burstLimit: 20 # Integer token-bucket capacity, zero or more
           authorizer: # Optional
             # Name of an authorizer defined in 'provider.httpApi.authorizers'
             name: someJwtAuthorizer
@@ -1404,8 +1404,8 @@ functions:
           # Not supported on external APIs or ANY methods. Best effort, not per-client;
           # separate from API key usage-plan throttling.
           # throttle:
-          #   rateLimit: 10.5 # Positive requests per second
-          #   burstLimit: 20 # Positive integer token-bucket capacity
+          #   rateLimit: 10.5 # Requests per second, zero or more
+          #   burstLimit: 20 # Integer token-bucket capacity, zero or more
           # Integration type: lambda-proxy (default), lambda, http, http-proxy or mock
           integration: lambda-proxy
           # Invoke the function asynchronously and return 200 at once (default: false; integration becomes 'aws')

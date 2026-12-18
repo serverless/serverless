@@ -80,7 +80,7 @@ describe.each(['http', 'httpApi'])('%s CFG-08 and CFG-10', (eventType) => {
     '10',
     false,
     -1,
-    0,
+    -0.5,
     NaN,
     Infinity,
     -Infinity,
@@ -124,6 +124,15 @@ it.each(['http', 'httpApi'])(
     await expect(
       validate(eventType, [{ rateLimit: 10, burstLimit: 20 }]),
     ).rejects.toThrow()
+  },
+)
+
+it.each(['http', 'httpApi'])(
+  'CFG-02: accepts zero limits in the %s schema',
+  async (eventType) => {
+    await expect(
+      validate(eventType, { rateLimit: 0, burstLimit: 0 }),
+    ).resolves.toBeUndefined()
   },
 )
 

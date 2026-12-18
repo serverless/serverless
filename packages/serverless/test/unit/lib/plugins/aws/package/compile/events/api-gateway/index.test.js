@@ -355,7 +355,7 @@ describe('AwsCompileApigEvents', () => {
     [{}],
     [{ rateLimit: 10 }],
     [{ burstLimit: 20 }],
-    [{ rateLimit: 0, burstLimit: 20 }],
+    [{ rateLimit: -1, burstLimit: 20 }],
     [{ rateLimit: 10, burstLimit: 1.5 }],
     [{ rateLimit: 10, burstLimit: 20, perIp: true }],
   ])(

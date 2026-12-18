@@ -6,12 +6,13 @@ export const routeThrottleSchema = {
   properties: {
     rateLimit: {
       description: 'Target sustained requests per second.',
-      // Unlike `type: number`, this does not coerce strings in the shared AJV.
-      not: { maximum: 0 },
+      // Non-negative without `type: number`, which coerces strings in the
+      // shared AJV; `exclusiveMaximum` passes non-numbers, so `not` rejects them.
+      not: { exclusiveMaximum: 0 },
     },
     burstLimit: {
       description: 'Target token-bucket capacity.',
-      not: { maximum: 0 },
+      not: { exclusiveMaximum: 0 },
       multipleOf: 1,
     },
   },
@@ -43,11 +44,11 @@ export default function validateRouteThrottle(
   if (
     typeof throttle.rateLimit !== 'number' ||
     !Number.isFinite(throttle.rateLimit) ||
-    throttle.rateLimit <= 0
+    throttle.rateLimit < 0
   ) {
-    fail('rateLimit must be a positive finite number.')
+    fail('rateLimit must be a finite number of zero or more.')
   }
-  if (!Number.isInteger(throttle.burstLimit) || throttle.burstLimit <= 0) {
-    fail('burstLimit must be a positive integer.')
+  if (!Number.isInteger(throttle.burstLimit) || throttle.burstLimit < 0) {
+    fail('burstLimit must be an integer of zero or more.')
   }
 }
