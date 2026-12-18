@@ -280,7 +280,8 @@ request:
   retries where CloudFormation detects no changes and the removal of the last
   throttle. With no throttles configured it writes only to remove previously
   managed settings, and a failure to read the stage is a warning rather than an
-  error. A failed update reports that CloudFormation succeeded and that
+  error. A REST API found only by name, not from the service's stack, is never
+  written to: configured throttles fail and cleanup is skipped. A failed update reports that CloudFormation succeeded and that
   deploying again retries.
 
 Manual testing on a real project exercised adding and removing method settings

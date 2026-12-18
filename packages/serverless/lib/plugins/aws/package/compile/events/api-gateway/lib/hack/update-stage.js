@@ -121,6 +121,15 @@ async function reconcileRouteThrottles() {
         'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
       )
     }
+    if (!this.isApiGatewayRestApiFromStack) {
+      // Throttles are only ever written to the stack-owned API; a name match
+      // may belong to another service, so never clean up its throttles.
+      if (!desired.size) return
+      throw new ServerlessError(
+        "Cannot configure http throttles: the REST API could not be identified from this service's CloudFormation stack.",
+        'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
+      )
+    }
     stage = await this.provider.request('APIGateway', 'getStage', {
       restApiId: this.apiGatewayRestApiId,
       stageName,
@@ -135,12 +144,6 @@ async function reconcileRouteThrottles() {
     return
   }
 
-  if (desired.size && !this.isApiGatewayRestApiFromStack) {
-    throw new ServerlessError(
-      "Cannot configure http throttles: the REST API could not be identified from this service's CloudFormation stack.",
-      'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
-    )
-  }
   const patchOperations = planRestThrottleOperations({
     stage: { ...stage, stageName },
     desired,

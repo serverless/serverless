@@ -193,6 +193,31 @@ describe('REST API stage updates', () => {
     )
   })
 
+  it('LIFE-17: does not clean up throttles on a REST API matched only by name', async () => {
+    context.state.service.provider = {}
+    context.serverless.service.provider.compiledCloudFormationTemplate.Resources =
+      {}
+    const respond = request.getMockImplementation()
+    request.mockImplementation(async (service, operation, params) => {
+      if (operation === 'getRestApis')
+        return { items: [{ id: 'other-api', name: 'same-name' }] }
+      if (operation === 'getStage')
+        return {
+          methodSettings: { '~1orders/GET': { throttlingRateLimit: 1 } },
+          variables: { [OWNERSHIP_VARIABLE]: ownership(['GET /orders']) },
+        }
+      return respond(service, operation, params)
+    })
+
+    await updateStage.updateStage.call(context)
+
+    expect(request).not.toHaveBeenCalledWith(
+      'APIGateway',
+      'updateStage',
+      expect.anything(),
+    )
+  })
+
   it('LIFE-13: does not fail an unthrottled deploy when the stage cannot be read', async () => {
     context.state.service.provider = {}
     request.mockImplementation(async (service, operation) => {
