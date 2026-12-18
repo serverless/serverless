@@ -73,7 +73,7 @@ describe('REST API stage updates', () => {
     }
   })
 
-  it('updates the stack-owned API when another API has the same name', async () => {
+  it('LIFE-17 and LIFE-20: updates the stack-owned API when another API has the same name', async () => {
     await updateStage.updateStage.call(context)
 
     expect(request).toHaveBeenCalledWith(
@@ -96,7 +96,7 @@ describe('REST API stage updates', () => {
     )
   })
 
-  it('fails without updating a stage when a name match is ambiguous', async () => {
+  it('LIFE-17: fails without updating a stage when a name match is ambiguous', async () => {
     context.serverless.service.provider.compiledCloudFormationTemplate.Resources =
       {}
 
@@ -110,7 +110,7 @@ describe('REST API stage updates', () => {
     )
   })
 
-  it('does not update an externally managed REST API', async () => {
+  it('LIFE-20: does not update an externally managed REST API', async () => {
     context.state.service.provider.apiGateway.restApiId = 'external-api'
 
     await updateStage.updateStage.call(context)
@@ -127,7 +127,7 @@ describe('REST API stage updates', () => {
     )
   })
 
-  it('surfaces a CloudFormation lookup failure without updating a stage', async () => {
+  it('LIFE-17: surfaces a CloudFormation lookup failure without updating a stage', async () => {
     request.mockRejectedValue(new Error('CloudFormation access denied'))
 
     await expect(updateStage.updateStage.call(context)).rejects.toThrow(
@@ -181,7 +181,7 @@ describe('REST API stage updates', () => {
     })
   })
 
-  it('makes no stage request for a service that never used route throttles', async () => {
+  it('LIFE-13: makes no stage request for a service that never used route throttles', async () => {
     context.state.service.provider = {}
 
     await updateStage.updateStage.call(context)
@@ -193,7 +193,7 @@ describe('REST API stage updates', () => {
     )
   })
 
-  it('does not fail an unthrottled deploy when the stage cannot be read', async () => {
+  it('LIFE-13: does not fail an unthrottled deploy when the stage cannot be read', async () => {
     context.state.service.provider = {}
     request.mockImplementation(async (service, operation) => {
       if (operation === 'getStage') throw new Error('AccessDenied')
@@ -208,7 +208,7 @@ describe('REST API stage updates', () => {
     await expect(updateStage.updateStage.call(context)).resolves.toBeNull()
   })
 
-  it('reports a failed throttle update as retryable after CloudFormation', async () => {
+  it('LIFE-18: reports a failed throttle update as retryable after CloudFormation', async () => {
     context.state.service.provider = {}
     context.state.service.functions.orders = {
       events: [
@@ -242,7 +242,7 @@ describe('planRestThrottleOperations', () => {
     { method, resourcePath, rateLimit, burstLimit },
   ]
 
-  it('copies stage-wide settings onto a new method setting', () => {
+  it('LIFE-08: copies stage-wide settings onto a new method setting', () => {
     expect(
       planRestThrottleOperations({
         stage: {
@@ -324,7 +324,7 @@ describe('planRestThrottleOperations', () => {
     ).toThrow(/GET \/manual.*does not manage/)
   })
 
-  it('rejects duplicate stored keys for one route', () => {
+  it('LIFE-21: rejects duplicate stored keys for one route', () => {
     expect(() =>
       planRestThrottleOperations({
         stage: {

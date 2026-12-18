@@ -96,7 +96,7 @@ describe('#compileDeployment()', () => {
     ).toBe('Some Description')
   })
 
-  it('does not attach a stage description when throttling an existing stage', () => {
+  it('LIFE-16: does not attach a stage description when throttling an existing stage', () => {
     awsCompileApigEvents.validated.events = [
       {
         http: {
