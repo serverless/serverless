@@ -108,6 +108,37 @@ functions:
           path: /any/method
 ```
 
+## Per-route throttling
+
+This option is under development; stage lifecycle behavior has not yet been
+verified against live AWS.
+
+Set `throttle` on an `httpApi` event to configure a target for that route on the
+HTTP API's `$default` stage:
+
+```yaml
+functions:
+  createOrder:
+    handler: handler.createOrder
+    events:
+      - httpApi:
+          path: /orders
+          method: post
+          throttle:
+            rateLimit: 10.5
+            burstLimit: 20
+```
+
+Both `rateLimit` (requests per second, which can be fractional) and
+`burstLimit` (an integer token-bucket capacity) are required and must be
+greater than zero. The setting is shared by callers of the route and does not
+require an API key. API Gateway applies throttles on a best-effort basis, not as
+a guaranteed ceiling; clients may receive HTTP 429 responses.
+
+This option is not supported on an externally managed HTTP API
+(`provider.httpApi.id`) or on `ANY` and `$default` routes. Deploy the service to
+apply changes; `deploy function` does not update the API stage.
+
 ## Endpoint timeout
 
 The Framework sets the integration timeout of every route to 30 seconds, the HTTP API maximum, which can't be increased. A function that runs longer still completes, but the client gets an error response. The Framework prints a warning when a function with `httpApi` events has a `timeout` of 30 seconds or more; keep the function `timeout` below 30.

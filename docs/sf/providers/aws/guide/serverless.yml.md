@@ -1364,6 +1364,11 @@ functions:
           method: GET
           # Path; path parameters as {param}, greedy as {param+}. '*' (the default route) only with method '*' or no method
           path: /some-get-path/{param}
+          # Per-route stage throttle (under development; requires a full deployment).
+          # Not supported on external APIs or ANY/$default routes. Best effort, not per-client.
+          # throttle:
+          #   rateLimit: 10.5 # Positive requests per second
+          #   burstLimit: 20 # Positive integer token-bucket capacity
           authorizer: # Optional
             # Name of an authorizer defined in 'provider.httpApi.authorizers'
             name: someJwtAuthorizer
