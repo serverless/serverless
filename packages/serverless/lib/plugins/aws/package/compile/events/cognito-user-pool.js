@@ -248,6 +248,7 @@ cognitoUserPool:
             }
 
             const eventFunctionLogicalId =
+              _.get(functionObj.targetAlias, 'logicalId') ||
               this.provider.naming.getLambdaLogicalId(functionName)
             const customResourceFunctionLogicalId =
               this.provider.naming.getCustomResourceCognitoUserPoolHandlerFunctionLogicalId()
@@ -311,6 +312,9 @@ cognitoUserPool:
                       'Fn::GetAtt': [customResourceFunctionLogicalId, 'Arn'],
                     },
                     FunctionName,
+                    ...(functionObj.targetAlias && {
+                      Qualifier: functionObj.targetAlias.name,
+                    }),
                     UserPoolName: pool,
                     UserPoolConfigs: [userPoolConfig],
                     ForceDeploy: forceDeployProperty,
@@ -339,10 +343,13 @@ cognitoUserPool:
       }
 
       if (funcUsesExistingCognitoUserPool) {
+        const qualifierSuffix = functionObj.targetAlias
+          ? `:${functionObj.targetAlias.name}`
+          : ''
         iamRoleStatements.push({
           Effect: 'Allow',
           Resource: {
-            'Fn::Sub': `arn:\${AWS::Partition}:lambda:*:*:function:${FunctionName}`,
+            'Fn::Sub': `arn:\${AWS::Partition}:lambda:*:*:function:${FunctionName}${qualifierSuffix}`,
           },
           Action: ['lambda:AddPermission', 'lambda:RemovePermission'],
         })

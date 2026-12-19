@@ -568,6 +568,50 @@ describe('AwsCompileCognitoUserPoolEvents', () => {
       )
       expect(customResources.length).toBe(2)
     })
+
+    it('should target alias and depend on targetAlias when targetAlias is set', async () => {
+      awsCompileCognitoUserPoolEvents.serverless.service.functions = {
+        first: {
+          name: 'first',
+          targetAlias: {
+            logicalId: 'FirstProvConcLambdaAlias',
+            name: 'provisioned',
+          },
+          events: [
+            {
+              cognitoUserPool: {
+                pool: 'MyExistingPool',
+                trigger: 'PreTokenGeneration',
+                existing: true,
+              },
+            },
+          ],
+        },
+      }
+
+      await awsCompileCognitoUserPoolEvents.existingCognitoUserPools()
+
+      const resources =
+        awsCompileCognitoUserPoolEvents.serverless.service.provider
+          .compiledCloudFormationTemplate.Resources
+      const [, customResource] = Object.entries(resources).find(
+        ([, r]) => r.Type === 'Custom::CognitoUserPool',
+      )
+
+      expect(customResource.DependsOn).toContain('FirstProvConcLambdaAlias')
+      expect(customResource.DependsOn).not.toContain('FirstLambdaFunction')
+      expect(customResource.Properties.FunctionName).toBe('first')
+      expect(customResource.Properties.Qualifier).toBe('provisioned')
+
+      const iamStatements = addCustomResourceToServiceMock.mock.calls[0][2]
+      const lambdaPermStatement = iamStatements.find((statement) =>
+        statement.Action.includes('lambda:AddPermission'),
+      )
+      expect(lambdaPermStatement.Resource).toEqual({
+        'Fn::Sub':
+          'arn:${AWS::Partition}:lambda:*:*:function:first:provisioned',
+      })
+    })
   })
 
   describe('PreTokenGeneration lambdaVersion', () => {
