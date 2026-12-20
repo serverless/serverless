@@ -1,11 +1,20 @@
 import path from 'path'
 import os from 'os'
+import { randomBytes } from 'crypto'
 import url from 'url'
 import { copyFile, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import yaml from 'js-yaml'
 import {
   APIGatewayClient,
+  CreateDeploymentCommand,
+  CreateRestApiCommand,
+  DeleteRestApiCommand,
+  GetResourcesCommand,
+  GetRestApiCommand,
   GetStageCommand,
+  GetUsagePlansCommand,
+  PutIntegrationCommand,
+  PutMethodCommand,
   UpdateStageCommand,
 } from '@aws-sdk/client-api-gateway'
 import {
@@ -22,6 +31,10 @@ import { setGlobalRendererSettings } from '@serverless/util'
 import { getTestStageName, runSfCore } from '../../utils/runSfCore.js'
 import { TEST_REGION } from '../../utils/testRegion.js'
 import { fetchWithRetry } from '../../utils/testUtils.js'
+
+const OWNERSHIP_VARIABLE = 'slsManagedRouteThrottles'
+const ownership = (routes) =>
+  Buffer.from(JSON.stringify(routes)).toString('base64url')
 
 const sourceFixtureDir = path.join(
   url.fileURLToPath(new URL('.', import.meta.url)),
@@ -42,7 +55,7 @@ describe('API Gateway route throttling', () => {
   let outputs
   let baseline
 
-  const run = (command, options = {}) =>
+  const run = (command, options = {}, { expectError = false } = {}) =>
     runSfCore({
       coreParams: {
         options: {
@@ -54,6 +67,7 @@ describe('API Gateway route throttling', () => {
         customConfigFilePath: path.join(fixtureDir, 'serverless.yml'),
       },
       jest,
+      expectError,
     })
 
   beforeAll(async () => {
@@ -174,7 +188,7 @@ describe('API Gateway route throttling', () => {
     }
   })
 
-  test('ROUTE-12, ROUTE-13 and LIFE-01 to LIFE-06, LIFE-08, LIFE-14 and LIFE-15: both stage lifecycles', async () => {
+  test('ROUTE-12 to ROUTE-14, LIFE-01 to LIFE-06, LIFE-08, LIFE-14 to LIFE-16 and LIFE-19: both stage lifecycles', async () => {
     const restEvent = config.functions.rest.events[0].http
     const httpEvent = config.functions.http.events[0].httpApi
     const restThrottle = restEvent.throttle
@@ -265,10 +279,21 @@ describe('API Gateway route throttling', () => {
       expect(snapshot.http.Tags.fixture).toBe('route-throttle')
     })
 
-    restEvent.path = 'new-orders'
-    httpEvent.path = '/new-orders'
+    // Re-throttle the original route so the rename below has to clean up the
+    // old path's settings rather than starting from an unthrottled route.
     restEvent.throttle = { rateLimit: 11, burstLimit: 21 }
     httpEvent.throttle = { rateLimit: 16, burstLimit: 26 }
+    await deploy()
+    await waitForStages((snapshot) =>
+      assertThrottles(
+        snapshot,
+        { rateLimit: 11, burstLimit: 21 },
+        { rateLimit: 16, burstLimit: 26 },
+      ),
+    )
+
+    restEvent.path = 'new-orders'
+    httpEvent.path = '/new-orders'
     await deploy()
     await waitForStages((snapshot) => {
       assertThrottles(snapshot, null, null)
@@ -304,6 +329,18 @@ describe('API Gateway route throttling', () => {
         { rateLimit: 30, burstLimit: 40 },
         { rateLimit: 35, burstLimit: 45 },
         '/other',
+      )
+    })
+    // The last managed REST throttle goes: its setting and the ownership
+    // record are removed, and the stage-wide settings stay as they were.
+    delete restOtherEvent.throttle
+    delete httpOtherEvent.throttle
+    await deploy()
+    await waitForStages((snapshot) => {
+      assertThrottles(snapshot, null, null, '/other')
+      expect(snapshot.rest.variables?.[OWNERSHIP_VARIABLE]).toBeUndefined()
+      expect(snapshot.rest.methodSettings?.['*/*']).toEqual(
+        baseline.rest.methodSettings?.['*/*'],
       )
     })
   })
@@ -470,5 +507,294 @@ describe('API Gateway route throttling', () => {
         '/packaged',
       ),
     )
+  })
+  test('ROUTE-11, ROUTE-14, LIFE-10 and BEH-07: requests reach throttled routes', async () => {
+    const apiKey = randomBytes(16).toString('hex')
+    config.provider.httpApi = { ...config.provider.httpApi, cors: true }
+    config.provider.apiGateway = {
+      ...config.provider.apiGateway,
+      apiKeys: [{ name: `sfc-route-throttle-${stage}`, value: apiKey }],
+      usagePlan: { throttle: { rateLimit: 50, burstLimit: 100 } },
+    }
+    config.functions = {
+      restPrivate: {
+        handler: 'handler.rest',
+        events: [
+          {
+            http: {
+              path: 'private',
+              method: 'post',
+              private: true,
+              throttle: { rateLimit: 5, burstLimit: 10 },
+            },
+          },
+        ],
+      },
+      rest: {
+        handler: 'handler.rest',
+        events: [
+          {
+            http: {
+              path: 'burst',
+              method: 'post',
+              throttle: { rateLimit: 1, burstLimit: 1 },
+            },
+          },
+        ],
+      },
+      http: {
+        handler: 'handler.http',
+        events: [
+          {
+            httpApi: {
+              path: '/cors',
+              method: 'GET',
+              throttle: { rateLimit: 6, burstLimit: 12 },
+            },
+          },
+          {
+            httpApi: {
+              path: '/burst',
+              method: 'POST',
+              throttle: { rateLimit: 1, burstLimit: 1 },
+            },
+          },
+        ],
+      },
+    }
+    await deploy()
+    await waitForStages((snapshot) => {
+      assertThrottles(
+        snapshot,
+        { rateLimit: 5, burstLimit: 10 },
+        null,
+        '/private',
+      )
+      assertThrottles(
+        snapshot,
+        null,
+        { rateLimit: 6, burstLimit: 12 },
+        '/cors',
+        'GET',
+      )
+      assertThrottles(
+        snapshot,
+        { rateLimit: 1, burstLimit: 1 },
+        { rateLimit: 1, burstLimit: 1 },
+        '/burst',
+      )
+      expect(snapshot.http.RouteSettings?.['OPTIONS /cors']).toBeUndefined()
+    })
+
+    // LIFE-10: the usage plan keeps its own limits and the key reaches the
+    // throttled private route.
+    const { items: usagePlans } = await restClient.send(
+      new GetUsagePlansCommand({ limit: 500 }),
+    )
+    const usagePlan = usagePlans.find((plan) =>
+      plan.apiStages?.some(
+        (apiStage) =>
+          apiStage.apiId === outputs.RestApiId &&
+          apiStage.stage === restStageName,
+      ),
+    )
+    expect(usagePlan.throttle).toEqual({ rateLimit: 50, burstLimit: 100 })
+    const privateResponse = await fetchWithRetry(
+      `${outputs.ServiceEndpoint}/private`,
+      { method: 'POST', headers: { 'x-api-key': apiKey } },
+      30,
+      5000,
+    )
+    expect(await privateResponse.text()).toBe('rest')
+
+    // ROUTE-14: a throttled public route needs no API key.
+    const corsResponse = await fetchWithRetry(
+      `${outputs.HttpApiUrl}/cors`,
+      { method: 'GET' },
+      30,
+      5000,
+    )
+    expect(await corsResponse.text()).toBe('http')
+
+    // ROUTE-11: the HTTP API's CORS configuration answers the preflight.
+    const preflight = await fetchWithRetry(
+      `${outputs.HttpApiUrl}/cors`,
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://example.com',
+          'Access-Control-Request-Method': 'GET',
+        },
+      },
+      30,
+      5000,
+    )
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-origin')).toBeTruthy()
+
+    // BEH-07: a diagnostic only; throttling is best effort, so 429s are
+    // recorded but not required.
+    for (const endpoint of [
+      `${outputs.ServiceEndpoint}/burst`,
+      `${outputs.HttpApiUrl}/burst`,
+    ]) {
+      await fetchWithRetry(endpoint, { method: 'POST' }, 30, 5000)
+      const statuses = await Promise.all(
+        Array.from({ length: 20 }, async () => {
+          const response = await fetch(endpoint, { method: 'POST' })
+          await response.arrayBuffer()
+          return response.status
+        }),
+      )
+      const counts = statuses.reduce(
+        (all, status) => ({ ...all, [status]: (all[status] || 0) + 1 }),
+        {},
+      )
+      console.info(`BEH-07 ${endpoint}: ${JSON.stringify(counts)}`)
+      for (const status of statuses) expect([200, 429]).toContain(status)
+    }
+    await waitForStages((snapshot) =>
+      assertThrottles(
+        snapshot,
+        { rateLimit: 1, burstLimit: 1 },
+        { rateLimit: 1, burstLimit: 1 },
+        '/burst',
+      ),
+    )
+
+    delete config.provider.apiGateway.apiKeys
+    delete config.provider.apiGateway.usagePlan
+    delete config.provider.httpApi.cors
+  })
+
+  test('LIFE-11, LIFE-17, LIFE-18 and LIFE-20: a same-name decoy API, then a failed update and its retry', async () => {
+    const restEvent = {
+      path: 'orders',
+      method: 'post',
+    }
+    config.functions = {
+      rest: { handler: 'handler.rest', events: [{ http: restEvent }] },
+      http: {
+        handler: 'handler.http',
+        events: [{ httpApi: { path: '/orders', method: 'POST' } }],
+      },
+    }
+    await deploy()
+    const { name: apiName } = await restClient.send(
+      new GetRestApiCommand({ restApiId: outputs.RestApiId }),
+    )
+
+    const decoy = await restClient.send(
+      new CreateRestApiCommand({ name: apiName }),
+    )
+    try {
+      const { items } = await restClient.send(
+        new GetResourcesCommand({ restApiId: decoy.id }),
+      )
+      const rootId = items.find((resource) => resource.path === '/').id
+      await restClient.send(
+        new PutMethodCommand({
+          restApiId: decoy.id,
+          resourceId: rootId,
+          httpMethod: 'POST',
+          authorizationType: 'NONE',
+        }),
+      )
+      await restClient.send(
+        new PutIntegrationCommand({
+          restApiId: decoy.id,
+          resourceId: rootId,
+          httpMethod: 'POST',
+          type: 'MOCK',
+          requestTemplates: { 'application/json': '{"statusCode": 200}' },
+        }),
+      )
+      await restClient.send(
+        new CreateDeploymentCommand({
+          restApiId: decoy.id,
+          stageName: restStageName,
+        }),
+      )
+      const decoyStage = async () => {
+        const { methodSettings, variables, tags } = await restClient.send(
+          new GetStageCommand({
+            restApiId: decoy.id,
+            stageName: restStageName,
+          }),
+        )
+        return { methodSettings, variables, tags }
+      }
+      const decoyBaseline = await decoyStage()
+
+      // LIFE-20: stage metrics without a throttle, then LIFE-17 and LIFE-20
+      // with one, change only the stack-owned API.
+      await deploy()
+      expect(await decoyStage()).toEqual(decoyBaseline)
+      restEvent.throttle = { rateLimit: 10, burstLimit: 20 }
+      await deploy()
+      const deployed = await waitForStages((snapshot) =>
+        assertThrottles(snapshot, { rateLimit: 10, burstLimit: 20 }, null),
+      )
+      expect(deployed.rest.variables[OWNERSHIP_VARIABLE]).toBe(
+        ownership(['POST /orders']),
+      )
+      expect(await decoyStage()).toEqual(decoyBaseline)
+
+      // LIFE-11 and LIFE-18: an unreadable ownership record makes the update
+      // after CloudFormation fail; the stage keeps its previous throttle.
+      await restClient.send(
+        new UpdateStageCommand({
+          restApiId: outputs.RestApiId,
+          stageName: restStageName,
+          patchOperations: [
+            {
+              op: 'replace',
+              path: `/variables/${OWNERSHIP_VARIABLE}`,
+              value: 'corrupt',
+            },
+          ],
+        }),
+      )
+      restEvent.throttle = { rateLimit: 11, burstLimit: 21 }
+      await writeFile(
+        path.join(fixtureDir, 'serverless.yml'),
+        yaml.dump(config),
+      )
+      await expect(run(['deploy'], {}, { expectError: true })).rejects.toThrow(
+        OWNERSHIP_VARIABLE,
+      )
+      const failed = await stages()
+      assertThrottles(failed, { rateLimit: 10, burstLimit: 20 }, null)
+      expect(failed.rest.variables[OWNERSHIP_VARIABLE]).toBe('corrupt')
+
+      // Restoring the record and repeating the identical deployment converges
+      // without changing unrelated settings.
+      await restClient.send(
+        new UpdateStageCommand({
+          restApiId: outputs.RestApiId,
+          stageName: restStageName,
+          patchOperations: [
+            {
+              op: 'replace',
+              path: `/variables/${OWNERSHIP_VARIABLE}`,
+              value: ownership(['POST /orders']),
+            },
+          ],
+        }),
+      )
+      await deploy()
+      await waitForStages((snapshot) => {
+        assertThrottles(snapshot, { rateLimit: 11, burstLimit: 21 }, null)
+        expect(snapshot.rest.variables[OWNERSHIP_VARIABLE]).toBe(
+          ownership(['POST /orders']),
+        )
+        expect(snapshot.rest.methodSettings['*/*']).toEqual(
+          deployed.rest.methodSettings['*/*'],
+        )
+      })
+      expect(await decoyStage()).toEqual(decoyBaseline)
+    } finally {
+      await restClient.send(new DeleteRestApiCommand({ restApiId: decoy.id }))
+    }
   })
 })

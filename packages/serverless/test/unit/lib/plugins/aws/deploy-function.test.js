@@ -535,6 +535,42 @@ describe('AwsDeployFunction', () => {
       serverless.service.provider.remoteFunctionData = { Configuration: {} }
     })
 
+    it('BEH-06: makes no API Gateway stage request when only a route throttle changed', async () => {
+      awsDeployFunction.setRemoteConfig({})
+      awsDeployFunction.options['update-config'] = true
+      awsDeployFunction.options.functionObj = {
+        name: 'first',
+        events: [
+          {
+            http: {
+              path: 'orders',
+              method: 'post',
+              throttle: { rateLimit: 1, burstLimit: 2 },
+            },
+          },
+          {
+            httpApi: {
+              path: '/orders',
+              method: 'post',
+              throttle: { rateLimit: 3, burstLimit: 4 },
+            },
+          },
+        ],
+      }
+      const spawn = jest
+        .spyOn(serverless.pluginManager, 'spawn')
+        .mockResolvedValue()
+
+      await awsDeployFunction.hooks['deploy:function:deploy']()
+
+      const services = awsDeployFunction.provider.request.mock.calls.map(
+        ([service]) => service,
+      )
+      expect(services).not.toContain('APIGateway')
+      expect(services).not.toContain('ApiGatewayV2')
+      expect(spawn).toHaveBeenCalledWith('aws:common:cleanupTempDir')
+    })
+
     it('should update basic configuration (Memory, Timeout, Description, Handler, Role)', async () => {
       // "Before" state (Remote)
       awsDeployFunction.setRemoteConfig({

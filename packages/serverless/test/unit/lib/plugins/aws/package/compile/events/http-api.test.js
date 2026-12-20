@@ -52,7 +52,7 @@ describe('HttpApiEvents', () => {
     httpApiEvents = new HttpApiEvents(serverless)
   })
 
-  it('ROUTE-02: packages the throttle on the HTTP route', () => {
+  it('ROUTE-02 and ROUTE-05: packages the throttle on the compiled HTTP route key', () => {
     serverless.service.functions = {
       orders: {
         handler: 'handler.orders',
@@ -81,6 +81,10 @@ describe('HttpApiEvents', () => {
         ThrottlingBurstLimit: 20,
       },
     })
+    const routeKeys = Object.values(resources)
+      .filter((resource) => resource.Type === 'AWS::ApiGatewayV2::Route')
+      .map((resource) => resource.Properties.RouteKey)
+    expect(routeKeys).toEqual(Object.keys(stage.Properties.RouteSettings))
   })
 
   it('BEH-01 and BEH-02: preserves HTTP route authorization and integration', () => {
@@ -125,7 +129,7 @@ describe('HttpApiEvents', () => {
     expect(compileRouteResources()).toEqual(baseline)
   })
 
-  it('ROUTE-03 and ROUTE-06: keeps HTTP route settings independent', () => {
+  it('ROUTE-03, ROUTE-06 and ROUTE-07: keeps HTTP route settings independent', () => {
     serverless.service.functions = {
       orders: {
         handler: 'handler.orders',
@@ -179,6 +183,13 @@ describe('HttpApiEvents', () => {
         ThrottlingBurstLimit: 8,
       },
     })
+    // The unthrottled route gets no setting and no stage-wide throttle appears.
+    expect(stage.Properties.DefaultRouteSettings).not.toHaveProperty(
+      'ThrottlingRateLimit',
+    )
+    expect(stage.Properties.DefaultRouteSettings).not.toHaveProperty(
+      'ThrottlingBurstLimit',
+    )
   })
 
   it('LIFE-08: retains HTTP stage metrics and tags with throttling', () => {
@@ -481,10 +492,11 @@ describe('HttpApiEvents', () => {
   it.each([
     ['extensions', { 'GET /other': { DetailedMetricsEnabled: true } }],
     ['extensions', null],
-    ['Resources', { 'GET /other': { DetailedMetricsEnabled: true } }],
+    ['Resources', { 'POST /orders': { DetailedMetricsEnabled: true } }],
+    ['Resources', { 'Fn::If': ['Cond', {}, {}] }],
     ['Resources', null],
   ])(
-    'CFG-17: rejects %s RouteSettings %p that would replace throttled route settings',
+    'CFG-17: rejects %s RouteSettings %p that would replace or change throttled route settings',
     (section, routeSettings) => {
       serverless.service.resources = {
         [section]: {
@@ -515,11 +527,46 @@ describe('HttpApiEvents', () => {
     },
   )
 
+  it('CFG-17: allows Resources RouteSettings for other routes alongside a throttle', () => {
+    serverless.service.resources = {
+      Resources: {
+        HttpApiStage: {
+          Properties: {
+            RouteSettings: { 'GET /other': { DetailedMetricsEnabled: true } },
+          },
+        },
+      },
+    }
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            httpApi: {
+              method: 'post',
+              path: '/orders',
+              throttle: { rateLimit: 10, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+    }
+
+    httpApiEvents.hooks['package:compileEvents']()
+
+    expect(
+      serverless.service.provider.compiledCloudFormationTemplate.Resources
+        .HttpApiStage.Properties.RouteSettings,
+    ).toEqual({
+      'POST /orders': { ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20 },
+    })
+  })
+
   it.each([
-    { path: '/orders', method: '*' },
-    { path: '/orders', method: 'any' },
-    { path: '*' },
-  ])('CFG-19: rejects an unverified HTTP catch-all %p', (route) => {
+    ['CATCH-01', { path: '/orders', method: '*' }],
+    ['CATCH-01', { path: '/orders', method: 'any' }],
+    ['CATCH-02', { path: '*' }],
+  ])('CFG-19 and %s: rejects an unverified HTTP catch-all %p', (_id, route) => {
     serverless.service.functions = {
       orders: {
         handler: 'handler.orders',

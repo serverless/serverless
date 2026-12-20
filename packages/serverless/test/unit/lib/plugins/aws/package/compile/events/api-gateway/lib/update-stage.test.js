@@ -233,7 +233,93 @@ describe('REST API stage updates', () => {
     await expect(updateStage.updateStage.call(context)).resolves.toBeNull()
   })
 
-  it('LIFE-18: reports a failed throttle update as retryable after CloudFormation', async () => {
+  // Serves getStage from `stage` and applies updateStage patch operations to
+  // it, so a test can check the stage a sequence of deployments leaves behind.
+  const simulateStage = (stage) => {
+    const fields = {
+      'metrics/enabled': ['metricsEnabled', (value) => value === 'true'],
+      'throttling/rateLimit': ['throttlingRateLimit', Number],
+      'throttling/burstLimit': ['throttlingBurstLimit', Number],
+    }
+    const applyPatch = ({ op, path, value }) => {
+      const [first, ...rest] = path.slice(1).split('/')
+      if (first === 'variables') {
+        if (op === 'remove') delete stage.variables[rest[0]]
+        else stage.variables[rest[0]] = value
+        return
+      }
+      const key = `${first}/${rest[0]}`
+      if (op === 'remove') {
+        delete stage.methodSettings[key]
+        return
+      }
+      const [field, parse] = fields[rest.slice(1).join('/')]
+      stage.methodSettings[key] = {
+        ...stage.methodSettings[key],
+        [field]: parse(value),
+      }
+    }
+    const simulator = {
+      failUpdate: false,
+      respondWith: (mock) => {
+        const respond = mock.getMockImplementation()
+        return async (service, operation, params) => {
+          if (operation === 'getStage') return structuredClone(stage)
+          if (operation === 'updateStage') {
+            if (simulator.failUpdate) throw new Error('TooManyRequests')
+            params.patchOperations.forEach(applyPatch)
+            return {}
+          }
+          return respond(service, operation, params)
+        }
+      },
+    }
+    return simulator
+  }
+
+  it('LIFE-11: keeps the previous throttle when an update fails, and recovers on redeploy', async () => {
+    context.state.service.provider = {}
+    const event = {
+      method: 'get',
+      path: 'orders',
+      throttle: { rateLimit: 1, burstLimit: 2 },
+    }
+    context.state.service.functions.orders = { events: [{ http: event }] }
+    const stage = {
+      deploymentId: 'deployment',
+      methodSettings: { '*/*': { metricsEnabled: true } },
+      variables: {},
+    }
+    const simulator = simulateStage(stage)
+    request.mockImplementation(simulator.respondWith(request))
+    await updateStage.updateStage.call(context)
+    const deployed = structuredClone(stage)
+    expect(deployed.methodSettings['~1orders/GET']).toMatchObject({
+      throttlingRateLimit: 1,
+      throttlingBurstLimit: 2,
+    })
+
+    event.throttle = { rateLimit: 3, burstLimit: 4 }
+    simulator.failUpdate = true
+    await expect(updateStage.updateStage.call(context)).rejects.toMatchObject({
+      code: 'API_GATEWAY_THROTTLE_UPDATE_FAILED',
+      message: expect.stringMatching(
+        /CloudFormation deployment succeeded.*deploy again/,
+      ),
+    })
+    expect(stage).toEqual(deployed)
+
+    simulator.failUpdate = false
+    await updateStage.updateStage.call(context)
+    expect(stage.methodSettings['~1orders/GET']).toEqual({
+      metricsEnabled: true,
+      throttlingRateLimit: 3,
+      throttlingBurstLimit: 4,
+    })
+    expect(stage.variables[OWNERSHIP_VARIABLE]).toBe(ownership(['GET /orders']))
+  })
+
+  it('LIFE-18: reports a failed throttle update as retryable and converges on retry', async () => {
     context.state.service.provider = {}
     context.state.service.functions.orders = {
       events: [
@@ -241,20 +327,124 @@ describe('REST API stage updates', () => {
           http: {
             method: 'get',
             path: 'orders',
+            throttle: { rateLimit: 1, burstLimit: 2 },
+          },
+        },
+      ],
+    }
+    const stage = {
+      deploymentId: 'deployment',
+      methodSettings: {
+        '*/*': { metricsEnabled: true },
+        '~1health/GET': { loggingLevel: 'ERROR' },
+      },
+      variables: { other: 'kept' },
+    }
+    const simulator = simulateStage(stage)
+    simulator.failUpdate = true
+    request.mockImplementation(simulator.respondWith(request))
+    const initial = structuredClone(stage)
+
+    await expect(updateStage.updateStage.call(context)).rejects.toMatchObject({
+      code: 'API_GATEWAY_THROTTLE_UPDATE_FAILED',
+    })
+    expect(stage).toEqual(initial)
+
+    simulator.failUpdate = false
+    await updateStage.updateStage.call(context)
+
+    expect(stage).toEqual({
+      deploymentId: 'deployment',
+      methodSettings: {
+        '*/*': { metricsEnabled: true },
+        '~1health/GET': { loggingLevel: 'ERROR' },
+        '~1orders/GET': {
+          metricsEnabled: true,
+          throttlingRateLimit: 1,
+          throttlingBurstLimit: 2,
+        },
+      },
+      variables: {
+        other: 'kept',
+        [OWNERSHIP_VARIABLE]: ownership(['GET /orders']),
+      },
+    })
+
+    request.mockClear()
+    await updateStage.updateStage.call(context)
+    expect(request).not.toHaveBeenCalledWith(
+      'APIGateway',
+      'updateStage',
+      expect.anything(),
+    )
+  })
+
+  it('LIFE-19: reconciles a stack-owned REST API that has no function http events', async () => {
+    context.state.service.provider = {}
+    context.state.service.functions = {}
+    context.serverless.utils.isEventUsed.mockReturnValue(false)
+    const respond = request.getMockImplementation()
+    request.mockImplementation(async (service, operation, params) => {
+      if (operation === 'getStage')
+        return {
+          methodSettings: { '~1orders/GET': { throttlingRateLimit: 1 } },
+          variables: { [OWNERSHIP_VARIABLE]: ownership(['GET /orders']) },
+        }
+      return respond(service, operation, params)
+    })
+
+    await updateStage.updateStage.call(context)
+
+    expect(request).toHaveBeenCalledWith('APIGateway', 'updateStage', {
+      restApiId: 'owned-api',
+      stageName: 'staging',
+      patchOperations: [
+        { op: 'remove', path: '/~1orders/GET' },
+        { op: 'remove', path: `/variables/${OWNERSHIP_VARIABLE}` },
+      ],
+    })
+  })
+
+  it('LIFE-17: resolves the deployed REST API when resources declare another one', async () => {
+    const { Resources } =
+      context.serverless.service.provider.compiledCloudFormationTemplate
+    Resources.UnrelatedRestApi = {
+      Type: 'AWS::ApiGateway::RestApi',
+      Properties: { Name: 'unrelated' },
+    }
+    context.state.service.provider = {}
+    context.state.service.functions.orders = {
+      events: [
+        {
+          http: {
+            method: 'post',
+            path: 'orders',
             throttle: { rateLimit: 1, burstLimit: 1 },
           },
         },
       ],
     }
-    const respond = request.getMockImplementation()
-    request.mockImplementation(async (service, operation, params) => {
-      if (operation === 'updateStage') throw new Error('TooManyRequests')
-      return respond(service, operation, params)
-    })
 
-    await expect(updateStage.updateStage.call(context)).rejects.toMatchObject({
-      code: 'API_GATEWAY_THROTTLE_UPDATE_FAILED',
-    })
+    await updateStage.updateStage.call(context)
+
+    expect(request).toHaveBeenCalledWith(
+      'CloudFormation',
+      'describeStackResource',
+      {
+        StackName: 'service-staging',
+        LogicalResourceId: 'ApiGatewayRestApi',
+      },
+    )
+    expect(request).not.toHaveBeenCalledWith(
+      'APIGateway',
+      'getRestApis',
+      expect.anything(),
+    )
+    expect(request).toHaveBeenCalledWith(
+      'APIGateway',
+      'updateStage',
+      expect.objectContaining({ restApiId: 'owned-api' }),
+    )
   })
 })
 
@@ -337,6 +527,58 @@ describe('planRestThrottleOperations', () => {
     ])
   })
 
+  it('LIFE-22: copies stage-wide caching onto GET routes only', () => {
+    const stage = {
+      methodSettings: {
+        '*/*': {
+          metricsEnabled: true,
+          cachingEnabled: true,
+          cacheTtlInSeconds: 60,
+        },
+      },
+    }
+    const paths = planRestThrottleOperations({
+      stage,
+      desired: new Map([
+        throttle('GET', '/orders', 1, 1),
+        throttle('POST', '/orders', 1, 1),
+        throttle('ANY', '/items', 1, 1),
+      ]),
+    }).map(({ path }) => path)
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        '/~1orders/GET/caching/enabled',
+        '/~1orders/GET/caching/ttlInSeconds',
+        '/~1orders/POST/metrics/enabled',
+      ]),
+    )
+    expect(paths.filter((path) => path.includes('caching'))).toEqual([
+      '/~1orders/GET/caching/enabled',
+      '/~1orders/GET/caching/ttlInSeconds',
+    ])
+  })
+
+  it('LIFE-23: turns off caching on a managed non-GET setting', () => {
+    expect(
+      planRestThrottleOperations({
+        stage: {
+          methodSettings: {
+            '*/*': { cachingEnabled: true },
+            '~1orders/POST': {
+              cachingEnabled: true,
+              throttlingRateLimit: 1,
+              throttlingBurstLimit: 1,
+            },
+          },
+          variables: { [OWNERSHIP_VARIABLE]: ownership(['POST /orders']) },
+        },
+        desired: new Map([throttle('POST', '/orders', 1, 1)]),
+      }),
+    ).toEqual([
+      { op: 'replace', path: '/~1orders/POST/caching/enabled', value: 'false' },
+    ])
+  })
+
   it('CFG-17: rejects a route with a method setting the Framework does not manage', () => {
     expect(() =>
       planRestThrottleOperations({
@@ -349,14 +591,33 @@ describe('planRestThrottleOperations', () => {
     ).toThrow(/GET \/manual.*does not manage/)
   })
 
-  it('LIFE-21: rejects duplicate stored keys for one route', () => {
+  it('LIFE-21: rejects duplicate stored keys for a configured or managed route', () => {
+    const methodSettings = { '~1orders/GET': {}, '/orders/GET': {} }
     expect(() =>
+      planRestThrottleOperations({
+        stage: { methodSettings },
+        desired: new Map([throttle('GET', '/orders', 1, 1)]),
+      }),
+    ).toThrow(/duplicate method settings/)
+    expect(() =>
+      planRestThrottleOperations({
+        stage: {
+          methodSettings,
+          variables: { [OWNERSHIP_VARIABLE]: ownership(['GET /orders']) },
+        },
+        desired: new Map(),
+      }),
+    ).toThrow(/duplicate method settings/)
+  })
+
+  it('LIFE-21: ignores duplicate stored keys for an unrelated route', () => {
+    expect(
       planRestThrottleOperations({
         stage: {
           methodSettings: { '~1orders/GET': {}, '/orders/GET': {} },
         },
         desired: new Map(),
       }),
-    ).toThrow(/duplicate method settings/)
+    ).toEqual([])
   })
 })

@@ -132,13 +132,18 @@ functions:
 Both `rateLimit` (requests per second, which can be fractional) and
 `burstLimit` (an integer token-bucket capacity) are required and must be
 zero or more. A limit of `0` is passed to API Gateway unchanged, so it throttles
-requests to the route rather than disabling the throttle. The setting is shared by callers of the route and does not
-require an API key. API Gateway applies throttles on a best-effort basis, not as
+requests to the route rather than disabling the throttle. The setting is shared by all callers of the route rather than applied per
+client, and does not require an API key. API Gateway applies throttles on a best-effort basis, not as
 a guaranteed ceiling; clients may receive HTTP 429 responses.
 
 This option is not supported on an externally managed HTTP API
 (`provider.httpApi.id`) or on `ANY` and `$default` routes. Deploy the service to
 apply changes; `deploy function` does not update the API stage.
+
+Stage `RouteSettings` for other routes can still be added under
+`resources.Resources.HttpApiStage`, where they are merged with the throttles.
+Packaging fails if `resources` sets `RouteSettings` for a throttled route, or
+replaces the whole property through `resources.extensions`.
 
 ## Endpoint timeout
 

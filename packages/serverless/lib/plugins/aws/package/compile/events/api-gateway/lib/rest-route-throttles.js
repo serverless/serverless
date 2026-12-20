@@ -9,11 +9,16 @@ const MAX_STAGE_VARIABLE_LENGTH = 512
 
 // Stage-wide (`*/*`) fields copied onto each managed method setting: a method
 // setting replaces the stage-wide values for that method, so without these the
-// route would silently lose stage logging, metrics, or caching.
+// route would silently lose stage logging or metrics.
 const INHERITED_FIELDS = [
   ['metricsEnabled', 'metrics/enabled'],
   ['loggingLevel', 'logging/loglevel'],
   ['dataTraceEnabled', 'logging/dataTrace'],
+]
+
+// Stage-wide caching applies only to GET methods; an explicit method setting
+// would enable it for any method. So these are copied onto GET routes only.
+const INHERITED_CACHING_FIELDS = [
   ['cachingEnabled', 'caching/enabled'],
   ['cacheTtlInSeconds', 'caching/ttlInSeconds'],
   ['cacheDataEncrypted', 'caching/dataEncrypted'],
@@ -121,17 +126,22 @@ export const planRestThrottleOperations = ({ stage, desired }) => {
   const stageWide = methodSettings['*/*']
   const owned = decodeOwnership(stage.variables?.[OWNERSHIP_VARIABLE])
 
-  const existing = new Map()
+  const keysByRoute = new Map()
   for (const key of Object.keys(methodSettings)) {
     const id = methodSettingKeyToRouteId(key)
     if (!id) continue
-    if (existing.has(id)) {
+    keysByRoute.set(id, [...(keysByRoute.get(id) || []), key])
+  }
+  const existing = new Map()
+  for (const [id, keys] of keysByRoute) {
+    // Duplicates only matter for routes the Framework writes or removes.
+    if (keys.length > 1 && (desired.has(id) || owned.has(id))) {
       throw new ServerlessError(
-        `REST API stage "${stage.stageName}" has duplicate method settings for route "${id}" ("${existing.get(id)}" and "${key}"). Remove the duplicate before deploying.`,
+        `REST API stage "${stage.stageName}" has duplicate method settings for route "${id}" ("${keys[0]}" and "${keys[1]}"). Remove the duplicate before deploying.`,
         'API_GATEWAY_THROTTLE_DUPLICATE_METHOD_SETTING',
       )
     }
-    existing.set(id, key)
+    existing.set(id, keys[0])
   }
 
   const operations = []
@@ -153,9 +163,16 @@ export const planRestThrottleOperations = ({ stage, desired }) => {
         value: String(value),
       })
     }
-    for (const [field, path] of INHERITED_FIELDS) {
+    const isGet = throttle.method === 'GET'
+    for (const [field, path] of isGet
+      ? [...INHERITED_FIELDS, ...INHERITED_CACHING_FIELDS]
+      : INHERITED_FIELDS) {
       if (stageWide?.[field] !== undefined)
         replace(path, stageWide[field], current[field])
+    }
+    // Turns off caching a non-GET setting may carry from an earlier deploy.
+    if (!isGet && current.cachingEnabled === true) {
+      replace('caching/enabled', false, current.cachingEnabled)
     }
     replace(
       'throttling/rateLimit',

@@ -6,6 +6,10 @@ import Serverless from '../../../../../../../../lib/serverless.js'
 import AwsProvider from '../../../../../../../../lib/plugins/aws/provider.js'
 import AwsCompileApigEvents from '../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/index.js'
 import HttpApiEvents from '../../../../../../../../lib/plugins/aws/package/compile/events/http-api.js'
+import AwsCompileWebsockets from '../../../../../../../../lib/plugins/aws/package/compile/events/websockets/index.js'
+import AwsCompileAlbEvents from '../../../../../../../../lib/plugins/aws/package/compile/events/alb/index.js'
+import Deploy from '../../../../../../../../lib/plugins/deploy.js'
+import { getDesiredRestThrottles } from '../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/lib/rest-route-throttles.js'
 
 let cacheDir
 let previousCacheDir
@@ -25,25 +29,14 @@ afterAll(() => {
   fs.rmSync(cacheDir, { recursive: true, force: true })
 })
 
-const validate = async (eventType, throttle, mode = 'error') => {
+// Builds a service with the REST and HTTP API compilers registered, as a
+// package run would.
+const createService = (functions, mode = 'error') => {
   const config = {
     service: 'orders',
     configValidationMode: mode,
     provider: { name: 'aws', runtime: 'nodejs24.x' },
-    functions: {
-      orders: {
-        handler: 'handler.orders',
-        events: [
-          {
-            [eventType]: {
-              path: '/orders',
-              method: 'post',
-              throttle,
-            },
-          },
-        ],
-      },
-    },
+    functions,
   }
   const serverless = new Serverless({
     commands: ['package'],
@@ -55,10 +48,53 @@ const validate = async (eventType, throttle, mode = 'error') => {
   serverless.credentialProviders = { aws: { getCredentials: jest.fn() } }
   serverless.service.loadServiceFileParam()
   const options = { stage: 'dev', region: 'us-east-1' }
-  serverless.setProvider('aws', new AwsProvider(serverless, options))
+  const provider = new AwsProvider(serverless, options)
+  serverless.setProvider('aws', provider)
   const rest = new AwsCompileApigEvents(serverless, options)
   const http = new HttpApiEvents(serverless)
+  // Created on compile: schema validation reads the same provider object.
+  const compile = async () => {
+    serverless.service.provider.compiledCloudFormationTemplate ??= {
+      Resources: {},
+      Outputs: {},
+    }
+    await rest.hooks['package:compileEvents']()
+    await http.hooks['package:compileEvents']()
+  }
+  const resources = () =>
+    Object.values(
+      serverless.service.provider.compiledCloudFormationTemplate.Resources,
+    )
+  return {
+    config,
+    serverless,
+    options,
+    provider,
+    rest,
+    http,
+    compile,
+    resources,
+  }
+}
 
+const routeEvent = (eventType, throttle) => ({
+  [eventType]: {
+    path: '/orders',
+    method: 'post',
+    ...(throttle !== undefined && { throttle }),
+  },
+})
+
+const validate = async (eventType, throttle, mode = 'error') => {
+  const { config, serverless, rest, http } = createService(
+    {
+      orders: {
+        handler: 'handler.orders',
+        events: [routeEvent(eventType, throttle)],
+      },
+    },
+    mode,
+  )
   await serverless.configSchemaHandler.validateConfig(config)
   if (mode !== 'error') {
     await (eventType === 'http' ? rest : http).hooks['package:compileEvents']()
@@ -144,3 +180,167 @@ it.each(['http', 'httpApi'])(
     ).rejects.toThrow()
   },
 )
+
+it.each(['http', 'httpApi'])(
+  'CFG-04: synthesizes no throttle for %s events without one or in shorthand',
+  async (eventType) => {
+    const events = [
+      { [eventType]: { path: '/orders', method: 'post' } },
+      { [eventType]: 'GET /shorthand' },
+    ]
+    const { config, serverless, compile, resources } = createService({
+      orders: { handler: 'handler.orders', events: structuredClone(events) },
+    })
+
+    await serverless.configSchemaHandler.validateConfig(config)
+    await compile()
+
+    const [objectEvent, shorthandEvent] =
+      serverless.service.functions.orders.events
+    expect(objectEvent[eventType]).not.toHaveProperty('throttle')
+    expect(shorthandEvent[eventType]).toBe('GET /shorthand')
+    expect(getDesiredRestThrottles(serverless.service.functions).size).toBe(0)
+    for (const resource of resources()) {
+      expect(JSON.stringify(resource)).not.toMatch(/Throttl/)
+    }
+  },
+)
+
+describe.each(['http', 'httpApi'])('%s CFG-12', (eventType) => {
+  it.each([
+    [{ rateLimit: 10, burstLimit: 1.5 }, 'burstLimit must be an integer'],
+    [{ rateLimit: -1, burstLimit: 20 }, 'rateLimit must be a finite number'],
+    [
+      { rateLimit: 10, burstLimit: 20, perIp: true },
+      'unknown properties: perIp',
+    ],
+    [{ rateLimit: 10 }, 'burstLimit must be an integer'],
+  ])(
+    'names the event type, function, route and property of %p',
+    async (throttle, problem) => {
+      const { rest, http } = createService(
+        {
+          createOrder: {
+            handler: 'handler.create',
+            events: [
+              {
+                [eventType]: {
+                  path: '/orders/{id}',
+                  method: 'post',
+                  throttle,
+                },
+              },
+            ],
+          },
+        },
+        'off',
+      )
+
+      const compileEvents = (eventType === 'http' ? rest : http).hooks[
+        'package:compileEvents'
+      ]
+      await expect((async () => compileEvents())()).rejects.toThrow(
+        `Invalid ${eventType} throttle for function "createOrder" route "POST /orders/{id}": ${problem}`,
+      )
+    },
+  )
+})
+
+it('ROUTE-08: keeps REST and HTTP throttles on their own API stages', async () => {
+  const { serverless, compile, resources } = createService({
+    restOrders: {
+      handler: 'handler.rest',
+      events: [routeEvent('http', { rateLimit: 10, burstLimit: 20 })],
+    },
+    httpOrders: {
+      handler: 'handler.http',
+      events: [routeEvent('httpApi', { rateLimit: 30, burstLimit: 40 })],
+    },
+  })
+
+  await compile()
+
+  const httpStage = resources().find(
+    (resource) => resource.Type === 'AWS::ApiGatewayV2::Stage',
+  )
+  expect(httpStage.Properties.RouteSettings).toEqual({
+    'POST /orders': { ThrottlingRateLimit: 30, ThrottlingBurstLimit: 40 },
+  })
+  expect([
+    ...getDesiredRestThrottles(serverless.service.functions).values(),
+  ]).toEqual([
+    { method: 'POST', resourcePath: '/orders', rateLimit: 10, burstLimit: 20 },
+  ])
+  const restDeployment = resources().find(
+    (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
+  )
+  expect(restDeployment.Properties).not.toHaveProperty('StageDescription')
+})
+
+it.each(['http', 'httpApi'])(
+  'LIFE-12: an invalid %s throttle stops deploy before any AWS request',
+  async (eventType) => {
+    const { serverless, options, provider, compile } = createService(
+      {
+        orders: {
+          handler: 'handler.orders',
+          events: [routeEvent(eventType, { rateLimit: 10, burstLimit: 1.5 })],
+        },
+      },
+      'off',
+    )
+    const request = jest.spyOn(provider, 'request')
+    serverless.pluginManager.spawn = jest.fn(async (name) => {
+      if (name === 'package') await compile()
+    })
+
+    await expect(
+      new Deploy(serverless, options).hooks['before:deploy:deploy'](),
+    ).rejects.toMatchObject({ code: 'INVALID_API_GATEWAY_ROUTE_THROTTLE' })
+    expect(serverless.pluginManager.spawn).toHaveBeenCalledWith('package')
+    expect(request).not.toHaveBeenCalled()
+  },
+)
+
+it('BEH-03: adds no throttle to WebSocket or ALB event resources', async () => {
+  const compileOthers = async (throttle) => {
+    const { serverless, options, compile, resources } = createService({
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          routeEvent('http', throttle),
+          routeEvent('httpApi', throttle),
+          { websocket: { route: '$connect' } },
+          {
+            alb: {
+              listenerArn:
+                'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/orders/50dc6c495c0c9188/f2f7dc8efc522ab2',
+              priority: 1,
+              conditions: { path: '/alb' },
+            },
+          },
+        ],
+      },
+    })
+    await compile()
+    await new AwsCompileWebsockets(serverless, options).hooks[
+      'package:compileEvents'
+    ]()
+    await new AwsCompileAlbEvents(serverless, options).hooks[
+      'package:compileEvents'
+    ]()
+    return resources().filter(
+      (resource) =>
+        resource.Type.startsWith('AWS::ElasticLoadBalancingV2::') ||
+        JSON.stringify(resource).includes('WebsocketsApi'),
+    )
+  }
+
+  const unthrottled = await compileOthers()
+  const throttled = await compileOthers({ rateLimit: 10, burstLimit: 20 })
+  expect(throttled.length).toBeGreaterThan(0)
+  expect(throttled).toEqual(unthrottled)
+  for (const resource of throttled) {
+    expect(JSON.stringify(resource)).not.toMatch(/Throttl/)
+  }
+})

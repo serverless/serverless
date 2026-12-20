@@ -40,10 +40,16 @@ export default {
       this.hasLogsConfigured ||
       this.hasTagsConfigured ||
       this.hasMetricsConfigured
-    const usesHttp = this.serverless.utils.isEventUsed(
-      this.state.service.functions,
-      'http',
-    )
+    // Routes contributed by native plugins (mcp) are not function events, but
+    // their REST API still belongs to the stack and needs reconciling.
+    const usesHttp =
+      this.serverless.utils.isEventUsed(this.state.service.functions, 'http') ||
+      Boolean(
+        resolveApiGatewayResource(
+          this.serverless.service.provider.compiledCloudFormationTemplate
+            ?.Resources,
+        ),
+      )
 
     if (!hasStageSettings && !usesHttp) return null
 
@@ -170,25 +176,17 @@ async function resolveAccountInfo() {
   })
 }
 
-function resolveApiGatewayResource(resources) {
-  const apiGatewayResources = _.pickBy(
-    resources,
-    (resource) => resource.Type === 'AWS::ApiGateway::RestApi',
-  )
-  const apiGatewayResourcesIds = Object.keys(apiGatewayResources)
-  if (apiGatewayResourcesIds.length !== 1) return null
-  const apiGatewayResourceId = apiGatewayResourcesIds[0]
-  if (
-    !Object.keys(resources).some((key) => {
-      const resource = resources[key]
-      if (resource.Type !== 'AWS::ApiGateway::Deployment') return false
-      if (!resource.Properties || !resource.Properties.RestApiId) return false
-      return resource.Properties.RestApiId.Ref === apiGatewayResourceId
-    })
-  ) {
-    return null
+// The REST API this service deploys is the one a Deployment references; other
+// REST APIs declared in `resources` are not deployed by the Framework.
+function resolveApiGatewayResource(resources = {}) {
+  const deployedApiIds = new Set()
+  for (const resource of Object.values(resources)) {
+    if (resource?.Type !== 'AWS::ApiGateway::Deployment') continue
+    const id = resource.Properties?.RestApiId?.Ref
+    if (resources[id]?.Type === 'AWS::ApiGateway::RestApi')
+      deployedApiIds.add(id)
   }
-  return apiGatewayResourceId
+  return deployedApiIds.size === 1 ? [...deployedApiIds][0] : null
 }
 
 async function resolveRestApiId() {

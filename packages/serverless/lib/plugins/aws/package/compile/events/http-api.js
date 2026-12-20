@@ -49,6 +49,16 @@ const defaultCors = {
 
 const toSet = (item) => new Set(Array.isArray(item) ? item : [item])
 
+// Custom stage RouteSettings in `resources.Resources` are deep merged into the
+// compiled stage, so entries for other routes leave a route's throttle intact.
+// Only a plain object (not an intrinsic) without the route itself merges safely.
+const isMergeableRouteSettings = (routeSettings, routeKey) =>
+  _.isPlainObject(routeSettings) &&
+  !Object.keys(routeSettings).some(
+    (key) => key === 'Ref' || key.startsWith('Fn::'),
+  ) &&
+  !Object.hasOwn(routeSettings, routeKey)
+
 class HttpApiEvents {
   constructor(serverless) {
     this.serverless = serverless
@@ -715,16 +725,21 @@ Object.defineProperties(
             }
             const stageId = this.provider.naming.getHttpApiStageLogicalId()
             const resources = this.serverless.service.resources
+            const customRouteSettings =
+              resources?.Resources?.[stageId]?.Properties ?? {}
+            // `extensions` replaces the whole property; `Resources` are deep
+            // merged, so only a non-mergeable value or the same route conflicts.
             // Check for the key: an explicit null still replaces managed settings.
             if (
               Object.hasOwn(
                 resources?.extensions?.[stageId]?.Properties ?? {},
                 'RouteSettings',
               ) ||
-              Object.hasOwn(
-                resources?.Resources?.[stageId]?.Properties ?? {},
-                'RouteSettings',
-              )
+              (Object.hasOwn(customRouteSettings, 'RouteSettings') &&
+                !isMergeableRouteSettings(
+                  customRouteSettings.RouteSettings,
+                  routeKey,
+                ))
             ) {
               throw new ServerlessError(
                 `Cannot configure httpApi throttle for function "${functionName}" route "${routeKey}": custom ${stageId} RouteSettings would override managed settings.`,

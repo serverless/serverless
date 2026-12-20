@@ -30,7 +30,7 @@ const { default: AwsProvider } =
   await import('../../../../../../../../../lib/plugins/aws/provider.js')
 const { default: AwsCompileApigEvents } =
   await import('../../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/index.js')
-const { getDesiredRestThrottles } =
+const { getDesiredRestThrottles, planRestThrottleOperations } =
   await import('../../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/lib/rest-route-throttles.js')
 
 describe('AwsCompileApigEvents', () => {
@@ -148,7 +148,7 @@ describe('AwsCompileApigEvents', () => {
     ).toEqual(baseline)
   })
 
-  it('ROUTE-03 and ROUTE-06: keeps REST method settings independent', async () => {
+  it('ROUTE-03, ROUTE-06 and ROUTE-07: keeps REST method settings independent', async () => {
     serverless.service.functions = {
       orders: {
         handler: 'handler.orders',
@@ -220,6 +220,138 @@ describe('AwsCompileApigEvents', () => {
         resourcePath: '/files/{proxy+}',
         rateLimit: 7,
         burstLimit: 8,
+      },
+    ])
+    // Only the configured routes get a method setting; nothing stage-wide.
+    const paths = planRestThrottleOperations({
+      stage: { stageName: 'dev' },
+      desired: getDesiredRestThrottles(serverless.service.functions),
+    })
+      .map(({ path }) => path)
+      .filter((path) => !path.startsWith('/variables/'))
+    expect(
+      new Set(paths.map((path) => path.split('/').slice(1, 3).join('/'))),
+    ).toEqual(
+      new Set([
+        '~1/GET',
+        '~1orders~1{id}/GET',
+        '~1orders~1{id}/POST',
+        '~1files~1{proxy+}/GET',
+      ]),
+    )
+  })
+
+  it('ROUTE-04: normalizes REST path and method spellings to one method setting', async () => {
+    const plan = async (path, method) => {
+      serverless.service.functions = {
+        orders: {
+          handler: 'handler.orders',
+          events: [
+            {
+              http: {
+                method,
+                path,
+                throttle: { rateLimit: 10, burstLimit: 20 },
+              },
+            },
+          ],
+        },
+      }
+      serverless.service.provider.compiledCloudFormationTemplate = {
+        Resources: {},
+        Outputs: {},
+      }
+      await new AwsCompileApigEvents(serverless, options).hooks[
+        'package:compileEvents'
+      ]()
+      return planRestThrottleOperations({
+        stage: { stageName: 'dev' },
+        desired: getDesiredRestThrottles(serverless.service.functions),
+      })
+    }
+
+    const operations = await plan('orders', 'post')
+    expect(operations).toEqual(
+      expect.arrayContaining([
+        {
+          op: 'replace',
+          path: '/~1orders/POST/throttling/rateLimit',
+          value: '10',
+        },
+        {
+          op: 'replace',
+          path: '/~1orders/POST/throttling/burstLimit',
+          value: '20',
+        },
+      ]),
+    )
+    expect(await plan('/orders/', 'POST')).toEqual(operations)
+  })
+
+  it('LIFE-10: keeps the usage plan throttle beside a private route throttle', async () => {
+    const compile = async (throttle) => {
+      serverless.service.provider.apiGateway = {
+        apiKeys: ['orders-key'],
+        usagePlan: { throttle: { rateLimit: 50, burstLimit: 100 } },
+      }
+      serverless.service.functions = {
+        orders: {
+          handler: 'handler.orders',
+          events: [
+            {
+              http: {
+                method: 'post',
+                path: 'orders',
+                private: true,
+                ...(throttle && { throttle }),
+              },
+            },
+          ],
+        },
+      }
+      serverless.service.provider.compiledCloudFormationTemplate = {
+        Resources: {},
+        Outputs: {},
+      }
+      await new AwsCompileApigEvents(serverless, options).hooks[
+        'package:compileEvents'
+      ]()
+      return Object.values(
+        serverless.service.provider.compiledCloudFormationTemplate.Resources,
+      ).filter((resource) =>
+        [
+          'AWS::ApiGateway::UsagePlan',
+          'AWS::ApiGateway::ApiKey',
+          'AWS::ApiGateway::UsagePlanKey',
+          'AWS::ApiGateway::Method',
+        ].includes(resource.Type),
+      )
+    }
+
+    const baseline = await compile()
+    expect(baseline).toContainEqual(
+      expect.objectContaining({
+        Type: 'AWS::ApiGateway::UsagePlan',
+        Properties: expect.objectContaining({
+          Throttle: { RateLimit: 50, BurstLimit: 100 },
+        }),
+      }),
+    )
+    expect(baseline).toContainEqual(
+      expect.objectContaining({
+        Type: 'AWS::ApiGateway::Method',
+        Properties: expect.objectContaining({ ApiKeyRequired: true }),
+      }),
+    )
+    expect(await compile({ rateLimit: 10, burstLimit: 20 })).toEqual(baseline)
+    expect([
+      ...getDesiredRestThrottles(serverless.service.functions).values(),
+    ]).toEqual([
+      {
+        method: 'POST',
+        resourcePath: '/orders',
+        rateLimit: 10,
+        burstLimit: 20,
       },
     ])
   })
@@ -420,7 +552,7 @@ describe('AwsCompileApigEvents', () => {
   })
 
   it.each(['any', '*'])(
-    'CFG-19: rejects an unverified REST catch-all %s',
+    'CFG-19 and CATCH-03: rejects an unverified REST catch-all %s',
     async (method) => {
       serverless.service.functions = {
         orders: {

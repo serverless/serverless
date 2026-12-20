@@ -866,8 +866,8 @@ functions:
 Both `rateLimit` (requests per second, which can be fractional) and
 `burstLimit` (an integer token-bucket capacity) are required and must be
 zero or more. A limit of `0` is passed to API Gateway unchanged, so it throttles
-requests to the route rather than disabling the throttle. The setting is shared by callers of the route and does not
-require an API key. API Gateway applies throttles on a best-effort basis, not as
+requests to the route rather than disabling the throttle. The setting is shared by all callers of the route rather than applied per
+client, and does not require an API key. API Gateway applies throttles on a best-effort basis, not as
 a guaranteed ceiling; clients may receive HTTP 429 responses.
 
 This setting is separate from the API-key usage plan throttle described below.
@@ -878,8 +878,10 @@ to apply changes; `deploy function` does not update the API stage.
 The Framework applies the setting to the stage after the CloudFormation
 deployment and records the routes it manages in the stage variable
 `slsManagedRouteThrottles`; do not edit or remove it. A throttled route gets
-its own method setting that carries the stage-wide logging, metrics, and
-caching values. Removing a route's `throttle` removes that method setting. If
+its own method setting that carries the stage-wide logging and metrics values,
+and for `GET` routes the stage-wide caching values; like the stage-wide cache
+setting, it never enables caching for other methods. Removing a route's
+`throttle` removes that method setting. If
 a route already has a method setting that the Framework did not create, the
 deployment fails instead of changing it.
 
