@@ -842,6 +842,78 @@ functions:
           async: true # default: false
 ```
 
+## Per-route throttling
+
+This option is under development; stage lifecycle behavior has not yet been
+verified against live AWS.
+
+Set `throttle` on an `http` event to configure a target for that method on the
+REST API stage:
+
+```yaml
+functions:
+  createOrder:
+    handler: handler.createOrder
+    events:
+      - http:
+          path: orders
+          method: post
+          throttle:
+            rateLimit: 10.5
+            burstLimit: 20
+```
+
+Both `rateLimit` (requests per second, which can be fractional) and
+`burstLimit` (an integer token-bucket capacity) are required and must be
+zero or more. A limit of `0` is passed to API Gateway unchanged, so it throttles
+requests to the route rather than disabling the throttle. The setting is shared by all callers of the route rather than applied per
+client, and does not require an API key. API Gateway applies throttles on a best-effort basis, not as
+a guaranteed ceiling; clients may receive HTTP 429 responses.
+
+This setting is separate from the API-key usage plan throttle described below.
+It is not supported on an externally managed REST API
+(`provider.apiGateway.restApiId`) or on an `ANY` method. Deploy the service
+to apply changes; `deploy function` does not update the API stage.
+
+CloudFormation applies the setting during the stack update, through a
+Framework custom resource (`CustomApiGatewayRouteThrottles`, backed by a Lambda
+function the stack creates). It records the routes it manages in the stage
+variable `slsManagedRouteThrottles`, in the same request as their settings; do
+not edit or remove it. A throttled route gets its own method setting that
+carries the stage-wide logging and metrics values, and for `GET` routes the
+stage-wide caching values; like the stage-wide cache setting, it never enables
+caching for other methods. Removing a route's `throttle` removes that method
+setting.
+
+Because the setting is part of the stack update:
+
+- Deployments of the same stage cannot interleave: CloudFormation runs one
+  stack update at a time.
+- If the update fails, CloudFormation rolls the throttles back with the rest
+  of the stack, and `serverless rollback` restores the throttles of the
+  deployment it rolls back to.
+- If a route already has a method setting that the Framework did not create,
+  the custom resource fails and the whole deployment rolls back; remove that
+  setting or the `throttle` and deploy again.
+
+When you remove the last `throttle`, the custom resource stays in the stack for
+that deployment with no throttles, so the removal also rolls back on failure;
+the next deployment removes it. To check for it, `serverless deploy` reads the
+deployed template, as it already does for the deployment bucket.
+
+API Gateway limits a stage variable value to 512 characters, which bounds how
+many routes can be throttled: the recorded list of route IDs such as
+`POST /orders`, as a JSON array encoded in base64url, must fit. That leaves
+about 384 characters for the JSON array, so roughly 25 routes of 12-character
+IDs. Packaging fails with `API_GATEWAY_THROTTLE_OWNERSHIP_TOO_LARGE` when the
+list does not fit.
+
+The custom resource's Lambda function needs `apigateway:GET` and
+`apigateway:PATCH` on API Gateway stages. The Framework grants them with an IAM
+policy (`CustomApiGatewayRouteThrottlesPolicy`) on the role it creates for its
+custom resources; with `provider.iam.deploymentRole` set, the function runs
+with that role, which then needs them.
+
 ## Setting API keys for your REST API
 
 To require an API key on an endpoint, set the `http` event's `private` to `true` and list the keys under `provider.apiGateway.apiKeys`. Clients send a key's value in the `x-api-key` header. The Framework creates the keys, a usage plan for the stage and the links between them:

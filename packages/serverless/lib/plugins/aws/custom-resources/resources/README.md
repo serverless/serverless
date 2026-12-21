@@ -36,6 +36,13 @@ What each custom resource does and why it’s needed
 - Activated by: `provider.logs.restApi: true` in service config (used during stage compilation for REST API).
 - Code: `api-gateway-cloud-watch-role/handler.js`.
 
+5. Custom::ApiGatewayRouteThrottles (REST API per-route throttles)
+
+- What it does: Applies the `throttle` of each `http` event as a method setting on the stack-owned REST API stage, carrying the stage-wide logging, metrics and (for `GET`) caching values, and removes the settings of routes it no longer lists. It records the routes it manages in the stage variable `slsManagedRouteThrottles`, written in the same `UpdateStage` request as their settings, so the record always reflects what was applied: a failed request changes neither, and a rollback or delete only touches recorded routes. A route with a setting the Framework did not create fails the update. Deleting the resource after its last throttle was removed makes no AWS call.
+- Why needed: The REST stage is created by the `AWS::ApiGateway::Deployment`, and CloudFormation rejects `StageDescription.MethodSettings` once that stage exists. The custom resource keeps the throttles in the stack update, so CloudFormation serializes, rolls back and removes them with the rest of the stack.
+- Activated by: Function event `http: { ..., throttle: { rateLimit, burstLimit } }`. After the last throttle is removed, it stays for one more deployment with an empty `Throttles` list.
+- Code: `api-gateway-route-throttles/handler.js`, `api-gateway-route-throttles/lib/plan.js`.
+
 Notes
 
 - All handlers send a success/failure response to the CloudFormation `ResponseURL` and log details to CloudWatch.

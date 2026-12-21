@@ -4,6 +4,9 @@ import memoizee from 'memoizee'
 import memoizeeMethods from 'memoizee/methods.js'
 import ServerlessError from '../../../../../serverless-error.js'
 import resolveLambdaTarget from '../../../utils/resolve-lambda-target.js'
+import validateRouteThrottle, {
+  routeThrottleSchema,
+} from './lib/validate-route-throttle.js'
 import { log } from '@serverless/util'
 
 const allowedMethods = new Set([
@@ -45,6 +48,16 @@ const defaultCors = {
 }
 
 const toSet = (item) => new Set(Array.isArray(item) ? item : [item])
+
+// Custom stage RouteSettings in `resources.Resources` are deep merged into the
+// compiled stage, so entries for other routes leave a route's throttle intact.
+// Only a plain object (not an intrinsic) without the route itself merges safely.
+const isMergeableRouteSettings = (routeSettings, routeKey) =>
+  _.isPlainObject(routeSettings) &&
+  !Object.keys(routeSettings).some(
+    (key) => key === 'Ref' || key.startsWith('Fn::'),
+  ) &&
+  !Object.hasOwn(routeSettings, routeKey)
 
 class HttpApiEvents {
   constructor(serverless) {
@@ -143,6 +156,7 @@ events:
               type: 'string',
               regexp: /^(?:\*|\/\S*)$/.toString(),
             },
+            throttle: routeThrottleSchema,
           },
           required: ['path'],
           additionalProperties: false,
@@ -220,6 +234,19 @@ events:
       },
     }
 
+    const throttledRouteIds = []
+    for (const [routeKey, route] of this.config.routes) {
+      if (!route.throttle) continue
+      properties.RouteSettings ??= {}
+      properties.RouteSettings[routeKey] = {
+        ThrottlingRateLimit: route.throttle.rateLimit,
+        ThrottlingBurstLimit: route.throttle.burstLimit,
+      }
+      throttledRouteIds.push(
+        this.provider.naming.getHttpApiRouteLogicalId(routeKey),
+      )
+    }
+
     if (this.serverless.service.provider.tags) {
       properties.Tags = Object.assign({}, this.serverless.service.provider.tags)
     }
@@ -241,6 +268,13 @@ events:
         Format: this.config.accessLogFormat,
       }
       resource.DependsOn = this.provider.naming.getHttpApiLogGroupLogicalId()
+    }
+    // AWS rejects RouteSettings for a route key that does not exist yet.
+    if (throttledRouteIds.length) {
+      resource.DependsOn = [
+        ...(resource.DependsOn ? [resource.DependsOn] : []),
+        ...throttledRouteIds,
+      ]
     }
     this.cfTemplate.Outputs.HttpApiId = {
       Description: 'Id of the HTTP API',
@@ -440,6 +474,7 @@ Object.defineProperties(
   memoizeeMethods({
     resolveConfiguration: d(function () {
       const routes = new Map()
+      const routesByLogicalId = new Map()
       const providerConfig = this.serverless.service.provider
       const userConfig = providerConfig.httpApi || {}
       this.config = {
@@ -592,8 +627,9 @@ Object.defineProperties(
           let method
           let path
           let authorizer
+          let throttle
           if (_.isObject(event.httpApi)) {
-            ;({ method, path, authorizer } = event.httpApi)
+            ;({ method, path, authorizer, throttle } = event.httpApi)
           } else {
             const methodPath = String(event.httpApi)
             if (methodPath === '*') {
@@ -632,15 +668,86 @@ Object.defineProperties(
             event.resolvedMethod = method
             event.resolvedPath = path
             routeKey = `${method} ${path}`
-
-            if (routes.has(routeKey)) {
+          }
+          const previousRoute = routes.get(routeKey)
+          if (previousRoute) {
+            if (
+              previousRoute.throttle ||
+              Object.hasOwn(event.httpApi, 'throttle')
+            ) {
+              throw new ServerlessError(
+                `Functions "${previousRoute.targetData.functionName}" and "${functionName}" define the same httpApi route "${routeKey === '*' ? '$default' : routeKey}" with throttling.`,
+                'DUPLICATE_HTTP_API_ROUTE',
+              )
+            }
+            if (routeKey !== '*') {
               throw new ServerlessError(
                 `Duplicate route '${routeKey}' configuration in function ${functionName} for httpApi event in serverless.yml`,
                 'DUPLICATE_HTTP_API_ROUTE',
               )
             }
           }
+          const routeLogicalId =
+            this.provider.naming.getHttpApiRouteLogicalId(routeKey)
+          const previousLogicalRoute = routesByLogicalId.get(routeLogicalId)
+          if (
+            previousLogicalRoute &&
+            previousLogicalRoute.routeKey !== routeKey &&
+            (previousLogicalRoute.throttled ||
+              Object.hasOwn(event.httpApi, 'throttle'))
+          ) {
+            throw new ServerlessError(
+              `Functions "${previousLogicalRoute.functionName}" and "${functionName}" define httpApi routes "${previousLogicalRoute.routeKey}" and "${routeKey}" that share a CloudFormation logical ID and cannot be throttled safely.`,
+              'HTTP_API_THROTTLED_ROUTE_COLLISION',
+            )
+          }
+          if (!previousLogicalRoute) {
+            routesByLogicalId.set(routeLogicalId, {
+              routeKey,
+              functionName,
+              throttled: Object.hasOwn(event.httpApi, 'throttle'),
+            })
+          }
           const routeConfig = { targetData: routeTargetData }
+          if (Object.hasOwn(event.httpApi, 'throttle')) {
+            validateRouteThrottle(throttle, 'httpApi', functionName, routeKey)
+            if (userConfig.id) {
+              throw new ServerlessError(
+                `Cannot configure httpApi throttle for function "${functionName}" route "${routeKey}" on an external API: its stage must be configured by its owner.`,
+                'EXTERNAL_HTTP_API_THROTTLE',
+              )
+            }
+            if (routeKey === '*' || method === 'ANY') {
+              throw new ServerlessError(
+                `Cannot configure httpApi throttle for function "${functionName}" route "${routeKey}": throttling catch-all routes is unsupported.`,
+                'HTTP_API_CATCH_ALL_THROTTLE_UNSUPPORTED',
+              )
+            }
+            const stageId = this.provider.naming.getHttpApiStageLogicalId()
+            const resources = this.serverless.service.resources
+            const customRouteSettings =
+              resources?.Resources?.[stageId]?.Properties ?? {}
+            // `extensions` replaces the whole property; `Resources` are deep
+            // merged, so only a non-mergeable value or the same route conflicts.
+            // Check for the key: an explicit null still replaces managed settings.
+            if (
+              Object.hasOwn(
+                resources?.extensions?.[stageId]?.Properties ?? {},
+                'RouteSettings',
+              ) ||
+              (Object.hasOwn(customRouteSettings, 'RouteSettings') &&
+                !isMergeableRouteSettings(
+                  customRouteSettings.RouteSettings,
+                  routeKey,
+                ))
+            ) {
+              throw new ServerlessError(
+                `Cannot configure httpApi throttle for function "${functionName}" route "${routeKey}": custom ${stageId} RouteSettings would override managed settings.`,
+                'HTTP_API_THROTTLE_STAGE_CONFLICT',
+              )
+            }
+            routeConfig.throttle = throttle
+          }
           if (authorizer) {
             const { name, scopes, id, type } = (() => {
               if (_.isObject(authorizer)) return authorizer

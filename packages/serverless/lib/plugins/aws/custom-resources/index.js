@@ -64,6 +64,12 @@ async function addCustomResourceToService(
     Handler = 'api-gateway-cloud-watch-role/handler.handler'
     customResourceFunctionLogicalId =
       awsProvider.naming.getCustomResourceApiGatewayAccountCloudWatchRoleHandlerFunctionLogicalId()
+  } else if (resourceName === 'apiGatewayRouteThrottles') {
+    functionName =
+      awsProvider.naming.getCustomResourceApiGatewayRouteThrottlesHandlerFunctionName()
+    Handler = 'api-gateway-route-throttles/handler.handler'
+    customResourceFunctionLogicalId =
+      awsProvider.naming.getCustomResourceApiGatewayRouteThrottlesHandlerFunctionLogicalId()
   } else {
     throw new ServerlessError(
       `No implementation found for Custom Resource "${resourceName}"`,

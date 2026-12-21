@@ -470,7 +470,7 @@ provider:
     deploymentRole: arn:aws:iam::123456789012:role/cfn-deployment-role
 ```
 
-The ARN is passed as the stack's role on deploy, rollback and remove. If the service uses Framework custom resources (for example for some S3, Cognito, EventBridge or API Gateway CloudWatch log settings), the custom resource Lambda function also runs with this role instead of a generated one. The role's trust policy must then allow both `cloudformation.amazonaws.com` and `lambda.amazonaws.com`, and the role needs the permissions those custom resources use. `provider.cfnRole` is the deprecated name of this setting.
+The ARN is passed as the stack's role on deploy, rollback and remove. If the service uses Framework custom resources (for example for some S3, Cognito, EventBridge or API Gateway CloudWatch log settings, or REST API route throttles), the custom resource Lambda function also runs with this role instead of a generated one. The role's trust policy must then allow both `cloudformation.amazonaws.com` and `lambda.amazonaws.com`, and the role needs the permissions those custom resources use. `provider.cfnRole` is the deprecated name of this setting.
 
 ## Related pages
 

@@ -917,6 +917,24 @@ export default {
     return 'CustomApiGatewayAccountCloudWatchRole'
   },
 
+  // API Gateway REST route throttles
+  getCustomResourceApiGatewayRouteThrottlesHandlerFunctionName() {
+    return 'custom-resource-apigw-route-throttles'
+  },
+  getCustomResourceApiGatewayRouteThrottlesHandlerFunctionLogicalId() {
+    return this.getLambdaLogicalId(
+      this.getNormalizedFunctionName(
+        this.getCustomResourceApiGatewayRouteThrottlesHandlerFunctionName(),
+      ),
+    )
+  },
+  getCustomResourceApiGatewayRouteThrottlesResourceLogicalId() {
+    return 'CustomApiGatewayRouteThrottles'
+  },
+  getCustomResourceApiGatewayRouteThrottlesPolicyLogicalId() {
+    return 'CustomApiGatewayRouteThrottlesPolicy'
+  },
+
   // CloudFront
   getCloudFrontDistributionLogicalId() {
     return 'CloudFrontDistribution'
