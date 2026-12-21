@@ -199,9 +199,18 @@ const resolvedVersions = (name) => {
 const minReleaseAgeOf = (directory) => {
   const file = path.posix.join(directory, '.npmrc')
   if (!trackedFiles.includes(file)) return undefined
-  return readTracked(file)
-    .match(/^min-release-age=(.*)$/m)?.[1]
-    .trim()
+  // Read it the way npm's ini parser does: the last assignment wins, spaces
+  // around '=' and surrounding quotes are dropped, and ';' or '#' starts a
+  // comment in an unquoted value.
+  let value
+  for (const line of readTracked(file).split(/\r?\n/)) {
+    const match = line.match(/^\s*min-release-age\s*=(.*)$/)
+    if (!match) continue
+    const raw = match[1].trim()
+    const quoted = raw.match(/^(["'])(.*)\1$/)
+    value = quoted ? quoted[2] : raw.replace(/\s*[;#].*$/, '')
+  }
+  return value
 }
 
 describe('Dependabot coverage', () => {
