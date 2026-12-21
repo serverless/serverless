@@ -210,11 +210,12 @@ const minReleaseAgeOf = (directory) => {
   const firstSection = lines.findIndex((line) => /^\s*\[/.test(line))
   const mentions = lines
     .map((line, index) => ({ line, index }))
-    // 'min-release' also catches escaped spellings of the key; the separate
-    // min-release-age-exclude setting is left alone.
+    // Any line with a \u escape counts too, since an escaped key could spell
+    // min-release-age; the separate min-release-age-exclude setting is left
+    // alone.
     .filter(
       ({ line }) =>
-        line.includes('min-release') &&
+        (line.includes('min-release') || line.includes('\\u')) &&
         !/^\s*min-release-age-exclude\b/.test(line),
     )
   if (mentions.length !== 1) return undefined
