@@ -146,6 +146,49 @@ describe('AwsCompileAlbEvents', () => {
       ])
     })
 
+    describe('#validateConditions()', () => {
+      it.each([
+        [{ path: ['/one', '/two'], method: ['GET', 'POST', 'PUT', 'DELETE'] }],
+        [
+          {
+            header: [
+              { name: 'x-one', values: ['a', 'b', 'c', 'd'] },
+              { name: 'x-two', values: ['e'] },
+            ],
+            query: { one: 'a' },
+          },
+        ],
+        [
+          {
+            query: { one: 'a', two: 'b', three: 'c' },
+            ip: ['10/8', '11/8', '12/8'],
+          },
+        ],
+      ])(
+        'rejects more than five combined condition values: %j',
+        (conditions) => {
+          expect(() =>
+            awsCompileAlbEvents.validateConditions(conditions, 'first'),
+          ).toThrow(
+            'Cannot setup "alb" event: combined conditions values length must not exceed 5',
+          )
+        },
+      )
+
+      it('accepts five values combined across condition types', () => {
+        expect(() =>
+          awsCompileAlbEvents.validateConditions(
+            {
+              path: ['/one', '/two'],
+              header: { name: 'x-one', values: ['a', 'b'] },
+              query: { one: 'a' },
+            },
+            'first',
+          ),
+        ).not.toThrow()
+      })
+    })
+
     it('should detect all alb authorizers declared in provider', () => {
       awsCompileAlbEvents.serverless.service.functions = {}
       awsCompileAlbEvents.serverless.service.provider.alb = {
