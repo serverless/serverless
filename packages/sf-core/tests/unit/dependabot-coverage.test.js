@@ -319,7 +319,7 @@ describe('dependencies shared across npm directories', () => {
 describe('release-age gate', () => {
   test('every npm directory with dependencies sets the root min-release-age', () => {
     const required = minReleaseAgeOf('.')
-    expect(required).toBeDefined()
+    expect(Number(required)).toBeGreaterThan(0)
     expect(
       manifestDirectories('npm').filter(
         (directory) => minReleaseAgeOf(directory) !== required,
