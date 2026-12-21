@@ -25,6 +25,7 @@ import {
 import {
   CloudFormationClient,
   DescribeStacksCommand,
+  GetTemplateCommand,
 } from '@aws-sdk/client-cloudformation'
 import { jest } from '@jest/globals'
 import { setGlobalRendererSettings } from '@serverless/util'
@@ -32,9 +33,7 @@ import { getTestStageName, runSfCore } from '../../utils/runSfCore.js'
 import { TEST_REGION } from '../../utils/testRegion.js'
 import { fetchWithRetry } from '../../utils/testUtils.js'
 
-const OWNERSHIP_VARIABLE = 'slsManagedRouteThrottles'
-const ownership = (routes) =>
-  Buffer.from(JSON.stringify(routes)).toString('base64url')
+const THROTTLES_RESOURCE = 'CustomApiGatewayRouteThrottles'
 
 const sourceFixtureDir = path.join(
   url.fileURLToPath(new URL('.', import.meta.url)),
@@ -145,6 +144,28 @@ describe('API Gateway route throttling', () => {
     )
   }
 
+  // The route throttles custom resource in the deployed template, if any.
+  const deployedThrottlesResource = async () => {
+    const { TemplateBody } = await cfnClient.send(
+      new GetTemplateCommand({
+        StackName: stackName,
+        TemplateStage: 'Original',
+      }),
+    )
+    return JSON.parse(TemplateBody).Resources[THROTTLES_RESOURCE]
+  }
+
+  // The timestamp `serverless rollback` takes for the last deployment.
+  const lastDeploymentTimestamp = async () => {
+    const state = JSON.parse(
+      await readFile(
+        path.join(fixtureDir, '.serverless', 'serverless-state.json'),
+        'utf8',
+      ),
+    )
+    return state.package.artifactDirectoryName.split('/').pop().split('-')[0]
+  }
+
   const assertThrottles = (
     snapshot,
     rest,
@@ -188,7 +209,7 @@ describe('API Gateway route throttling', () => {
     }
   })
 
-  test('ROUTE-12 to ROUTE-14, LIFE-01 to LIFE-06, LIFE-08, LIFE-14 to LIFE-16 and LIFE-19: both stage lifecycles', async () => {
+  test('ROUTE-12 to ROUTE-14, LIFE-01 to LIFE-06, LIFE-08, LIFE-14 to LIFE-16, LIFE-19 and LIFE-25: both stage lifecycles', async () => {
     const restEvent = config.functions.rest.events[0].http
     const httpEvent = config.functions.http.events[0].httpApi
     const restThrottle = restEvent.throttle
@@ -331,18 +352,26 @@ describe('API Gateway route throttling', () => {
         '/other',
       )
     })
-    // The last managed REST throttle goes: its setting and the ownership
-    // record are removed, and the stage-wide settings stay as they were.
+    // LIFE-19 and LIFE-25: the last REST throttle goes. The custom resource
+    // stays for this deployment with no throttles, so the removal rolls back
+    // on failure; the next deployment drops it.
     delete restOtherEvent.throttle
     delete httpOtherEvent.throttle
     await deploy()
     await waitForStages((snapshot) => {
       assertThrottles(snapshot, null, null, '/other')
-      expect(snapshot.rest.variables?.[OWNERSHIP_VARIABLE]).toBeUndefined()
+      expect(snapshot.rest.variables?.slsManagedRouteThrottles).toBeUndefined()
       expect(snapshot.rest.methodSettings?.['*/*']).toEqual(
         baseline.rest.methodSettings?.['*/*'],
       )
     })
+    expect((await deployedThrottlesResource()).Properties.Throttles).toEqual([])
+    // The identical next deployment drops the empty resource.
+    await deploy()
+    expect(await deployedThrottlesResource()).toBeUndefined()
+    await waitForStages((snapshot) =>
+      assertThrottles(snapshot, null, null, '/other'),
+    )
   })
 
   test('LIFE-09: preserves unrelated externally managed route settings', async () => {
@@ -489,15 +518,17 @@ describe('API Gateway route throttling', () => {
       if (resource.Type === 'AWS::ApiGateway::Deployment')
         expect(resource.Properties).not.toHaveProperty('StageDescription')
     }
-    // REST throttles are applied after deployment from the packaged state.
-    const state = JSON.parse(
-      await readFile(path.join(packageDir, 'serverless-state.json'), 'utf8'),
+    // REST throttles travel in the packaged template's custom resource.
+    expect(template.Resources[THROTTLES_RESOURCE].Properties.Throttles).toEqual(
+      [
+        {
+          Method: 'POST',
+          ResourcePath: '/packaged',
+          RateLimit: 12,
+          BurstLimit: 22,
+        },
+      ],
     )
-    expect(state.service.functions.rest.events).toContainEqual({
-      http: expect.objectContaining({
-        throttle: { rateLimit: 12, burstLimit: 22 },
-      }),
-    })
     await deploy(['deploy'], { package: packageDir })
     await waitForStages((snapshot) =>
       assertThrottles(
@@ -668,12 +699,13 @@ describe('API Gateway route throttling', () => {
   })
 
   test('LIFE-11, LIFE-17, LIFE-18 and LIFE-20: a same-name decoy API, then a failed update and its retry', async () => {
-    const restEvent = {
-      path: 'orders',
-      method: 'post',
-    }
+    const restEvent = { path: 'orders', method: 'post' }
+    const conflictEvent = { path: 'conflict', method: 'post' }
     config.functions = {
-      rest: { handler: 'handler.rest', events: [{ http: restEvent }] },
+      rest: {
+        handler: 'handler.rest',
+        events: [{ http: restEvent }, { http: conflictEvent }],
+      },
       http: {
         handler: 'handler.http',
         events: [{ httpApi: { path: '/orders', method: 'POST' } }],
@@ -735,13 +767,11 @@ describe('API Gateway route throttling', () => {
       const deployed = await waitForStages((snapshot) =>
         assertThrottles(snapshot, { rateLimit: 10, burstLimit: 20 }, null),
       )
-      expect(deployed.rest.variables[OWNERSHIP_VARIABLE]).toBe(
-        ownership(['POST /orders']),
-      )
       expect(await decoyStage()).toEqual(decoyBaseline)
 
-      // LIFE-11 and LIFE-18: an unreadable ownership record makes the update
-      // after CloudFormation fail; the stage keeps its previous throttle.
+      // LIFE-11 and LIFE-18: a route with a method setting made by hand
+      // cannot be throttled. The custom resource fails, and CloudFormation
+      // rolls the whole update back, the other route's new limits included.
       await restClient.send(
         new UpdateStageCommand({
           restApiId: outputs.RestApiId,
@@ -749,44 +779,51 @@ describe('API Gateway route throttling', () => {
           patchOperations: [
             {
               op: 'replace',
-              path: `/variables/${OWNERSHIP_VARIABLE}`,
-              value: 'corrupt',
+              path: '/~1conflict/POST/metrics/enabled',
+              value: 'true',
             },
           ],
         }),
       )
       restEvent.throttle = { rateLimit: 11, burstLimit: 21 }
+      conflictEvent.throttle = { rateLimit: 5, burstLimit: 6 }
       await writeFile(
         path.join(fixtureDir, 'serverless.yml'),
         yaml.dump(config),
       )
       await expect(run(['deploy'], {}, { expectError: true })).rejects.toThrow(
-        OWNERSHIP_VARIABLE,
+        THROTTLES_RESOURCE,
       )
+      const { Stacks } = await cfnClient.send(
+        new DescribeStacksCommand({ StackName: stackName }),
+      )
+      expect(Stacks[0].StackStatus).toBe('UPDATE_ROLLBACK_COMPLETE')
       const failed = await stages()
       assertThrottles(failed, { rateLimit: 10, burstLimit: 20 }, null)
-      expect(failed.rest.variables[OWNERSHIP_VARIABLE]).toBe('corrupt')
+      expect(restSetting(failed.rest, '/conflict')).toEqual([
+        ['~1conflict/POST', expect.objectContaining({ metricsEnabled: true })],
+      ])
+      expect(
+        restSetting(failed.rest, '/conflict')[0][1].throttlingRateLimit,
+      ).not.toBe(5)
 
-      // Restoring the record and repeating the identical deployment converges
-      // without changing unrelated settings.
+      // Removing the conflicting setting and repeating the identical
+      // deployment converges without changing unrelated settings.
       await restClient.send(
         new UpdateStageCommand({
           restApiId: outputs.RestApiId,
           stageName: restStageName,
-          patchOperations: [
-            {
-              op: 'replace',
-              path: `/variables/${OWNERSHIP_VARIABLE}`,
-              value: ownership(['POST /orders']),
-            },
-          ],
+          patchOperations: [{ op: 'remove', path: '/~1conflict/POST' }],
         }),
       )
       await deploy()
       await waitForStages((snapshot) => {
         assertThrottles(snapshot, { rateLimit: 11, burstLimit: 21 }, null)
-        expect(snapshot.rest.variables[OWNERSHIP_VARIABLE]).toBe(
-          ownership(['POST /orders']),
+        assertThrottles(
+          snapshot,
+          { rateLimit: 5, burstLimit: 6 },
+          null,
+          '/conflict',
         )
         expect(snapshot.rest.methodSettings['*/*']).toEqual(
           deployed.rest.methodSettings['*/*'],
@@ -796,5 +833,45 @@ describe('API Gateway route throttling', () => {
     } finally {
       await restClient.send(new DeleteRestApiCommand({ restApiId: decoy.id }))
     }
+  })
+
+  test('LIFE-24: serverless rollback restores the previous REST throttles', async () => {
+    const restEvent = { path: 'orders', method: 'post' }
+    config.functions = {
+      rest: { handler: 'handler.rest', events: [{ http: restEvent }] },
+      http: {
+        handler: 'handler.http',
+        events: [{ httpApi: { path: '/orders', method: 'POST' } }],
+      },
+    }
+    await deploy()
+    const unthrottled = await lastDeploymentTimestamp()
+
+    restEvent.throttle = { rateLimit: 2, burstLimit: 3 }
+    await deploy()
+    await waitForStages((snapshot) =>
+      assertThrottles(snapshot, { rateLimit: 2, burstLimit: 3 }, null),
+    )
+    const first = await lastDeploymentTimestamp()
+
+    restEvent.throttle = { rateLimit: 4, burstLimit: 5 }
+    await deploy()
+    await waitForStages((snapshot) =>
+      assertThrottles(snapshot, { rateLimit: 4, burstLimit: 5 }, null),
+    )
+
+    await run(['rollback'], { timestamp: first })
+    await waitForStages((snapshot) =>
+      assertThrottles(snapshot, { rateLimit: 2, burstLimit: 3 }, null),
+    )
+
+    // Back to a template without the custom resource: CloudFormation deletes
+    // it, which removes the throttles while it still has its permission.
+    await run(['rollback'], { timestamp: unthrottled })
+    expect(await deployedThrottlesResource()).toBeUndefined()
+    await waitForStages((snapshot) => {
+      assertThrottles(snapshot, null, null)
+      expect(snapshot.rest.variables?.slsManagedRouteThrottles).toBeUndefined()
+    })
   })
 })

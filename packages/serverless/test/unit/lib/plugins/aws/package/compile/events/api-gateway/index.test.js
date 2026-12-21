@@ -5,6 +5,7 @@ jest.unstable_mockModule('@serverless/util', () => ({
   getOrCreateGlobalDeploymentBucket: jest.fn(),
   log: {
     debug: jest.fn(),
+    warning: jest.fn(),
     get: jest.fn(() => ({ debug: jest.fn(), warning: jest.fn() })),
   },
   progress: { get: jest.fn() },
@@ -24,21 +25,42 @@ jest.unstable_mockModule('@serverless/util', () => ({
   write: jest.fn(),
 }))
 
+const addCustomResourceToService = jest.fn(async () => {})
+jest.unstable_mockModule(
+  '../../../../../../../../../lib/plugins/aws/custom-resources/index.js',
+  () => ({ addCustomResourceToService }),
+)
+
+const { log } = await import('@serverless/util')
 const { default: Serverless } =
   await import('../../../../../../../../../lib/serverless.js')
 const { default: AwsProvider } =
   await import('../../../../../../../../../lib/plugins/aws/provider.js')
 const { default: AwsCompileApigEvents } =
   await import('../../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/index.js')
-const { getDesiredRestThrottles, planRestThrottleOperations } =
-  await import('../../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/lib/rest-route-throttles.js')
+
+const THROTTLES_RESOURCE = 'CustomApiGatewayRouteThrottles'
 
 describe('AwsCompileApigEvents', () => {
   let serverless
   let awsCompileApigEvents
   let options
 
+  // The REST throttles as packaged: the custom resource's Throttles property.
+  const packagedThrottles = () =>
+    (
+      serverless.service.provider.compiledCloudFormationTemplate.Resources[
+        THROTTLES_RESOURCE
+      ]?.Properties.Throttles ?? []
+    ).map((throttle) => ({
+      method: throttle.Method,
+      resourcePath: throttle.ResourcePath,
+      rateLimit: throttle.RateLimit,
+      burstLimit: throttle.BurstLimit,
+    }))
+
   beforeEach(() => {
+    addCustomResourceToService.mockClear()
     serverless = new Serverless({ commands: [], options: {} })
     serverless.credentialProviders = {
       aws: { getCredentials: jest.fn() },
@@ -86,9 +108,7 @@ describe('AwsCompileApigEvents', () => {
       (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
     )
     expect(deployment.Properties).not.toHaveProperty('StageDescription')
-    expect([
-      ...getDesiredRestThrottles(serverless.service.functions).values(),
-    ]).toEqual([
+    expect(packagedThrottles()).toEqual([
       {
         method: 'POST',
         resourcePath: '/orders',
@@ -194,9 +214,7 @@ describe('AwsCompileApigEvents', () => {
       (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
     )
     expect(deployment.Properties).not.toHaveProperty('StageDescription')
-    expect([
-      ...getDesiredRestThrottles(serverless.service.functions).values(),
-    ]).toEqual([
+    expect(packagedThrottles()).toEqual([
       {
         method: 'GET',
         resourcePath: '/',
@@ -222,27 +240,16 @@ describe('AwsCompileApigEvents', () => {
         burstLimit: 8,
       },
     ])
-    // Only the configured routes get a method setting; nothing stage-wide.
-    const paths = planRestThrottleOperations({
-      stage: { stageName: 'dev' },
-      desired: getDesiredRestThrottles(serverless.service.functions),
-    })
-      .map(({ path }) => path)
-      .filter((path) => !path.startsWith('/variables/'))
+    // Only the configured routes are throttled; nothing stage-wide.
     expect(
-      new Set(paths.map((path) => path.split('/').slice(1, 3).join('/'))),
-    ).toEqual(
-      new Set([
-        '~1/GET',
-        '~1orders~1{id}/GET',
-        '~1orders~1{id}/POST',
-        '~1files~1{proxy+}/GET',
-      ]),
-    )
+      Object.values(resources).some((resource) =>
+        JSON.stringify(resource).includes('MethodSettings'),
+      ),
+    ).toBe(false)
   })
 
-  it('ROUTE-04: normalizes REST path and method spellings to one method setting', async () => {
-    const plan = async (path, method) => {
+  it('ROUTE-04: normalizes REST path and method spellings to one route', async () => {
+    const compile = async (path, method) => {
       serverless.service.functions = {
         orders: {
           handler: 'handler.orders',
@@ -264,28 +271,19 @@ describe('AwsCompileApigEvents', () => {
       await new AwsCompileApigEvents(serverless, options).hooks[
         'package:compileEvents'
       ]()
-      return planRestThrottleOperations({
-        stage: { stageName: 'dev' },
-        desired: getDesiredRestThrottles(serverless.service.functions),
-      })
+      return packagedThrottles()
     }
 
-    const operations = await plan('orders', 'post')
-    expect(operations).toEqual(
-      expect.arrayContaining([
-        {
-          op: 'replace',
-          path: '/~1orders/POST/throttling/rateLimit',
-          value: '10',
-        },
-        {
-          op: 'replace',
-          path: '/~1orders/POST/throttling/burstLimit',
-          value: '20',
-        },
-      ]),
-    )
-    expect(await plan('/orders/', 'POST')).toEqual(operations)
+    const expected = [
+      {
+        method: 'POST',
+        resourcePath: '/orders',
+        rateLimit: 10,
+        burstLimit: 20,
+      },
+    ]
+    expect(await compile('orders', 'post')).toEqual(expected)
+    expect(await compile('/orders/', 'POST')).toEqual(expected)
   })
 
   it('LIFE-10: keeps the usage plan throttle beside a private route throttle', async () => {
@@ -344,9 +342,7 @@ describe('AwsCompileApigEvents', () => {
       }),
     )
     expect(await compile({ rateLimit: 10, burstLimit: 20 })).toEqual(baseline)
-    expect([
-      ...getDesiredRestThrottles(serverless.service.functions).values(),
-    ]).toEqual([
+    expect(packagedThrottles()).toEqual([
       {
         method: 'POST',
         resourcePath: '/orders',
@@ -380,9 +376,7 @@ describe('AwsCompileApigEvents', () => {
       (resource) => resource.Type === 'AWS::ApiGateway::Deployment',
     )
     expect(deployment.Properties).not.toHaveProperty('StageDescription')
-    expect([
-      ...getDesiredRestThrottles(serverless.service.functions).values(),
-    ]).toEqual([
+    expect(packagedThrottles()).toEqual([
       {
         method: 'GET',
         resourcePath: '/orders',
@@ -419,9 +413,7 @@ describe('AwsCompileApigEvents', () => {
       serverless.service.provider.compiledCloudFormationTemplate.Resources,
     ).find((resource) => resource.Type === 'AWS::ApiGateway::Deployment')
     expect(deployment.Properties).not.toHaveProperty('StageDescription')
-    expect([
-      ...getDesiredRestThrottles(serverless.service.functions).values(),
-    ]).toEqual([
+    expect(packagedThrottles()).toEqual([
       {
         method: 'OPTIONS',
         resourcePath: '/orders',
@@ -779,6 +771,252 @@ describe('AwsCompileApigEvents', () => {
       awsCompileApigEvents.hooks['package:compileEvents'](),
     ).rejects.toMatchObject({
       code: 'API_GATEWAY_THROTTLE_OWNERSHIP_TOO_LARGE',
+    })
+  })
+
+  it('ROUTE-01, LIFE-16 and LIFE-26: applies REST throttles with a custom resource in the stack update', async () => {
+    // The real helper adds the shared custom resources role.
+    addCustomResourceToService.mockImplementationOnce(async (provider) => {
+      provider.serverless.service.provider.compiledCloudFormationTemplate.Resources.IamRoleCustomResourcesLambdaExecution =
+        { Type: 'AWS::IAM::Role' }
+    })
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'post',
+              path: 'orders',
+              throttle: { rateLimit: 10.5, burstLimit: 20 },
+            },
+          },
+        ],
+      },
+    }
+
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+
+    const { Resources } =
+      serverless.service.provider.compiledCloudFormationTemplate
+    const deploymentId = Object.keys(Resources).find(
+      (id) => Resources[id].Type === 'AWS::ApiGateway::Deployment',
+    )
+    expect(Resources[THROTTLES_RESOURCE]).toEqual({
+      Type: 'Custom::ApiGatewayRouteThrottles',
+      Version: '1.0',
+      DependsOn: [deploymentId, 'CustomApiGatewayRouteThrottlesPolicy'],
+      Properties: {
+        ServiceToken: {
+          'Fn::GetAtt': [
+            'CustomDashresourceDashapigwDashrouteDashthrottlesLambdaFunction',
+            'Arn',
+          ],
+        },
+        RestApiId: { Ref: 'ApiGatewayRestApi' },
+        StageName: 'dev',
+        Throttles: [
+          {
+            Method: 'POST',
+            ResourcePath: '/orders',
+            RateLimit: 10.5,
+            BurstLimit: 20,
+          },
+        ],
+      },
+    })
+    expect(addCustomResourceToService).toHaveBeenCalledWith(
+      expect.anything(),
+      'apiGatewayRouteThrottles',
+      [],
+    )
+    // Its own policy, so dropping the resource deletes it before the policy.
+    expect(Resources.CustomApiGatewayRouteThrottlesPolicy).toMatchObject({
+      Type: 'AWS::IAM::Policy',
+      Properties: {
+        Roles: [{ Ref: 'IamRoleCustomResourcesLambdaExecution' }],
+        PolicyDocument: {
+          Statement: [
+            {
+              Effect: 'Allow',
+              Action: ['apigateway:GET', 'apigateway:PATCH'],
+              Resource: {
+                'Fn::Sub':
+                  'arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/*/stages/*',
+              },
+            },
+          ],
+        },
+      },
+    })
+  })
+
+  it('ROUTE-01: adds no policy when the custom resources use the deployment role', async () => {
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'post',
+              path: 'orders',
+              throttle: { rateLimit: 1, burstLimit: 2 },
+            },
+          },
+        ],
+      },
+    }
+
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+
+    expect(
+      serverless.service.provider.compiledCloudFormationTemplate.Resources,
+    ).not.toHaveProperty('CustomApiGatewayRouteThrottlesPolicy')
+  })
+
+  it('LIFE-08: passes the configured stage-wide settings to the custom resource', async () => {
+    serverless.service.provider.apiGateway = { metrics: true }
+    serverless.service.provider.logs = {
+      restApi: { level: 'ERROR', fullExecutionData: false },
+    }
+    serverless.service.functions = {
+      orders: {
+        handler: 'handler.orders',
+        events: [
+          {
+            http: {
+              method: 'post',
+              path: 'orders',
+              throttle: { rateLimit: 1, burstLimit: 2 },
+            },
+          },
+        ],
+      },
+    }
+
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+
+    const resource =
+      serverless.service.provider.compiledCloudFormationTemplate.Resources[
+        THROTTLES_RESOURCE
+      ]
+    expect(resource.Properties.StageSettings).toEqual({
+      MetricsEnabled: true,
+      LoggingLevel: 'ERROR',
+      DataTraceEnabled: false,
+    })
+    // Route logging waits for the account's CloudWatch role.
+    expect(resource.DependsOn).toContain(
+      'CustomApiGatewayAccountCloudWatchRole',
+    )
+  })
+
+  it('LIFE-13 and ROUTE-15: adds no custom resource without REST throttles', async () => {
+    serverless.service.functions = {
+      orders: { handler: 'handler.orders', events: [{ http: 'GET /orders' }] },
+    }
+
+    await awsCompileApigEvents.hooks['package:compileEvents']()
+
+    expect(
+      serverless.service.provider.compiledCloudFormationTemplate.Resources,
+    ).not.toHaveProperty(THROTTLES_RESOURCE)
+    expect(addCustomResourceToService).not.toHaveBeenCalled()
+  })
+
+  describe('LIFE-25: removing the last REST throttle', () => {
+    const retain = () =>
+      awsCompileApigEvents.hooks['before:aws:deploy:deploy:checkForChanges']()
+    const deployedTemplate = (throttles) => ({
+      TemplateBody: JSON.stringify({
+        Resources: {
+          [THROTTLES_RESOURCE]: {
+            Type: 'Custom::ApiGatewayRouteThrottles',
+            Properties: { Throttles: throttles },
+          },
+        },
+      }),
+    })
+    let request
+
+    beforeEach(async () => {
+      serverless.service.functions = {
+        orders: {
+          handler: 'handler.orders',
+          events: [{ http: 'POST /orders' }],
+        },
+      }
+      await awsCompileApigEvents.hooks['package:compileEvents']()
+      request = jest.spyOn(awsCompileApigEvents.provider, 'request')
+    })
+
+    it('keeps the resource with no throttles while the deployed one has some', async () => {
+      request.mockResolvedValue(
+        deployedTemplate([
+          {
+            Method: 'POST',
+            ResourcePath: '/orders',
+            RateLimit: '1',
+            BurstLimit: '2',
+          },
+        ]),
+      )
+
+      await retain()
+
+      expect(request).toHaveBeenCalledWith('CloudFormation', 'getTemplate', {
+        StackName: 'first-service-dev',
+        TemplateStage: 'Original',
+      })
+      expect(packagedThrottles()).toEqual([])
+      expect(
+        serverless.service.provider.compiledCloudFormationTemplate.Resources,
+      ).toHaveProperty(THROTTLES_RESOURCE)
+    })
+
+    it('drops the resource once the deployed one has no throttles', async () => {
+      request.mockResolvedValue(deployedTemplate([]))
+
+      await retain()
+
+      expect(
+        serverless.service.provider.compiledCloudFormationTemplate.Resources,
+      ).not.toHaveProperty(THROTTLES_RESOURCE)
+    })
+
+    it('adds nothing for a stack that does not exist yet', async () => {
+      request.mockRejectedValue(
+        new Error('Stack with id first-service-dev does not exist'),
+      )
+
+      await retain()
+
+      expect(
+        serverless.service.provider.compiledCloudFormationTemplate.Resources,
+      ).not.toHaveProperty(THROTTLES_RESOURCE)
+    })
+
+    it('warns and adds nothing when the deployed template cannot be read', async () => {
+      request.mockRejectedValue(new Error('AccessDenied'))
+
+      await expect(retain()).resolves.toBeUndefined()
+      expect(log.warning).toHaveBeenCalledWith(
+        expect.stringContaining('AccessDenied'),
+      )
+
+      expect(
+        serverless.service.provider.compiledCloudFormationTemplate.Resources,
+      ).not.toHaveProperty(THROTTLES_RESOURCE)
+    })
+
+    it('makes no request while REST throttles are configured', async () => {
+      serverless.service.provider.compiledCloudFormationTemplate.Resources[
+        THROTTLES_RESOURCE
+      ] = { Type: 'Custom::ApiGatewayRouteThrottles', Properties: {} }
+
+      await retain()
+
+      expect(request).not.toHaveBeenCalled()
     })
   })
 

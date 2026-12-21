@@ -1,36 +1,13 @@
+import jsyaml from 'js-yaml'
+import { log } from '@serverless/util'
 import ServerlessError from '../../../../../../../serverless-error.js'
+import { addCustomResourceToService } from '../../../../../custom-resources/index.js'
 
-// Stage variable recording which method settings the Framework created for
-// route throttles. It is written in the same UpdateStage request as the
-// settings themselves, so ownership and settings cannot drift apart.
-export const OWNERSHIP_VARIABLE = 'slsManagedRouteThrottles'
-// API Gateway quota: "Length, in characters, of the value in a stage variable".
+const DEFAULT_LOG_LEVEL = 'INFO'
+// The custom resource records the routes it manages in this stage variable,
+// whose value API Gateway caps at 512 characters.
+const OWNERSHIP_VARIABLE = 'slsManagedRouteThrottles'
 const MAX_STAGE_VARIABLE_LENGTH = 512
-
-// Stage-wide (`*/*`) fields copied onto each managed method setting: a method
-// setting replaces the stage-wide values for that method, so without these the
-// route would silently lose stage logging or metrics.
-const INHERITED_FIELDS = [
-  ['metricsEnabled', 'metrics/enabled'],
-  ['loggingLevel', 'logging/loglevel'],
-  ['dataTraceEnabled', 'logging/dataTrace'],
-]
-
-// Stage-wide caching applies only to GET methods; an explicit method setting
-// would enable it for any method. So these are copied onto GET routes only.
-const INHERITED_CACHING_FIELDS = [
-  ['cachingEnabled', 'caching/enabled'],
-  ['cacheTtlInSeconds', 'caching/ttlInSeconds'],
-  ['cacheDataEncrypted', 'caching/dataEncrypted'],
-  [
-    'requireAuthorizationForCacheControl',
-    'caching/requireAuthorizationForCacheControl',
-  ],
-  [
-    'unauthorizedCacheControlHeaderStrategy',
-    'caching/unauthorizedCacheControlHeaderStrategy',
-  ],
-]
 
 const routeId = (method, resourcePath) =>
   `${method.toUpperCase()} ${resourcePath}`
@@ -63,146 +40,204 @@ export const getDesiredRestThrottles = (functions = {}) => {
 }
 
 /**
- * Maps a `GetStage` method-setting key, whose slashes may be plain or `~1`
- * encoded, to a route ID. Returns null for the stage-wide `*\/*` key.
+ * The stage-wide method settings the service configures, as the post-deploy
+ * stage update applies them to `*\/*`. A throttled route's own method setting
+ * carries them too; the custom resource reads any others from the stage.
  */
-export const methodSettingKeyToRouteId = (key) => {
-  const split = key.lastIndexOf('/')
-  if (split < 0) return null
-  const method = key.slice(split + 1)
-  const resource = key.slice(0, split).replaceAll('~1', '/')
-  if (resource === '*' || method === '*') return null
-  return routeId(method, `/${resource.replace(/^\/+/, '')}`)
-}
-
-const encodeMethodSettingKey = ({ method, resourcePath }) =>
-  `${resourcePath.replaceAll('/', '~1')}/${method}`
-
-const decodeOwnership = (value) => {
-  if (!value) return new Set()
-  try {
-    const routes = JSON.parse(Buffer.from(value, 'base64url').toString())
-    if (Array.isArray(routes)) return new Set(routes)
-  } catch {
-    // Reported below.
+export const getConfiguredStageSettings = (provider) => {
+  const settings = {}
+  if (provider.apiGateway?.metrics != null) {
+    settings.MetricsEnabled = Boolean(provider.apiGateway.metrics)
   }
-  throw new ServerlessError(
-    `Cannot read stage variable "${OWNERSHIP_VARIABLE}". It records the route throttles managed by the Framework; restore its previous value or remove it together with those method settings.`,
-    'API_GATEWAY_THROTTLE_OWNERSHIP_INVALID',
-  )
+  const logs = provider.logs?.restApi
+  if (logs != null) {
+    if (!logs) {
+      settings.LoggingLevel = 'OFF'
+      settings.DataTraceEnabled = false
+    } else {
+      const executionLogging = logs.executionLogging ?? true
+      settings.LoggingLevel = executionLogging
+        ? logs.level || DEFAULT_LOG_LEVEL
+        : 'OFF'
+      settings.DataTraceEnabled = Boolean(logs.fullExecutionData ?? true)
+    }
+  }
+  return settings
 }
 
-const encodeOwnership = (routes) => {
-  const value = Buffer.from(JSON.stringify(routes)).toString('base64url')
-  if (value.length > MAX_STAGE_VARIABLE_LENGTH) {
+const findDeploymentLogicalId = (resources, restApiLogicalId) =>
+  Object.entries(resources).find(
+    ([, resource]) =>
+      resource?.Type === 'AWS::ApiGateway::Deployment' &&
+      resource.Properties?.RestApiId?.Ref === restApiLogicalId,
+  )?.[0]
+
+/**
+ * Adds the custom resource that applies `throttles` to the stack-owned REST
+ * API stage within the stack update, so CloudFormation serializes, rolls back
+ * and removes them with the rest of the stack.
+ */
+export async function addRouteThrottlesResource(throttles) {
+  const { naming } = this.provider
+  const { Resources } =
+    this.serverless.service.provider.compiledCloudFormationTemplate
+  const restApiLogicalId = naming.getRestApiLogicalId()
+  const stageName = this.provider.getApiGatewayStage()
+  const stageSettings = getConfiguredStageSettings(
+    this.serverless.service.provider,
+  )
+  const deploymentLogicalId = findDeploymentLogicalId(
+    Resources,
+    restApiLogicalId,
+  )
+  const dependsOn = [
+    deploymentLogicalId,
+    // Route logging needs the account's CloudWatch role, which this sets up.
+    naming.getCustomResourceApiGatewayAccountCloudWatchRoleResourceLogicalId(),
+  ].filter((logicalId) => logicalId && Resources[logicalId])
+
+  const resource = {
+    Type: 'Custom::ApiGatewayRouteThrottles',
+    Version: '1.0',
+    Properties: {
+      ServiceToken: {
+        'Fn::GetAtt': [
+          naming.getCustomResourceApiGatewayRouteThrottlesHandlerFunctionLogicalId(),
+          'Arn',
+        ],
+      },
+      RestApiId: { Ref: restApiLogicalId },
+      StageName: stageName,
+      Throttles: [...throttles.values()].map((throttle) => ({
+        Method: throttle.method,
+        ResourcePath: throttle.resourcePath,
+        RateLimit: throttle.rateLimit,
+        BurstLimit: throttle.burstLimit,
+      })),
+      ...(Object.keys(stageSettings).length && {
+        StageSettings: stageSettings,
+      }),
+    },
+  }
+  Resources[
+    naming.getCustomResourceApiGatewayRouteThrottlesResourceLogicalId()
+  ] = resource
+
+  await addCustomResourceToService(
+    this.provider,
+    'apiGatewayRouteThrottles',
+    [],
+  )
+
+  // The stage permission is a policy of its own that the custom resource
+  // depends on, not a statement of the shared custom resources role: when an
+  // update or `serverless rollback` drops the resource, the shared role's
+  // statements change first, while the resource is deleted only in cleanup.
+  // A dependency makes CloudFormation delete the resource before the policy.
+  const roleLogicalId = naming.getCustomResourcesRoleLogicalId()
+  if (Resources[roleLogicalId]) {
+    const policyLogicalId =
+      naming.getCustomResourceApiGatewayRouteThrottlesPolicyLogicalId()
+    Resources[policyLogicalId] = {
+      Type: 'AWS::IAM::Policy',
+      Properties: {
+        PolicyName: {
+          'Fn::Join': [
+            '-',
+            [
+              this.provider.getStage(),
+              this.serverless.service.service,
+              'apigw-route-throttles',
+            ],
+          ],
+        },
+        Roles: [{ Ref: roleLogicalId }],
+        PolicyDocument: {
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Action: ['apigateway:GET', 'apigateway:PATCH'],
+              // Any stage: after a stage rename or API replacement,
+              // CloudFormation deletes the old resource, which must still
+              // reach the old stage.
+              Resource: {
+                'Fn::Sub':
+                  'arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/*/stages/*',
+              },
+            },
+          ],
+        },
+      },
+    }
+    dependsOn.push(policyLogicalId)
+  }
+  // The stage exists, and points at this deployment, once it completes.
+  if (dependsOn.length) resource.DependsOn = dependsOn
+}
+
+/**
+ * Compiles the route throttles custom resource when the service throttles any
+ * REST route.
+ */
+export async function compileRouteThrottles() {
+  const throttles = getDesiredRestThrottles(this.serverless.service.functions)
+  if (!throttles.size) return
+  const recorded = Buffer.from(
+    JSON.stringify([...throttles.keys()].sort()),
+  ).toString('base64url')
+  if (recorded.length > MAX_STAGE_VARIABLE_LENGTH) {
     throw new ServerlessError(
       `Too many throttled http routes to record in stage variable "${OWNERSHIP_VARIABLE}". Reduce the number of throttled routes.`,
       'API_GATEWAY_THROTTLE_OWNERSHIP_TOO_LARGE',
     )
   }
-  return value
+  await addRouteThrottlesResource.call(this, throttles)
+}
+
+const parseTemplate = (body) => {
+  if (typeof body !== 'string') return body
+  try {
+    return JSON.parse(body)
+  } catch {
+    return jsyaml.load(body)
+  }
 }
 
 /**
- * Fails before deployment when the configured route throttles could not be
- * recorded in the ownership stage variable after CloudFormation succeeds.
+ * When the last REST throttle is removed, keeps the custom resource for one
+ * more deployment with no throttles. Its removal is then an update that rolls
+ * back on failure, rather than a delete in the stack's cleanup phase, where a
+ * failure does not roll back. The following deployment drops the empty
+ * resource, whose delete has nothing left to remove.
  */
-export const assertRestThrottleOwnershipFits = (desired) => {
-  if (desired.size) encodeOwnership([...desired.keys()].sort())
-}
+export async function retainRouteThrottlesForCleanup() {
+  const { naming } = this.provider
+  const provider = this.serverless.service.provider
+  const { Resources } = provider.compiledCloudFormationTemplate
+  const logicalId =
+    naming.getCustomResourceApiGatewayRouteThrottlesResourceLogicalId()
+  if (Resources[logicalId] || provider.apiGateway?.restApiId) return
+  if (
+    Resources[naming.getRestApiLogicalId()]?.Type !== 'AWS::ApiGateway::RestApi'
+  )
+    return
 
-/**
- * Plans the UpdateStage patch operations that make the stage's managed route
- * throttles match the desired configuration.
- *
- * - A configured route gets its own method setting carrying the stage-wide
- *   settings plus its throttle.
- * - A route the Framework previously managed and that is no longer configured
- *   has its method setting removed, so it falls back to the stage-wide values.
- * - A route with a method setting the Framework does not manage is a conflict.
- */
-export const planRestThrottleOperations = ({ stage, desired }) => {
-  const methodSettings = stage.methodSettings || {}
-  const stageWide = methodSettings['*/*']
-  const owned = decodeOwnership(stage.variables?.[OWNERSHIP_VARIABLE])
-
-  const keysByRoute = new Map()
-  for (const key of Object.keys(methodSettings)) {
-    const id = methodSettingKeyToRouteId(key)
-    if (!id) continue
-    keysByRoute.set(id, [...(keysByRoute.get(id) || []), key])
-  }
-  const existing = new Map()
-  for (const [id, keys] of keysByRoute) {
-    // Duplicates only matter for routes the Framework writes or removes.
-    if (keys.length > 1 && (desired.has(id) || owned.has(id))) {
-      throw new ServerlessError(
-        `REST API stage "${stage.stageName}" has duplicate method settings for route "${id}" ("${keys[0]}" and "${keys[1]}"). Remove the duplicate before deploying.`,
-        'API_GATEWAY_THROTTLE_DUPLICATE_METHOD_SETTING',
-      )
-    }
-    existing.set(id, keys[0])
-  }
-
-  const operations = []
-  for (const [id, throttle] of desired) {
-    const storedKey = existing.get(id)
-    if (storedKey && !owned.has(id)) {
-      throw new ServerlessError(
-        `Cannot configure http throttle for route "${id}": REST API stage "${stage.stageName}" already has a method setting for it that the Framework does not manage. Remove that method setting or the throttle.`,
-        'API_GATEWAY_THROTTLE_STAGE_CONFLICT',
-      )
-    }
-    const key = storedKey || encodeMethodSettingKey(throttle)
-    const current = storedKey ? methodSettings[storedKey] : {}
-    const replace = (path, value, currentValue) => {
-      if (storedKey && currentValue === value) return
-      operations.push({
-        op: 'replace',
-        path: `/${key}/${path}`,
-        value: String(value),
-      })
-    }
-    const isGet = throttle.method === 'GET'
-    for (const [field, path] of isGet
-      ? [...INHERITED_FIELDS, ...INHERITED_CACHING_FIELDS]
-      : INHERITED_FIELDS) {
-      if (stageWide?.[field] !== undefined)
-        replace(path, stageWide[field], current[field])
-    }
-    // Turns off caching a non-GET setting may carry from an earlier deploy.
-    if (!isGet && current.cachingEnabled === true) {
-      replace('caching/enabled', false, current.cachingEnabled)
-    }
-    replace(
-      'throttling/rateLimit',
-      throttle.rateLimit,
-      current.throttlingRateLimit,
+  let deployed
+  try {
+    const { TemplateBody } = await this.provider.request(
+      'CloudFormation',
+      'getTemplate',
+      { StackName: naming.getStackName(), TemplateStage: 'Original' },
     )
-    replace(
-      'throttling/burstLimit',
-      throttle.burstLimit,
-      current.throttlingBurstLimit,
+    deployed = parseTemplate(TemplateBody)?.Resources?.[logicalId]
+  } catch (error) {
+    if (error.message?.includes('does not exist')) return
+    log.warning(
+      `Could not read the deployed CloudFormation template to check for REST route throttles to remove (${error.message}). Any removed throttles are cleaned up after the stack update, where a failure does not roll the update back.`,
     )
+    return
   }
-
-  for (const id of owned) {
-    if (desired.has(id) || !existing.has(id)) continue
-    operations.push({ op: 'remove', path: `/${existing.get(id)}` })
-  }
-
-  const nextOwned = [...desired.keys()].sort()
-  const previousOwned = [...owned].sort()
-  if (nextOwned.join('\n') !== previousOwned.join('\n')) {
-    operations.push(
-      nextOwned.length
-        ? {
-            op: 'replace',
-            path: `/variables/${OWNERSHIP_VARIABLE}`,
-            value: encodeOwnership(nextOwned),
-          }
-        : { op: 'remove', path: `/variables/${OWNERSHIP_VARIABLE}` },
-    )
-  }
-  return operations
+  if (!deployed?.Properties?.Throttles?.length) return
+  await addRouteThrottlesResource.call(this, new Map())
 }

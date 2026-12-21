@@ -14,6 +14,10 @@ import compileJwtAuthorizers from './lib/jwt-authorizers.js'
 import compileDeployment from './lib/deployment.js'
 import compilePermissions from './lib/permissions.js'
 import compileStage from './lib/stage.js'
+import {
+  compileRouteThrottles,
+  retainRouteThrottlesForCleanup,
+} from './lib/rest-route-throttles.js'
 import getMethodAuthorization from './lib/method/authorization.js'
 import getMethodIntegration from './lib/method/integration.js'
 import getMethodResponses from './lib/method/responses.js'
@@ -346,6 +350,7 @@ http:
       compileDeployment,
       compilePermissions,
       compileStage,
+      { compileRouteThrottles, retainRouteThrottlesForCleanup },
       getMethodAuthorization,
       getMethodIntegration,
       getMethodResponses,
@@ -380,7 +385,12 @@ http:
           .then(() => this.compileUsagePlanKeys())
           .then(() => this.compilePermissions())
           .then(() => this.compileStage())
+          .then(() => this.compileRouteThrottles())
       },
+
+      // Before change detection, so the retained resource counts as a change.
+      'before:aws:deploy:deploy:checkForChanges': async () =>
+        this.retainRouteThrottlesForCleanup(),
 
       // TODO should be removed once AWS fixes the CloudFormation problems using a separate Stage
       'after:deploy:deploy': async () => {

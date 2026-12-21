@@ -875,15 +875,31 @@ It is not supported on an externally managed REST API
 (`provider.apiGateway.restApiId`) or on an `ANY` method. Deploy the service
 to apply changes; `deploy function` does not update the API stage.
 
-The Framework applies the setting to the stage after the CloudFormation
-deployment and records the routes it manages in the stage variable
-`slsManagedRouteThrottles`; do not edit or remove it. A throttled route gets
-its own method setting that carries the stage-wide logging and metrics values,
-and for `GET` routes the stage-wide caching values; like the stage-wide cache
-setting, it never enables caching for other methods. Removing a route's
-`throttle` removes that method setting. If
-a route already has a method setting that the Framework did not create, the
-deployment fails instead of changing it.
+CloudFormation applies the setting during the stack update, through a
+Framework custom resource (`CustomApiGatewayRouteThrottles`, backed by a Lambda
+function the stack creates). It records the routes it manages in the stage
+variable `slsManagedRouteThrottles`, in the same request as their settings; do
+not edit or remove it. A throttled route gets its own method setting that
+carries the stage-wide logging and metrics values, and for `GET` routes the
+stage-wide caching values; like the stage-wide cache setting, it never enables
+caching for other methods. Removing a route's `throttle` removes that method
+setting.
+
+Because the setting is part of the stack update:
+
+- Deployments of the same stage cannot interleave: CloudFormation runs one
+  stack update at a time.
+- If the update fails, CloudFormation rolls the throttles back with the rest
+  of the stack, and `serverless rollback` restores the throttles of the
+  deployment it rolls back to.
+- If a route already has a method setting that the Framework did not create,
+  the custom resource fails and the whole deployment rolls back; remove that
+  setting or the `throttle` and deploy again.
+
+When you remove the last `throttle`, the custom resource stays in the stack for
+that deployment with no throttles, so the removal also rolls back on failure;
+the next deployment removes it. To check for it, `serverless deploy` reads the
+deployed template, as it already does for the deployment bucket.
 
 API Gateway limits a stage variable value to 512 characters, which bounds how
 many routes can be throttled: the recorded list of route IDs such as
@@ -891,6 +907,12 @@ many routes can be throttled: the recorded list of route IDs such as
 about 384 characters for the JSON array, so roughly 25 routes of 12-character
 IDs. Packaging fails with `API_GATEWAY_THROTTLE_OWNERSHIP_TOO_LARGE` when the
 list does not fit.
+
+The custom resource's Lambda function needs `apigateway:GET` and
+`apigateway:PATCH` on API Gateway stages. The Framework grants them with an IAM
+policy (`CustomApiGatewayRouteThrottlesPolicy`) on the role it creates for its
+custom resources; with `provider.iam.deploymentRole` set, the function runs
+with that role, which then needs them.
 
 ## Setting API keys for your REST API
 

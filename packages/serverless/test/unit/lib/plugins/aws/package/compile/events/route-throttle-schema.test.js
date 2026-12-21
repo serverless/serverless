@@ -2,14 +2,28 @@ import { jest } from '@jest/globals'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import Serverless from '../../../../../../../../lib/serverless.js'
-import AwsProvider from '../../../../../../../../lib/plugins/aws/provider.js'
-import AwsCompileApigEvents from '../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/index.js'
-import HttpApiEvents from '../../../../../../../../lib/plugins/aws/package/compile/events/http-api.js'
-import AwsCompileWebsockets from '../../../../../../../../lib/plugins/aws/package/compile/events/websockets/index.js'
-import AwsCompileAlbEvents from '../../../../../../../../lib/plugins/aws/package/compile/events/alb/index.js'
-import Deploy from '../../../../../../../../lib/plugins/deploy.js'
-import { getDesiredRestThrottles } from '../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/lib/rest-route-throttles.js'
+
+// Packaging REST throttles adds the custom resource's Lambda, which builds a
+// zip in the service directory; that is covered by the custom resource tests.
+jest.unstable_mockModule(
+  '../../../../../../../../lib/plugins/aws/custom-resources/index.js',
+  () => ({ addCustomResourceToService: jest.fn(async () => {}) }),
+)
+
+const { default: Serverless } =
+  await import('../../../../../../../../lib/serverless.js')
+const { default: AwsProvider } =
+  await import('../../../../../../../../lib/plugins/aws/provider.js')
+const { default: AwsCompileApigEvents } =
+  await import('../../../../../../../../lib/plugins/aws/package/compile/events/api-gateway/index.js')
+const { default: HttpApiEvents } =
+  await import('../../../../../../../../lib/plugins/aws/package/compile/events/http-api.js')
+const { default: AwsCompileWebsockets } =
+  await import('../../../../../../../../lib/plugins/aws/package/compile/events/websockets/index.js')
+const { default: AwsCompileAlbEvents } =
+  await import('../../../../../../../../lib/plugins/aws/package/compile/events/alb/index.js')
+const { default: Deploy } =
+  await import('../../../../../../../../lib/plugins/deploy.js')
 
 let cacheDir
 let previousCacheDir
@@ -199,7 +213,6 @@ it.each(['http', 'httpApi'])(
       serverless.service.functions.orders.events
     expect(objectEvent[eventType]).not.toHaveProperty('throttle')
     expect(shorthandEvent[eventType]).toBe('GET /shorthand')
-    expect(getDesiredRestThrottles(serverless.service.functions).size).toBe(0)
     for (const resource of resources()) {
       expect(JSON.stringify(resource)).not.toMatch(/Throttl/)
     }
@@ -266,10 +279,11 @@ it('ROUTE-08: keeps REST and HTTP throttles on their own API stages', async () =
   expect(httpStage.Properties.RouteSettings).toEqual({
     'POST /orders': { ThrottlingRateLimit: 30, ThrottlingBurstLimit: 40 },
   })
-  expect([
-    ...getDesiredRestThrottles(serverless.service.functions).values(),
-  ]).toEqual([
-    { method: 'POST', resourcePath: '/orders', rateLimit: 10, burstLimit: 20 },
+  const restThrottles = resources().find(
+    (resource) => resource.Type === 'Custom::ApiGatewayRouteThrottles',
+  )
+  expect(restThrottles.Properties.Throttles).toEqual([
+    { Method: 'POST', ResourcePath: '/orders', RateLimit: 10, BurstLimit: 20 },
   ])
   const restDeployment = resources().find(
     (resource) => resource.Type === 'AWS::ApiGateway::Deployment',

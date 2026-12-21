@@ -1,10 +1,5 @@
 import _ from 'lodash'
-import { log } from '@serverless/util'
 import ServerlessError from '../../../../../../../../serverless-error.js'
-import {
-  getDesiredRestThrottles,
-  planRestThrottleOperations,
-} from '../rest-route-throttles.js'
 
 const defaultApiGatewayLogFormat = [
   'requestId: $context.requestId',
@@ -35,23 +30,14 @@ export default {
       provider.apiGateway && provider.apiGateway.metrics != null
     this.hasLogsConfigured = provider.logs && provider.logs.restApi != null
     this.hasTagsConfigured = provider.tags != null || provider.stackTags != null
-    const hasStageSettings =
-      this.hasTracingConfigured ||
-      this.hasLogsConfigured ||
-      this.hasTagsConfigured ||
-      this.hasMetricsConfigured
-    // Routes contributed by native plugins (mcp) are not function events, but
-    // their REST API still belongs to the stack and needs reconciling.
-    const usesHttp =
-      this.serverless.utils.isEventUsed(this.state.service.functions, 'http') ||
-      Boolean(
-        resolveApiGatewayResource(
-          this.serverless.service.provider.compiledCloudFormationTemplate
-            ?.Resources,
-        ),
-      )
-
-    if (!hasStageSettings && !usesHttp) return null
+    if (
+      !this.hasTracingConfigured &&
+      !this.hasLogsConfigured &&
+      !this.hasTagsConfigured &&
+      !this.hasMetricsConfigured
+    ) {
+      return null
+    }
 
     // this array is used to gather all the patch operations we need to
     // perform on the stage
@@ -61,13 +47,11 @@ export default {
     this.apiGatewayStageState = {}
     this.apiGatewayDeploymentId = null
     this.apiGatewayRestApiId = null
-    this.isApiGatewayRestApiFromStack = false
     // Do not update APIGW-wide settings, in case external APIGW is referenced
     this.isExternalRestApi = Boolean(provider.apiGateway?.restApiId)
     if (this.isExternalRestApi) return null
 
-    if (hasStageSettings) await updateStageSettings.call(this)
-    if (usesHttp) await reconcileRouteThrottles.call(this)
+    await updateStageSettings.call(this)
     return null
   },
 }
@@ -115,60 +99,6 @@ async function updateStageSettings() {
   await removeAccessLoggingLogGroup.call(this)
 }
 
-async function reconcileRouteThrottles() {
-  const desired = getDesiredRestThrottles(this.state.service.functions)
-  const stageName = this.provider.getApiGatewayStage()
-  let stage
-  try {
-    if (!this.apiGatewayRestApiId) await resolveRestApiId.call(this)
-    if (!this.apiGatewayRestApiId) {
-      throw new ServerlessError(
-        'Cannot identify the REST API owned by this service.',
-        'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
-      )
-    }
-    if (!this.isApiGatewayRestApiFromStack) {
-      // Throttles are only ever written to the stack-owned API; a name match
-      // may belong to another service, so never clean up its throttles.
-      if (!desired.size) return
-      throw new ServerlessError(
-        "Cannot configure http throttles: the REST API could not be identified from this service's CloudFormation stack.",
-        'API_GATEWAY_REST_API_ID_NOT_RESOLVED',
-      )
-    }
-    stage = await this.provider.request('APIGateway', 'getStage', {
-      restApiId: this.apiGatewayRestApiId,
-      stageName,
-    })
-  } catch (error) {
-    // Without configured throttles, only stale ones from an earlier deploy
-    // could need removing; do not fail deployments that never used them.
-    if (desired.size) throw error
-    log.warning(
-      `Could not check REST API stage "${stageName}" for route throttles managed by an earlier deployment: ${error.message}`,
-    )
-    return
-  }
-
-  const patchOperations = planRestThrottleOperations({
-    stage: { ...stage, stageName },
-    desired,
-  })
-  if (!patchOperations.length) return
-  try {
-    await this.provider.request('APIGateway', 'updateStage', {
-      restApiId: this.apiGatewayRestApiId,
-      stageName,
-      patchOperations,
-    })
-  } catch (error) {
-    throw new ServerlessError(
-      `CloudFormation deployment succeeded, but updating http route throttles on REST API stage "${stageName}" failed: ${error.message}. Fix the cause and deploy again to retry.`,
-      'API_GATEWAY_THROTTLE_UPDATE_FAILED',
-    )
-  }
-}
-
 async function resolveAccountInfo() {
   return this.provider.getAccountInfo().then((account) => {
     this.accountId = account.accountId
@@ -212,7 +142,6 @@ async function resolveRestApiId() {
       )
     }
     this.apiGatewayRestApiId = StackResourceDetail.PhysicalResourceId
-    this.isApiGatewayRestApiFromStack = true
     return
   }
 
