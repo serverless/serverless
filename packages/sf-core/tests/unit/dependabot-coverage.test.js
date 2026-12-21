@@ -199,7 +199,8 @@ const resolvedVersions = (name) => {
 const minReleaseAgeOf = (directory) => {
   const file = path.posix.join(directory, '.npmrc')
   if (!trackedFiles.includes(file)) return undefined
-  // Accept only one plain `min-release-age=<value>` line above any [section].
+  // Accept only one plain `min-release-age=<days>` line (a whole number above
+  // zero) above any [section].
   // Any other line that names the key (a repeat, a quoted or bare key, a
   // scoped section, spaces or quotes) makes the file count as unset, so the
   // check never has to guess how npm's ini parser would read it.
@@ -209,11 +210,17 @@ const minReleaseAgeOf = (directory) => {
   const firstSection = lines.findIndex((line) => /^\s*\[/.test(line))
   const mentions = lines
     .map((line, index) => ({ line, index }))
-    .filter(({ line }) => line.includes('min-release-age'))
+    // 'min-release' also catches escaped spellings of the key; the separate
+    // min-release-age-exclude setting is left alone.
+    .filter(
+      ({ line }) =>
+        line.includes('min-release') &&
+        !/^\s*min-release-age-exclude\b/.test(line),
+    )
   if (mentions.length !== 1) return undefined
   const [{ line, index }] = mentions
   if (firstSection !== -1 && index > firstSection) return undefined
-  return line.match(/^min-release-age=([^\s;#"']+)$/)?.[1]
+  return line.match(/^min-release-age=([1-9]\d*)$/)?.[1]
 }
 
 describe('Dependabot coverage', () => {
@@ -319,7 +326,7 @@ describe('dependencies shared across npm directories', () => {
 describe('release-age gate', () => {
   test('every npm directory with dependencies sets the root min-release-age', () => {
     const required = minReleaseAgeOf('.')
-    expect(Number(required)).toBeGreaterThan(0)
+    expect(required).toBeDefined()
     expect(
       manifestDirectories('npm').filter(
         (directory) => minReleaseAgeOf(directory) !== required,
