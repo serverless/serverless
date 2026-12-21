@@ -8,7 +8,7 @@ import yaml from 'js-yaml'
 // tests keep that list complete, so no manifest silently stops receiving
 // version updates, and keep each dependency that several npm directories
 // declare at one version, so the test fixtures run against the versions the
-// CLI ships.
+// CLI ships. They also keep npm's release-age gate on every npm directory.
 const repoRoot = path.resolve(
   path.dirname(url.fileURLToPath(import.meta.url)),
   '../../../..',
@@ -192,6 +192,38 @@ const resolvedVersions = (name) => {
   return versions
 }
 
+// npm reads min-release-age from the .npmrc of the project it runs in (the
+// nearest directory with a package.json), never from a parent's: a directory
+// outside the workspaces needs its own .npmrc, or npm there installs releases
+// however new.
+const minReleaseAgeOf = (directory) => {
+  const file = path.posix.join(directory, '.npmrc')
+  if (!trackedFiles.includes(file)) return undefined
+  // Accept only one plain `min-release-age=<days>` line (a whole number from 1
+  // to 9999) above any [section].
+  // Any other line that names the key (a repeat, a quoted or bare key, a
+  // scoped section, spaces or quotes) makes the file count as unset, so the
+  // check never has to guess how npm's ini parser would read it.
+  const lines = readTracked(file)
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*[;#]/.test(line))
+  const firstSection = lines.findIndex((line) => /^\s*\[/.test(line))
+  const mentions = lines
+    .map((line, index) => ({ line, index }))
+    // Any line with a \u escape counts too, since an escaped key could spell
+    // min-release-age; the separate min-release-age-exclude setting is left
+    // alone.
+    .filter(
+      ({ line }) =>
+        (line.includes('min-release') || line.includes('\\u')) &&
+        !/^\s*min-release-age-exclude\b/.test(line),
+    )
+  if (mentions.length !== 1) return undefined
+  const [{ line, index }] = mentions
+  if (firstSection !== -1 && index > firstSection) return undefined
+  return line.match(/^min-release-age=([1-9]\d{0,3})$/)?.[1]
+}
+
 describe('Dependabot coverage', () => {
   // The npm entry groups on purpose by dependency family and update type;
   // every other entry bundles its updates into one pull request per run.
@@ -289,5 +321,17 @@ describe('dependencies shared across npm directories', () => {
         .filter(([, versions]) => new Set(Object.values(versions)).size > 1),
     )
     expect(drifted).toEqual({})
+  })
+})
+
+describe('release-age gate', () => {
+  test('every npm directory with dependencies sets the root min-release-age', () => {
+    const required = minReleaseAgeOf('.')
+    expect(required).toBeDefined()
+    expect(
+      manifestDirectories('npm').filter(
+        (directory) => minReleaseAgeOf(directory) !== required,
+      ),
+    ).toEqual([])
   })
 })
