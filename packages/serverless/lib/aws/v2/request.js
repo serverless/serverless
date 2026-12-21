@@ -57,7 +57,7 @@ if (caCerts.length > 0) {
 if (proxyUrl) {
   sdk.config.httpOptions.agent = new HttpsProxyAgent(proxyUrl, tlsOptions)
 } else if (tlsOptions.ca) {
-  // Update the agent -- http://docs.aws.amazon.com/sdk-for-javascript/v2/developer-guide/node-registering-certs.html
+  // Update the agent -- https://docs.aws.amazon.com/sdk-for-javascript/v2/developer-guide/node-registering-certs.html
   sdk.config.httpOptions.agent = new https.Agent(tlsOptions)
 }
 
@@ -203,7 +203,7 @@ async function awsRequest(service, method, ...args) {
             ? [
                 'AWS provider credentials not found.',
                 ' Learn how to set up AWS provider credentials',
-                ` in our docs here: http://slss.io/aws-creds-setup`,
+                ` in our docs here: https://slss.io/aws-creds-setup`,
               ].join('')
             : bottomError.message
           message = errorMessage
