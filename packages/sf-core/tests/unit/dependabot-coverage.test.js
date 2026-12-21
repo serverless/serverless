@@ -199,18 +199,21 @@ const resolvedVersions = (name) => {
 const minReleaseAgeOf = (directory) => {
   const file = path.posix.join(directory, '.npmrc')
   if (!trackedFiles.includes(file)) return undefined
-  // Read it the way npm's ini parser does: the last assignment wins, spaces
-  // around '=' and surrounding quotes are dropped, and ';' or '#' starts a
-  // comment in an unquoted value.
-  let value
-  for (const line of readTracked(file).split(/\r?\n/)) {
-    const match = line.match(/^\s*min-release-age\s*=(.*)$/)
-    if (!match) continue
-    const raw = match[1].trim()
-    const quoted = raw.match(/^(["'])(.*)\1$/)
-    value = quoted ? quoted[2] : raw.replace(/\s*[;#].*$/, '')
-  }
-  return value
+  // Accept only one plain `min-release-age=<value>` line above any [section].
+  // Any other line that names the key (a repeat, a quoted or bare key, a
+  // scoped section, spaces or quotes) makes the file count as unset, so the
+  // check never has to guess how npm's ini parser would read it.
+  const lines = readTracked(file)
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*[;#]/.test(line))
+  const firstSection = lines.findIndex((line) => /^\s*\[/.test(line))
+  const mentions = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => line.includes('min-release-age'))
+  if (mentions.length !== 1) return undefined
+  const [{ line, index }] = mentions
+  if (firstSection !== -1 && index > firstSection) return undefined
+  return line.match(/^min-release-age=([^\s;#"']+)$/)?.[1]
 }
 
 describe('Dependabot coverage', () => {
