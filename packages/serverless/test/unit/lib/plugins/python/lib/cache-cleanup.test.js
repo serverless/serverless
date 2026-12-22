@@ -10,10 +10,14 @@ const { checkForAndDeleteMaxCacheVersions } =
 
 describe('static cache cleanup', () => {
   const log = { info: () => {} }
+  let root
   let cacheLocation
 
   beforeEach(() => {
-    cacheLocation = fs.mkdtempSync(path.join(os.tmpdir(), 'sls-py-cache-'))
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'sls-py-cache-'))
+    // Characters with a meaning in a glob pattern
+    cacheLocation = path.join(root, 'cache [1]')
+    fs.mkdirSync(cacheLocation)
     const folders = [
       'a_x86_64_slspyc',
       'b_x86_64_slspyc',
@@ -30,7 +34,7 @@ describe('static cache cleanup', () => {
   })
 
   afterEach(() => {
-    fs.rmSync(cacheLocation, { recursive: true, force: true })
+    fs.rmSync(root, { recursive: true, force: true })
   })
 
   it('cleanupCache removes the folders of the plugin and nothing else', async () => {
