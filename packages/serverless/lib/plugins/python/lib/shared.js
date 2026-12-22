@@ -21,7 +21,7 @@ function checkForAndDeleteMaxCacheVersions({ serverless, options, log }) {
     // Get the list of our cache files
     const files = globSync(
       [path.join(getUserCachePath(options), '*_slspyc/')],
-      { mark: true },
+      { mark: true, windowsPathsNoEscape: true },
     )
     // Check if we have too many
     if (files.length >= options.staticCacheMaxVersions) {

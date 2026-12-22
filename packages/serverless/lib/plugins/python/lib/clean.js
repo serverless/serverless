@@ -88,6 +88,7 @@ async function cleanupCache() {
     const files = globSync([path.join(cacheLocation, '*slspyc/')], {
       mark: true,
       dot: false,
+      windowsPathsNoEscape: true,
     })
     try {
       await Promise.all(files.map((file) => fse.remove(file)))
