@@ -85,7 +85,9 @@ async function cleanupCache() {
 
     // Only remove cache folders that we added, just incase someone accidentally puts a weird
     // static cache location so we don't remove a bunch of personal stuff
-    const files = globSync([path.join(cacheLocation, '*slspyc/')], {
+    const files = globSync('*slspyc/', {
+      cwd: cacheLocation,
+      absolute: true,
       mark: true,
       dot: false,
     })

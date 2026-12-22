@@ -19,10 +19,11 @@ function checkForAndDeleteMaxCacheVersions({ serverless, options, log }) {
     parseInt(options.staticCacheMaxVersions) > 0
   ) {
     // Get the list of our cache files
-    const files = globSync(
-      [path.join(getUserCachePath(options), '*_slspyc/')],
-      { mark: true },
-    )
+    const files = globSync('*_slspyc/', {
+      cwd: getUserCachePath(options),
+      absolute: true,
+      mark: true,
+    })
     // Check if we have too many
     if (files.length >= options.staticCacheMaxVersions) {
       // Sort by modified time
