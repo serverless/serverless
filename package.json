@@ -33,11 +33,11 @@
   ],
   "author": "Serverless Inc.",
   "devDependencies": {
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-jest": "^29.17.5",
     "husky": "^9.1.7",
-    "lint-staged": "^17.7.0",
-    "prettier": "^3.10.2"
+    "lint-staged": "^17.7.1",
+    "prettier": "^3.10.3"
   },
   "lint-staged": {
     "*.{js,ts,tsx,jsx}": [
