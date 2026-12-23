@@ -108,7 +108,7 @@ jobs:
       # Only the tests get AWS credentials, and the role's one-hour session
       # starts here rather than before npm ci.
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.TEST1_ROLE_ARN }}
           aws-region: us-east-1
