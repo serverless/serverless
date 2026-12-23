@@ -143,6 +143,15 @@ filterPolicy:
                   if (splitArn[3] !== this.options.region) {
                     region = splitArn[3]
                   }
+                } else if (topicArn['Fn::Sub']) {
+                  // Fn::Sub takes either a template string or [template, variables]
+                  const [arnTemplate] = [].concat(topicArn['Fn::Sub'])
+                  // Only a literal region can be resolved at packaging time
+                  const [, arnRegion] =
+                    /^arn:(?:[^:]|::)+:sns:([\w-]+):/.exec(arnTemplate) || []
+                  if (arnRegion !== this.provider.getRegion()) {
+                    region = arnRegion
+                  }
                 }
                 topicName = event.sns.topicName || topicName
                 // Only true when providing CFN intrinsic function (not string) to arn property without topicName property

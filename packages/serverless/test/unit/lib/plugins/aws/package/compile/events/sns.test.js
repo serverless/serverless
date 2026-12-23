@@ -577,6 +577,68 @@ describe('AwsCompileSNSEvents', () => {
       )
     })
 
+    it.each([
+      [
+        'Fn::Sub with a literal region',
+        { 'Fn::Sub': 'arn:aws:sns:eu-west-1:${AWS::AccountId}:foo' },
+        'eu-west-1',
+      ],
+      [
+        'Fn::Sub with a pseudo parameter before the region',
+        {
+          'Fn::Sub':
+            'arn:${AWS::Partition}:sns:eu-west-1:${AWS::AccountId}:foo',
+        },
+        'eu-west-1',
+      ],
+      [
+        'Fn::Sub with a variable map',
+        {
+          'Fn::Sub': [
+            'arn:aws:sns:eu-west-1:${AWS::AccountId}:${Name}',
+            { Name: 'foo' },
+          ],
+        },
+        'eu-west-1',
+      ],
+      [
+        'Fn::Sub with the service region',
+        { 'Fn::Sub': 'arn:aws:sns:us-east-1:${AWS::AccountId}:foo' },
+        undefined,
+      ],
+      [
+        'Fn::Sub with a region placeholder',
+        { 'Fn::Sub': 'arn:aws:sns:${AWS::Region}:${AWS::AccountId}:foo' },
+        undefined,
+      ],
+      [
+        'Fn::Sub without a literal ARN',
+        { 'Fn::Sub': '${FooTopicArn}' },
+        undefined,
+      ],
+      [
+        'Fn::Join',
+        { 'Fn::Join': [':', ['arn:aws:sns:eu-west-1', 'accountid', 'foo']] },
+        undefined,
+      ],
+    ])(
+      'should resolve the subscription region when arn is %s',
+      (_description, arn, expectedRegion) => {
+        awsCompileSNSEvents.serverless.service.functions = {
+          first: { events: [{ sns: { arn, topicName: 'foo' } }] },
+        }
+
+        awsCompileSNSEvents.compileSNSEvents()
+
+        const { Properties } =
+          awsCompileSNSEvents.serverless.service.provider
+            .compiledCloudFormationTemplate.Resources.FirstSnsSubscriptionFoo
+
+        expect(Properties.TopicArn).toEqual(arn)
+        expect(Properties.Region).toBe(expectedRegion)
+      },
+    )
+
     it('should override SNS topic subscription CF resource name when arn and topicName are given', () => {
       awsCompileSNSEvents.serverless.service.functions = {
         first: {
