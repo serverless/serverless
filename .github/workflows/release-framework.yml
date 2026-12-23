@@ -113,7 +113,7 @@ jobs:
       - name: 'Build: Framework'
         run: npm run build
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::377024778620:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
@@ -159,7 +159,7 @@ jobs:
           [[ ${#archives[@]} -eq 1 && "$name" =~ ^canary-[0-9a-f]{7,40}\.tgz$ && "$GITHUB_SHA" == "$commit"* ]] ||
             { echo "The canary artifact must hold exactly one canary-<commit>.tgz for this run's commit." >&2; exit 1; }
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.CANARY_SIGNING_ROLE_ARN }}
           aws-region: us-east-1
@@ -199,7 +199,7 @@ jobs:
       - name: 'Setup: npm'
         uses: ./.github/actions/setup-npm
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::377024778620:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
@@ -239,7 +239,7 @@ jobs:
       - name: 'Setup: npm'
         uses: ./.github/actions/setup-npm
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::802587217904:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
@@ -304,7 +304,7 @@ jobs:
           [[ ${#archives[@]} -eq 1 && "$(basename "${archives[0]}")" == "$expected" ]] ||
             { echo "The stable artifact must hold exactly $expected." >&2; exit 1; }
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.STABLE_SIGNING_ROLE_ARN }}
           aws-region: us-east-1
@@ -346,7 +346,7 @@ jobs:
           cd ../../
           npm ci
       - name: 'Setup: AWS Credentials'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::802587217904:role/GithubActionsPublicServerlessRepoAccessRole
           aws-region: us-east-1
