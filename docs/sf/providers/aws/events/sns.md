@@ -97,7 +97,7 @@ An ARN built as a string, for example with `Fn::Join`, carries no dependency on 
 
 ### Topics in another Region or account
 
-When `arn` is a literal ARN string in the object form, the Framework sets the subscription's Region to the Region in the ARN, so the function can subscribe to a topic in another Region. The string form (`sns: arn:...`) and intrinsic functions subscribe in the service's Region.
+When `arn` is a literal ARN string in the object form, the Framework sets the subscription's Region to the Region in the ARN, so the function can subscribe to a topic in another Region. The same applies to `Fn::Sub` when its template spells out the Region, such as `!Sub arn:aws:sns:eu-west-1:${AWS::AccountId}:topicname`. The string form (`sns: arn:...`) and other intrinsic functions subscribe in the service's Region.
 
 A topic in another AWS account needs a topic policy that lets the function's account subscribe; see [Using Lambda with Amazon SNS](https://docs.aws.amazon.com/lambda/latest/dg/with-sns.html).
 
