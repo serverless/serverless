@@ -26,6 +26,7 @@ import { EventEmitter } from 'events'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import yaml from 'js-yaml'
 
 const spawnMock = jest.fn(() => {
   const child = new EventEmitter()
@@ -234,5 +235,67 @@ describe('esbuild _preparePackageJson', () => {
     // Only the externals land in the build package.json, resolved from the compose root.
     const buildPackageJson = readBuildPackageJson(serviceDir)
     expect(buildPackageJson.dependencies).toEqual({ zod: '^3.24.1' })
+  })
+
+  describe('pnpm workspace file', () => {
+    const pnpmService = (workspace) =>
+      makeDir({
+        'package.json': JSON.stringify({ dependencies: { 'is-odd': '3.0.1' } }),
+        'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+        'pnpm-workspace.yaml': workspace,
+        'patches/is-odd@3.0.1.patch': 'the patch',
+      })
+    const buildDirOf = (serviceDir) =>
+      path.join(serviceDir, '.serverless', 'build')
+    const readBuildWorkspace = (serviceDir) =>
+      fs.readFileSync(
+        path.join(buildDirOf(serviceDir), 'pnpm-workspace.yaml'),
+        'utf-8',
+      )
+
+    test('patchedDependencies resolve to the patch files of the service', async () => {
+      const serviceDir = pnpmService(
+        [
+          'engineStrict: true',
+          'patchedDependencies:',
+          '  is-odd@3.0.1: patches/is-odd@3.0.1.patch',
+          '',
+        ].join('\n'),
+      )
+
+      await makePlugin(serviceDir, {})._preparePackageJson()
+
+      const workspace = yaml.load(readBuildWorkspace(serviceDir))
+      expect(workspace).toEqual({
+        engineStrict: true,
+        patchedDependencies: {
+          'is-odd@3.0.1': '../../patches/is-odd@3.0.1.patch',
+        },
+        // is-odd is bundled, so the install in the build directory has no use
+        // for its patch.
+        allowUnusedPatches: true,
+        allowNonAppliedPatches: true,
+      })
+      expect(
+        fs.readFileSync(
+          path.resolve(
+            buildDirOf(serviceDir),
+            workspace.patchedDependencies['is-odd@3.0.1'],
+          ),
+          'utf-8',
+        ),
+      ).toBe('the patch')
+    })
+
+    test.each([
+      ['has no patchedDependencies', '# a comment\nengineStrict: true\n'],
+      ['is empty', ''],
+    ])('is copied unchanged when it %s', async (_case, workspace) => {
+      const serviceDir = pnpmService(workspace)
+
+      await makePlugin(serviceDir, {})._preparePackageJson()
+
+      expect(readBuildWorkspace(serviceDir)).toBe(workspace)
+    })
   })
 })

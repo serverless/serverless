@@ -20,6 +20,7 @@ import * as esbuild from 'esbuild'
 import { ZipArchive } from 'archiver'
 import spawnExt from 'child-process-ext/spawn.js'
 import _ from 'lodash'
+import yaml from 'js-yaml'
 import pLimit from 'p-limit'
 import { globby } from 'globby'
 import micromatch from 'micromatch'
@@ -4505,7 +4506,10 @@ class Esbuild {
           workspaceFile,
         )
         if (existsSync(workspacePath)) {
-          await copyFile(workspacePath, path.join(buildDir, workspaceFile))
+          await this._writeBuildDirPnpmWorkspace(
+            workspacePath,
+            path.join(buildDir, workspaceFile),
+          )
           break
         }
       }
@@ -4566,6 +4570,42 @@ class Esbuild {
         resolve()
       })
     })
+  }
+
+  /**
+   * Puts the service's pnpm workspace file into the build directory. Its
+   * `patchedDependencies` paths are relative to the file, so they are pointed
+   * back at the service's patch files. A patched package that was bundled is no
+   * longer a dependency there, and pnpm fails on a patch it does not use unless
+   * `allowUnusedPatches` (`allowNonAppliedPatches` before pnpm 10.7) is set.
+   */
+  async _writeBuildDirPnpmWorkspace(sourcePath, targetPath) {
+    const workspace = yaml.load(await readFile(sourcePath, 'utf-8'))
+    const patches = Object.entries(workspace?.patchedDependencies ?? {})
+    if (patches.length === 0) {
+      await copyFile(sourcePath, targetPath)
+      return
+    }
+
+    const sourceDir = path.dirname(sourcePath)
+    const targetDir = path.dirname(targetPath)
+    const patchedDependencies = Object.fromEntries(
+      patches.map(([dependency, patchPath]) => [
+        dependency,
+        path
+          .relative(targetDir, path.resolve(sourceDir, patchPath))
+          .replaceAll(path.sep, '/'),
+      ]),
+    )
+    await writeFile(
+      targetPath,
+      yaml.dump({
+        ...workspace,
+        patchedDependencies,
+        allowUnusedPatches: true,
+        allowNonAppliedPatches: true,
+      }),
+    )
   }
 
   _determinePackager() {
