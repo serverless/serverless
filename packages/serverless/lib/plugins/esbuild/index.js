@@ -4577,7 +4577,7 @@ class Esbuild {
    * `patchedDependencies` paths are relative to the file, so they are pointed
    * back at the service's patch files. A patched package that was bundled is no
    * longer a dependency there, and pnpm fails on a patch it does not use unless
-   * `allowUnusedPatches` is set.
+   * `allowUnusedPatches` (`allowNonAppliedPatches` before pnpm 10.7) is set.
    */
   async _writeBuildDirPnpmWorkspace(sourcePath, targetPath) {
     const workspace = yaml.load(await readFile(sourcePath, 'utf-8'))
@@ -4603,6 +4603,7 @@ class Esbuild {
         ...workspace,
         patchedDependencies,
         allowUnusedPatches: true,
+        allowNonAppliedPatches: true,
       }),
     )
   }

@@ -274,6 +274,7 @@ describe('esbuild _preparePackageJson', () => {
         // is-odd is bundled, so the install in the build directory has no use
         // for its patch.
         allowUnusedPatches: true,
+        allowNonAppliedPatches: true,
       })
       expect(
         fs.readFileSync(
