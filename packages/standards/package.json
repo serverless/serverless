@@ -6,6 +6,6 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint-config-prettier": "^10.2.0",
-    "globals": "^17.15.0"
+    "globals": "^17.15.1"
   }
 }
