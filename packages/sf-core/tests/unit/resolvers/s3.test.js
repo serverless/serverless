@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream'
 import { jest } from '@jest/globals'
 import { NoSuchKey } from '@aws-sdk/client-s3'
 
@@ -69,6 +70,28 @@ describe('S3 Resolver', () => {
           Bucket: 'my-bucket',
           Key: 'path/to/file.txt',
         })
+      })
+
+      test('keeps multi-byte characters split between two chunks', async () => {
+        const content = Buffer.from('name: ação')
+        const splitAt = content.indexOf('ç') + 1
+        mockSendAwsRequest.mockResolvedValue({
+          Body: Readable.from([
+            content.subarray(0, splitAt),
+            content.subarray(splitAt),
+          ]),
+        })
+
+        const result = await resolveVariableFromS3(
+          mockLogger,
+          { accessKeyId: 'test', secretAccessKey: 'test' },
+          {},
+          'us-east-1',
+          {},
+          'my-bucket/path/to/file.txt',
+        )
+
+        expect(result).toBe('name: ação')
       })
 
       test('returns null for non-existent key (NoSuchKey)', async () => {

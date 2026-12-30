@@ -1,3 +1,4 @@
+import { StringDecoder } from 'string_decoder'
 import {
   GetObjectCommand,
   NoSuchKey,
@@ -80,12 +81,14 @@ export const resolveVariableFromS3 = async (
   }
 
   return new Promise((resolve, reject) => {
+    // A chunk can end in the middle of a multi-byte character
+    const decoder = new StringDecoder('utf8')
     let fileContent = ''
     response.Body.on('data', (chunk) => {
-      fileContent += chunk
+      fileContent += decoder.write(chunk)
     })
     response.Body.on('end', () => {
-      resolve(fileContent)
+      resolve(fileContent + decoder.end())
     })
     response.Body.on('error', reject)
   })
