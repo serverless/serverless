@@ -278,11 +278,7 @@ class AwsInvoke {
       : ''
     let payload = null
     if (text) {
-      try {
-        payload = JSON.parse(text)
-      } catch {
-        payload = text
-      }
+      payload = readReply(text).body
     }
     return {
       statusCode: invocationReply.StatusCode ?? null,
