@@ -790,6 +790,27 @@ describe('AwsInvoke output', () => {
     expect(stderr).toContain('HTTP 405')
   })
 
+  test('--json parses the body of a streamed HTTP reply', async () => {
+    const { stdout, error } = await run({
+      reply: {
+        StatusCode: 200,
+        ExecutedVersion: '$LATEST',
+        Payload: httpStream(
+          { statusCode: 405, headers: {}, cookies: [] },
+          '{"jsonrpc":"2.0","error":{"code":-32000,"message":"Method not allowed."},"id":null}',
+        ),
+      },
+      options: { json: true },
+      functionObj: plain,
+    })
+    expect(error).toBeUndefined()
+    expect(JSON.parse(stdout).payload).toEqual({
+      jsonrpc: '2.0',
+      error: { code: -32000, message: 'Method not allowed.' },
+      id: null,
+    })
+  })
+
   test('prints a streamed HTTP reply whose body is not JSON as text', async () => {
     const { stdout, stderr, error } = await run({
       reply: {
