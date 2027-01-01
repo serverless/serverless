@@ -355,6 +355,52 @@ describe('AwsDeployFunction', () => {
       expect(getAccountInfoStub).toHaveBeenCalled()
       expect(result).toEqual('arn:aws:iam::123456789012:role/role_123')
     })
+
+    it('should resolve Fn::ImportValue role ARN via CloudFormation exports', async () => {
+      awsDeployFunction.provider.request.mockResolvedValueOnce({
+        Exports: [
+          {
+            Name: 'unrelatedExport',
+            Value: 'arn:aws:iam::123456789012:role/other',
+          },
+          {
+            Name: 'myRoleArnReference',
+            Value: 'arn:aws:iam::123456789012:role/role_imported',
+          },
+        ],
+      })
+
+      const result = await awsDeployFunction.normalizeArnRole({
+        'Fn::ImportValue': 'myRoleArnReference',
+      })
+
+      expect(awsDeployFunction.provider.request).toHaveBeenCalledWith(
+        'CloudFormation',
+        'listExports',
+        {},
+      )
+      expect(getAccountInfoStub).not.toHaveBeenCalled()
+      expect(result).toEqual('arn:aws:iam::123456789012:role/role_imported')
+    })
+
+    it('should resolve Fn::GetAtt role ARN via IAM getRole', async () => {
+      const result = await awsDeployFunction.normalizeArnRole({
+        'Fn::GetAtt': ['MyCustomRole', 'Arn'],
+      })
+
+      expect(awsDeployFunction.provider.request).toHaveBeenCalledWith(
+        'IAM',
+        'getRole',
+        { RoleName: 'MyCustomRole' },
+      )
+      expect(result).toEqual('arn:aws:iam::123456789012:role/role_2')
+    })
+
+    it('should throw a clear error for an unsupported role reference', async () => {
+      await expect(
+        awsDeployFunction.normalizeArnRole({ Ref: 'MyCustomRole' }),
+      ).rejects.toMatchObject({ code: 'UNSUPPORTED_ROLE_REFERENCE' })
+    })
   })
 
   describe('#deployFunction()', () => {
