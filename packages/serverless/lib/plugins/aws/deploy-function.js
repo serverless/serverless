@@ -11,6 +11,7 @@ import {
 import { assertElasticIpPlacement } from './package/lib/elastic-ip-placement.js'
 import filesize from '../../utils/filesize.js'
 import ServerlessError from '../../serverless-error.js'
+import resolveCfImportValue from './utils/resolve-cf-import-value.js'
 import {
   CUSTOMER_MANAGED_RUNTIME,
   parseRuntimeAliasArn,
@@ -212,10 +213,21 @@ class AwsDeployFunction {
       return `arn:${result.partition}:iam::${result.accountId}:role${compiledFullRoleName}`
     }
 
-    const data = await this.provider.request('IAM', 'getRole', {
-      RoleName: role['Fn::GetAtt'][0],
-    })
-    return data.Arn
+    if (role['Fn::ImportValue']) {
+      return resolveCfImportValue(this.provider, role['Fn::ImportValue'])
+    }
+
+    if (Array.isArray(role['Fn::GetAtt'])) {
+      const data = await this.provider.request('IAM', 'getRole', {
+        RoleName: role['Fn::GetAtt'][0],
+      })
+      return data.Arn
+    }
+
+    throw new ServerlessError(
+      `Unable to resolve role ARN from role reference: ${JSON.stringify(role)}`,
+      'UNSUPPORTED_ROLE_REFERENCE',
+    )
   }
 
   async ensureFunctionState() {
